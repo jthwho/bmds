@@ -104,11 +104,19 @@ enum class BoardExpanderChip : uint8_t {
         Pi4ioe5v6408, ///< Diodes PI4IOE5V6408: 8 pins, I2C, no interrupt needed.
 };
 
+/** @brief What an IO expander's pin is wired to (`BoardExpander::pins`), for people (`ioexp`). */
+struct BoardExpanderPin {
+                uint8_t     pin = 0;    ///< The expander's pin (0-7).
+                const char *label = ""; ///< What it is wired to (`LCD reset`).
+                const char *note = "";  ///< Its level's meaning, parts on it, caveats; or "".
+};
+
 /** @brief An IO expander on one of the board's I2C buses: its pins are `BoardLine`s. */
 struct BoardExpander {
-                BoardExpanderChip chip = BoardExpanderChip::Pi4ioe5v6408; ///< The chip.
-                uint8_t           i2c = 0;                                ///< Its bus (`Board::i2c`'s index).
-                uint8_t           address = 0;                            ///< Its 7-bit address.
+                BoardExpanderChip            chip = BoardExpanderChip::Pi4ioe5v6408; ///< The chip.
+                uint8_t                      i2c = 0;     ///< Its bus (`Board::i2c`'s index).
+                uint8_t                      address = 0; ///< Its 7-bit address.
+                Span<const BoardExpanderPin> pins;        ///< The pins it has wired, by pin.
 };
 
 /** @brief The most IO expanders a board can list. */
@@ -408,8 +416,11 @@ namespace Detail {
         // Buses and expanders within their limits; every device's bus one the board lists.
         constexpr bool boardBusesValid(const Board &b) {
                 if (b.i2c.size() > MaxI2cBuses || b.expanders.size() > MaxExpanders) return false;
-                for (const BoardExpander &e : b.expanders)
+                for (const BoardExpander &e : b.expanders) {
                         if (e.i2c >= b.i2c.size()) return false;
+                        for (const BoardExpanderPin &p : e.pins)
+                                if (p.pin > 7) return false;
+                }
                 if (b.display.link != BoardDisplayLink::None && b.display.i2c >= b.i2c.size()) return false;
                 if (b.audio.codec != BoardAudioCodec::None && b.audio.i2c >= b.i2c.size()) return false;
                 return true;

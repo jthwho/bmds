@@ -29,6 +29,7 @@ if(COMMAND idf_component_register)
                                     src/i2cclient.cpp
                                     src/i2ccommand.cpp
                                     src/ioexpander.cpp
+                                    src/ioexpcommand.cpp
                                     src/jpegcodec.cpp
                                     src/lt8912b.cpp
                                     src/memtestcommand.cpp

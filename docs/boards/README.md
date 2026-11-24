@@ -7,7 +7,7 @@ facts that hold on every board go in [`../platforms/`](../platforms/) instead.
 | Board | Board directory (`BMDS_BOARD`) | Document | Status |
 |---|---|---|---|
 | Olimex ESP32-P4-PC | `olimex_esp32p4_pc` | [`olimex-esp32p4-pc.md`](olimex-esp32p4-pc.md) | supported |
-| M5Stack Tab5 | `m5stack_tab5` | (port in progress: `devplan/tab5.md`) | planned |
+| M5Stack Tab5 | `m5stack_tab5` | [`m5stack-tab5.md`](m5stack-tab5.md) | being ported (`devplan/tab5.md`) |
 
 A build is for one board, chosen when it is configured (`docs/BUILDING.md`): its update packages
 name it, and a board refuses another board's package.

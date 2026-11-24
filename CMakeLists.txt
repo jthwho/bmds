@@ -32,7 +32,14 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
 # The recovery firmware (recovery/, devplan/update.md §4), built in build-recovery/: idf.py flash
 # writes it to ota_1 and `build update` carries it when it is there (looked for at configure time:
 # reconfigure after building it the first time).
-set(BMDS_RECOVERY_BIN ${CMAKE_SOURCE_DIR}/build-recovery/bmds_recovery.bin CACHE FILEPATH
+# Another board's recovery is built in build-recovery-BOARD (docs/BUILDING.md): never the default
+# board's image in another board's flash or package.
+if(BMDS_BOARD STREQUAL "olimex_esp32p4_pc")
+        set(bmds_recovery_dir build-recovery)
+else()
+        set(bmds_recovery_dir build-recovery-${BMDS_BOARD})
+endif()
+set(BMDS_RECOVERY_BIN ${CMAKE_SOURCE_DIR}/${bmds_recovery_dir}/bmds_recovery.bin CACHE FILEPATH
     "The recovery firmware's image, for ota_1")
 if(EXISTS ${BMDS_RECOVERY_BIN})
         esptool_py_flash_to_partition(flash ota_1 ${BMDS_RECOVERY_BIN})

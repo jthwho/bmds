@@ -1,0 +1,9 @@
+# The M5Stack Tab5's configuration, layered over the repository's sdkconfig.defaults when a build
+# is configured for it (BMDS_BOARD=m5stack_tab5; docs/BUILDING.md). Only what is this board's goes
+# here: the chip's settings are common to every board (its P4 is v1.3, as the Olimex board's).
+#
+# Its flash is an XMC XM25QH128C: the common file's CONFIG_BOOTLOADER_FLASH_XMC_SUPPORT stays on
+# for it (that file names it as the next to drop if the bootloader outgrows its 24 KB).
+# SDIO (the ESP32-C6 for Wi-Fi) is turned on with the Wi-Fi driver (devplan/tab5.md §3.8, step 10).
+
+CONFIG_BMDS_BOARD_M5STACK_TAB5=y

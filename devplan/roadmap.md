@@ -762,7 +762,8 @@ Plan: [`input.md`](input.md).
   (esp-hosted on SDIO), power and battery, audio, and first-class tablet support. Done: step 1
   (2026-11-23: boards chosen by `BMDS_BOARD` with their own sdkconfig.defaults, `docs/boards/`,
   `BoardLine` and IO expanders, numbered I²C buses with LP I²C, `DisplayLink`); step 2
-  (2026-11-23: rotation measured, the PPA chosen: changes turned in the present path).
+  (2026-11-23: rotation measured, the PPA chosen: changes turned in the present path); step 3
+  (2026-11-23: the Tab5's board definition and document, `ioexp`).
 
 ## Phase 8 — Self-Hosting
 

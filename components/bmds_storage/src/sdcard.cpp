@@ -195,20 +195,26 @@ namespace {
                 // On, as the card is by default: the level is set before the line is driven, so it
                 // stays on without a glitch.
                 if (const Error err = setPower(true); err.isError()) return err;
-                // The switch's interrupt: only an SoC GPIO has one (an expander's is read).
-                if (!sd.cardDetect.isGpio()) return Error();
-                // The pull-up is on the board (powered by the IO supply).
-                gpio_config_t detect = {};
-                detect.pin_bit_mask = 1ull << sd.cardDetect.gpio;
-                detect.mode = GPIO_MODE_INPUT;
-                detect.intr_type = GPIO_INTR_ANYEDGE;
-                esp_err_t err = gpio_config(&detect);
-                // Shared with any other GPIO interrupt user; already there is fine.
-                if (err == ESP_OK) err = gpio_install_isr_service(0);
-                if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;
-                if (err == ESP_OK)
-                        err = gpio_isr_handler_add(static_cast<gpio_num_t>(sd.cardDetect.gpio), detectIsr, &c);
-                return Error::fromEspErr(err);
+                // The switch's interrupt: only an SoC GPIO has one (an expander's is read). Known at
+                // compile time: a board without one doesn't build this.
+                if constexpr (!board().sdCard.cardDetect.isGpio()) {
+                        (void)detectIsr;
+                        (void)c;
+                        return Error();
+                } else {
+                        // The pull-up is on the board (powered by the IO supply).
+                        gpio_config_t detect = {};
+                        detect.pin_bit_mask = 1ull << sd.cardDetect.gpio;
+                        detect.mode = GPIO_MODE_INPUT;
+                        detect.intr_type = GPIO_INTR_ANYEDGE;
+                        esp_err_t err = gpio_config(&detect);
+                        // Shared with any other GPIO interrupt user; already there is fine.
+                        if (err == ESP_OK) err = gpio_install_isr_service(0);
+                        if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;
+                        if (err == ESP_OK)
+                                err = gpio_isr_handler_add(static_cast<gpio_num_t>(sd.cardDetect.gpio), detectIsr, &c);
+                        return Error::fromEspErr(err);
+                }
         }
 
 } // namespace

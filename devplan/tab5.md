@@ -28,7 +28,8 @@ Sources: the official schematic (5 pages, read at 300 dpi), M5Stack's product pa
 table, M5Tab5-UserDemo, esp-bsp `bsp/m5stack_tab5` v1.3.3, M5GFX/M5Unified, the keyboard's
 firmware (`M5Tab5-Keyboard-Internal-FW`) and its I²C protocol PDF; plus our unit read with
 esptool and its factory firmware's boot log. **(unconfirmed)** marks what still needs the board.
-These move into the board's hardware document in step 1 (§9).
+The facts are in `docs/boards/m5stack-tab5.md` since step 3; this section keeps the open
+questions and the IC list's plan.
 
 **Our unit:** ESP32-P4 **v1.3** (eFuse block v0.3), 16 MB flash, 32 MB PSRAM (AP, 200 MHz hex
 mode), 40 MHz crystal, MAC e8:f6:0a:e3:0c:ee. Display **ST7121** (touch firmware version 1: the
@@ -36,106 +37,10 @@ mode), 40 MHz crystal, MAC e8:f6:0a:e3:0c:ee. Display **ST7121** (touch firmware
 `ESP32P4_SELECTS_REV_LESS_V3`, same flash and PSRAM, so the chip half of `sdkconfig.defaults`
 carries over. (M5GFX already knows a "Tab5X" on v3 silicon; not ours.)
 
-### 2.1 Buses and control lines
+### 2.1-2.5 Buses, lines, display, keyboard, Wi-Fi, the rest
 
-| Bus | Pins | Devices (7-bit address) |
-|---|---|---|
-| System I²C | SDA 31, SCL 32, 2.2 kΩ | ES8388 0x10, GT911 0x14 (old panels), RX8130CE RTC 0x32, SC2356 camera 0x36 (through a 1.8 V shifter), ES7210 0x40, INA226 0x41, PI4IOE5V6408 #1 0x43, #2 0x44, ST7121/ST7123 touch 0x55 (16-bit registers), BMI270 0x68 |
-| Keyboard I²C | SDA 0, SCL 1 (LP IOs) | Tab5 Keyboard 0x6D, its IAP loader 0x54 |
-| Grove (Port A) | SDA 53, SCL 54 | user's |
-
-The system I²C also goes out to the RS-485 connector, the M-Bus and the STAMP pads: anything the
-user plugs in shares it with touch and power. Our scan saw an unexplained device at **0x28**
-**(unconfirmed: possibly the ST7121's second address)**.
-
-IO expanders (PI4IOE5V6408). nRESET is on CHIP_PU; **nINT isn't connected**, so their inputs
-can only be read, never wait on.
-
-| Pin | 0x43 | 0x44 |
-|---|---|---|
-| P0 | antenna: low internal, high MMCX | WLAN_PWR_EN (C6 power) |
-| P1 | SPK_EN (NS4150B amplifier) | — |
-| P2 | EXT5V_EN (Grove, M-Bus, side header 5 V) | — |
-| P3 | — | USB5V_EN (USB-A VBUS switch) |
-| P4 | LCD_RST | PWROFF_PULSE (to the power MCU) |
-| P5 | TP_RST | nCHG_QC_EN (low: 1 A charge, else 0.5 A) |
-| P6 | CAM_RST | CHG_STAT (input; only marks trickle/CC) |
-| P7 | HP_DET (input, headphones in) | CHG_EN |
-
-Registers: 0x03 direction (1 = out), 0x05 output, 0x07 output Hi-Z, 0x0B pull enable, 0x0D pull
-up/down, 0x0F input. **LCD_RST must be released as an input with its pull-up, never driven high**
-(the panel's side has no pull-up and push-pull high upsets the I²C bus, per M5Stack). M5GFX's
-power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
-
-### 2.2 Display and touch
-
-- 5" IPS 720×1280, **native portrait**. MIPI-DSI 2 lanes; DSI PHY on on-chip LDO 3 at 2500 mV
-  (the Olimex board's too). Backlight PWM on **GPIO22** (LEDC; 5 kHz in esp-bsp). No GPIO reset:
-  LCD_RST and TP_RST are expander lines.
-- Three panels by production date, told apart at run time (esp-bsp and the UserDemo agree):
-  release TP_RST, probe 0x14 (ACK: **ILI9881C + GT911**), else read 0x55's 16-bit register 0 (3:
-  **ST7123**, 1: **ST7121**). The keyboard demo drives GPIO23 high and sets 0x43 first, and sends
-  DCS 0x01 before reading 0x55: copy that order.
-
-| Panel | Timing (pixel clock, H pulse/back/front, V pulse/back/front) | Init sequence |
-|---|---|---|
-| ILI9881C (2025-05) | 60-80 MHz; 40/140/40, 4/20/20 | esp-bsp `disp_init_data.h` |
-| ST7123 (2025-10) | 70 MHz; 2/40/40, 2/8/220; lanes 965 Mbps | esp-bsp `disp_init_data_1.h` |
-| ST7121 (2026-04, ours) | 70 MHz; 2/40/40, 20/24/200 | esp-bsp `disp_init_data_st7121.h`, UserDemo `esp_lcd_st7121` |
-
-  Our pixel clock comes from 240 or 160 MHz by an integer: 70 MHz isn't one, 80 MHz is (M5GFX
-  uses 80): 802×1524 at 80 MHz is 65.5 Hz, 960 Mbps a lane at 24 bpp over 2 lanes. The factory
-  firmware scans 24 bpp on the ST712x panels, so our RGB888 scan needs no change.
-- Touch: interrupt **GPIO23**, reset TP_RST. ST712x at 0x55 (10 points; packet format in
-  M5Stack's ST7123 protocol PDF, **unread**). GT911 at 0x14: its INT pull-up stops it scanning, so
-  the vendors drive GPIO23 low and poll; only the old panel needs that.
-
-### 2.3 The keyboard (A164)
-
-- Plugs into the side header J9: I²C SDA **GPIO0**, SCL **GPIO1**, INT **GPIO50** (active low,
-  push-pull, 10 kΩ pull-up on the keyboard; asserted while events wait), power from 3.3 V.
-- An STM32F030 at **0x6D**, 100 or 400 kHz, 10 ms debounce, a 32-event FIFO. Registers: 0x01
-  INT_STAT (write 0 to clear), 0x02 EVENT_NUM, 0x03 RGB brightness, 0x10 mode (0 normal, 1 HID, 2
-  character), 0x20 normal event (bit 7 press, bits 6:4 row, 3:0 column; 0xFF empty), 0x60-0x65 two
-  WS2812 LEDs, 0xFE firmware version, 0xFD into its I²C loader at 0x54.
-- 70 keys in a logical 5×14 grid. **No Shift and no GUI key**: "Aa" is caps/shift, "sym" picks
-  the second legend, plus ctrl, alt, four arrows. We use **normal mode** (raw press and release)
-  and our own keymap; the keyboard's HID mode resolves Aa/sym itself and sends one key at a time.
-
-### 2.4 Wi-Fi coprocessor
-
-- ESP32-C6-MINI-1U on **SDIO 4-bit**: CLK 12, CMD 13, D0 11, D1 10, D2 9, D3 8 (SDMMC slot 1 by
-  the vendors). C6 reset (EN) **GPIO15**, active low. **GPIO14** to C6 IO2 **(unconfirmed: likely
-  the hosted protocol's data-ready or wake line)**. Power by WLAN_PWR_EN; antenna by 0x43 P0.
-- It runs Espressif's **esp-hosted** slave (UserDemo: host `esp_hosted` 1.4.0 with
-  `esp_wifi_remote` 0.8.5; slave image `ESP32C6-WiFi-SDIO-Interface-V1.4.1` **(unconfirmed on
-  ours)**). Host and slave versions must match. Updated by esp-hosted's slave OTA, or the internal
-  6-pin C6_ISP header (UART, EN, IO9).
-
-### 2.5 Everything else
-
-- **SD card:** SDMMC slot 0, 4-bit: CLK 43, CMD 44, D0-D3 39-42; I/O from on-chip LDO 4 at 3.3 V.
-  **No card detect** and no card power switch.
-- **USB-C:** USB-Serial/JTAG (GPIO24/25), console and flashing; also the charging input.
-  **USB-A:** HS OTG (UTMI PHY) as host, VBUS by USB5V_EN.
-- **Audio:** one I²S bus: MCLK 30, BCLK 27, LRCK 29, DOUT 26 (ES8388 playback), DIN 28 (ES7210
-  4-channel TDM capture: two mics, a loopback of the left output for echo cancelling, the headset
-  mic). Speaker through an NS4150B (SPK_EN); headphone jack HP_DET. **GPIO26/27 are the second
-  full-speed USB PHY's pads**, so the console PHY swap (`usbDeviceOnConsole`) is impossible here.
-- **Power:** 2S Li-ion (NP-F550 style; full ~8.2 V, cut-off 6.0 V). IP2326 charger (CHG_EN,
-  nCHG_QC_EN). INA226 (5 mΩ shunt) is the only battery voltage and current reading (charging reads
-  negative). A small power MCU (PMS150G) owns the power button and the main supply: **the P4 can't
-  read the power button**; it powers off by pulsing PWROFF_PULSE (the UserDemo: 3× 100 ms). RX8130
-  alarm and BMI270 INT1 wake the board from off through that MCU. RTC on a standby rail with a
-  backup cell (BT1).
-- **Buttons, LEDs:** BOOT is GPIO35 (readable). One LED, on the power MCU. No buzzer.
-- **Camera:** SC2356 (SC202CS) on MIPI-CSI (1-2 lanes), SCCB 0x36, CAM_RST. Its 24 MHz MCLK
-  comes from its own oscillator (X2, always on); the GPIO36 path (R27/R109) is not fitted, so
-  GPIO36 is only a strap with a pull-up (the vendors' LEDC clock on it does nothing).
-- **Ports:** RS-485 (TX 20, RX 21, DIR 34), M-Bus 30-pin, Grove, side header, STAMP pads (pin map
-  in the schematic, page 4; goes into the pin table). No Ethernet.
-- **Vendor gotchas:** the UserDemo sets drive strength 0 on SDIO, SD, I²C, I²S and display pins;
-  esp-bsp's `BSP_USB_POS/NEG` (GPIO20/19) are wrong.
+Moved to the board's document, `docs/boards/m5stack-tab5.md` (step 3), with the pin map and the
+connectors.
 
 ### 2.6 Open: the USB-C connection cycling
 
@@ -232,8 +137,11 @@ BMI270, the power MCU's off pulse, RS-485 as a port, and later the SC2356 camera
   card's power and detect, the Ethernet PHY's reset, the USB hub's reset and VBUS, and the codec's
   power use them. Storage is sized by the board (the Olimex: +24 bytes of internal RAM in all).
 - The expanders' lines go into `io`'s pin model (`devplan/io.md`) as their own chips
-  (`ioexp0`, `ioexp1`), so `io` shows and, by force, drives them: **step 3**, with a board that
-  has expanders to show (the Olimex has none; until then an expander line claims no pad).
+  (`ioexp0`, `ioexp1`), so `io` shows and, by force, drives them. **Built (step 3), smaller:**
+  `BoardExpander::pins` labels each wired pin, and `ioexp` (bmds_drivers: `io` is in bmds_io,
+  below the drivers) shows every expander pin's wiring, direction and level now. Holders and
+  forced changes in the claim registry, and the I/O Manager window, wait for a need: today each
+  line has one driver, and an expander line claims no pad.
 - Inputs that can't interrupt (HP_DET, CHG_STAT): read when something asks, or by the power
   service's slow tick (§6), never a poll of their own.
 
@@ -256,7 +164,7 @@ Olimex has no free LP IOs on a connector.
   a read, for the panel ID) before video mode starts: the panel's init sequence as a rodata table.
 - `BoardDisplay`: the link kind; for a panel, a list of candidate panels, each with a probe, its
   timing, its init table, and its touch controller. The Tab5's three panels are three entries; the
-  probe in §2.2 picks one at boot and logs it.
+  probe (`docs/boards/m5stack-tab5.md`, "Display and touch") picks one at boot and logs it.
 - **Backlight:** `Backlight` (LEDC PWM from a board line), `display/brightness` in sysconf, off
   with the display. Not on HDMI.
 - Raise `Scanout`'s 1080-line cap to the board's largest mode.
@@ -485,7 +393,11 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
 - [x] 2. Rotation measured and chosen (§3.5; 2026-11-23): the PPA, turning only the changes, in
   the present path. `Ppa::transform()` turns blocks; the SRM's DIG-734 workaround; the
   `display.rotate` benchmark; the surface's damage counters.
-- [ ] 3. Tab5 board definition, hardware document; its sdkconfig.defaults; expander lines in `io`.
+- [x] 3. Tab5 board definition, hardware document; its sdkconfig.defaults; expander lines shown
+  (2026-11-23: `boards/m5stack_tab5/`, every pad and connector, the expanders' pins and the
+  power-on steps, the three I²C buses with the keyboard's on LP I²C; `docs/boards/m5stack-tab5.md`;
+  `ioexp`; the main and recovery firmware build for both boards, recovery from
+  `build-recovery-<board>`. Not yet run on the Tab5: step 4).
 - [ ] 4. Tab5 boots to the serial shell with its SD card; §2.6 checked.
 - [ ] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
 - [ ] 6. Landscape desktop on the Tab5.

@@ -42,9 +42,13 @@ directory under `components/bmds_board/boards/`. The default is the Olimex ESP32
 folder, which then keeps its own `sdkconfig`:
 
 ```bash
+idf.py -B build-recovery-m5stack_tab5 -C recovery -DBMDS_BOARD=m5stack_tab5 build
 idf.py -B build-tab5 -DBMDS_BOARD=m5stack_tab5 build
-idf.py -B build-recovery-tab5 -C recovery -DBMDS_BOARD=m5stack_tab5 build
 ```
+
+Its recovery is built in `build-recovery-<board>` (the default board's in `build-recovery`): the
+main build's flash and update package take the recovery image from there (`BMDS_RECOVERY_BIN`),
+so build recovery first.
 
 The board's `sdkconfig.defaults` is layered over the repository's (then recovery's own), by
 `cmake/board.cmake`; a folder configured for one board refuses another's `BMDS_BOARD`.

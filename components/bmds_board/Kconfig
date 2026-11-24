@@ -11,10 +11,15 @@ menu "BMDS board"
         config BMDS_BOARD_OLIMEX_ESP32P4_PC
             bool "Olimex ESP32-P4-PC"
             depends on IDF_TARGET_ESP32P4
+
+        config BMDS_BOARD_M5STACK_TAB5
+            bool "M5Stack Tab5"
+            depends on IDF_TARGET_ESP32P4
     endchoice
 
     config BMDS_BOARD_DIR
         string
         default "olimex_esp32p4_pc" if BMDS_BOARD_OLIMEX_ESP32P4_PC
+        default "m5stack_tab5" if BMDS_BOARD_M5STACK_TAB5
 
 endmenu
