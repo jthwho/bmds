@@ -22,12 +22,15 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/timers.h>
+#include <driver/gpio.h>
 #include <hal/efuse_hal.h>
 #include <sdkconfig.h>
 #include <bmds/blake2s.h>
+#include <bmds/board.h>
 #include <bmds/clock.h>
 #include <bmds/datetime.h>
 #include <bmds/input.h>
+#include <bmds/io.h>
 #include <bmds/inputevent.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
@@ -39,6 +42,7 @@
 #include <bmds/rommanifest.h>
 #include <bmds/storage.h>
 #include <bmds/sysconf.h>
+#include <bmds/staticobject.h>
 #include <bmds/system.h>
 #include <bmds/thread.h>
 #include <bmds/update.h>
@@ -1344,6 +1348,99 @@ namespace {
                 return;
         }
 
+        // The board's button (BOOT on both boards: a strap, so held through reset it is the ROM's
+        // download mode, not this): held ButtonHoldMs within RecoveryKeyUs of the start, recovery
+        // (devplan/tab5.md §3.6; for a board without a keyboard). Its edges start and stop a
+        // timer; nothing polls; after the window its interrupt is let go.
+        constexpr uint32_t              ButtonHoldMs = 2000;
+        constinit StaticTimer_t         buttonTimerBuffer;
+        constinit StaticTimer_t         buttonWindowBuffer;
+        constinit TimerHandle_t         buttonTimer = nullptr;
+        constinit TimerHandle_t         buttonWindow = nullptr;
+        constexpr uint32_t              ButtonTaskStack = 4096;
+        constinit StaticObject<IoClaim> buttonClaim; // the pad, ours for the window (else not watched)
+
+        bool buttonDown() {
+                const BoardLine &b = board().userButton;
+                return (gpio_get_level(static_cast<gpio_num_t>(b.gpio)) != 0) != b.activeLow;
+        }
+
+        void buttonIsr(void *) {
+                BaseType_t woken = pdFALSE;
+                if (buttonDown()) {
+                        (void)xTimerResetFromISR(buttonTimer, &woken);
+                } else {
+                        (void)xTimerStopFromISR(buttonTimer, &woken);
+                }
+                if (woken == pdTRUE) portYIELD_FROM_ISR();
+                return;
+        }
+
+        void buttonHeld(TimerHandle_t) {
+                if (!buttonDown() || System::uptimeUs() >= RecoveryKeyUs + ButtonHoldMs * 1000ll) return;
+                // On a task of its own (the timer task's stack is too small for the flash and VFS),
+                // which restarts the system or, failing, ends. Not a Thread: only a thread itself may
+                // detach it (an assert, found 2026-11-23 when it was detached from here).
+                (void)xTaskCreatePinnedToCore(
+                        [](void *) {
+                                bmdsInfo("Update: the button held at the start: starting recovery");
+                                const Error err = startRecovery();
+                                bmdsErr("Update: can't start recovery: %s", err.desc());
+                                vTaskDelete(nullptr);
+                        },
+                        "recovery", ButtonTaskStack, nullptr, 2, nullptr, tskNO_AFFINITY);
+                return;
+        }
+
+        void buttonWindowEnded(TimerHandle_t) {
+                (void)gpio_isr_handler_remove(static_cast<gpio_num_t>(board().userButton.gpio));
+                (void)gpio_set_intr_type(static_cast<gpio_num_t>(board().userButton.gpio), GPIO_INTR_DISABLE);
+                buttonClaim->reset(); // the pad free for others (io's ports) again
+                return;
+        }
+
+        void watchButton() {
+                const BoardLine &b = board().userButton;
+                if (!b.isGpio() || System::uptimeUs() >= RecoveryKeyUs) return;
+                // The Olimex board's BOOT is also its Ethernet's TXD1: every packet sent is edges
+                // on it. A button shared with Ethernet is never watched.
+                const BoardEthernet &e = board().ethernet;
+                if (e.phy != BoardEthPhy::None &&
+                    (b.gpio == e.txd0 || b.gpio == e.txd1 || b.gpio == e.txEn || b.gpio == e.rxd0 || b.gpio == e.rxd1 ||
+                     b.gpio == e.crsDv || b.gpio == e.refClk || b.gpio == e.mdc || b.gpio == e.mdio))
+                        return;
+                const auto pin = static_cast<gpio_num_t>(b.gpio);
+                // The pad ours while watched: one an io port of the user's holds (a setting naming
+                // it) isn't the button now, and its edges aren't to start recovery.
+                const IoUse uses[] = {{Io::pad(b.gpio), "the button (recovery at the start)"}};
+                auto [claim, cerr] = Io::claim("update", uses, 0, nullptr);
+                if (cerr.isError()) {
+                        bmdsInfo("Update: the button's pad is in use: not watched for recovery");
+                        return;
+                }
+                buttonClaim.create(std::move(claim));
+                buttonTimer = xTimerCreateStatic("button", pdMS_TO_TICKS(ButtonHoldMs), pdFALSE, nullptr, buttonHeld,
+                                                 &buttonTimerBuffer);
+                const uint32_t leftMs = uint32_t((RecoveryKeyUs - System::uptimeUs()) / 1000) + 1;
+                buttonWindow = xTimerCreateStatic("buttonwin", pdMS_TO_TICKS(leftMs), pdFALSE, nullptr,
+                                                  buttonWindowEnded, &buttonWindowBuffer);
+                esp_err_t err = gpio_set_direction(pin, GPIO_MODE_INPUT);
+                if (err == ESP_OK) err = gpio_set_intr_type(pin, GPIO_INTR_ANYEDGE);
+                if (err == ESP_OK) {
+                        err = gpio_install_isr_service(0);
+                        if (err == ESP_ERR_INVALID_STATE) err = ESP_OK; // another driver's
+                }
+                if (err == ESP_OK) err = gpio_isr_handler_add(pin, buttonIsr, nullptr);
+                if (err == ESP_OK) err = gpio_intr_enable(pin);
+                if (err != ESP_OK) {
+                        bmdsWarn("Update: the button can't start recovery: %s", esp_err_to_name(err));
+                        return;
+                }
+                (void)xTimerStart(buttonWindow, 0);
+                if (buttonDown()) (void)xTimerStart(buttonTimer, 0); // held already
+                return;
+        }
+
 } // namespace
 
 Error Update::watch() {
@@ -1369,6 +1466,9 @@ Error Update::confirm() {
                 settledTimer = xTimerCreateStatic("settled", pdMS_TO_TICKS(SettledMs), pdFALSE, nullptr, settled,
                                                   &settledBuffer);
                 if (settledTimer != nullptr) (void)xTimerStart(settledTimer, 0);
+                // After the io ports' stage: a port of the user's on the button's pad has it, and
+                // then it isn't watched (the claim below fails), nor taken from the port.
+                watchButton();
         }
         // A no-op unless this firmware was just switched to (on probation).
         return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK ? Error::Ok : Error::IoError;

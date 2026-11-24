@@ -315,6 +315,16 @@ until silicon v3; then test again.
   the 2D-DMA's write rate halved the underruns but also the PPA's turns (its writes go through the
   same master): the regulator can't tell them apart. Regulating the 2D-DMA's reads as well made it
   worse, and an interrupt watchdog fired.
+- **An inline function can land in flash, and an IRAM interrupt calling it crashes mid flash
+  write** (2026-11-23, `devplan/tab5.md` step 8): `Surface::askedFromIsr()`, inline in its header,
+  grew a call and the compiler emitted it out of line (a weak symbol in flash); the scanout's
+  block interrupt (the DW-GDMA's, IRAM-safe) called it, and at the first frame swap during an
+  update's flash write: "Cache error", MEPC in flash, the update failing (and a second try leaving
+  no recovery firmware). Helpers an IRAM interrupt calls are `[[gnu::always_inline]]` now, and
+  `StaticObject::operator->` (out of line too) is kept out of them (the crypto DMA's done
+  interrupt had the same fault, unseen). To find them: disassemble `.iram0.text` and list calls
+  whose target is in flash (0x40000000-0x43ffffff), as step 8 did; those reached only with the
+  cache on are fine.
 - **The DSI bridge's FIFO doesn't drain in the vertical blanking:** a stream restart waiting 1 ms
   for it (enough at 720p's 30 lines) left a panel's (264 lines, 2.6 ms) frame out of step and
   underran; the wait now spans the blanking.

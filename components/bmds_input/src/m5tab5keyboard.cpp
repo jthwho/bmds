@@ -175,7 +175,8 @@ Error M5Tab5Keyboard::init() {
         // task, which reads the line to tell which.
         const auto    pin = static_cast<gpio_num_t>(b.interrupt.gpio);
         gpio_config_t io = {};
-        io.pin_bit_mask = 1ull << b.interrupt.gpio;
+        const int     gpio = b.interrupt.gpio; // a GPIO (checked above); masked: a board without one's
+        io.pin_bit_mask = 1ull << (gpio & 63); // -1 is a constant the compiler would shift by
         io.mode = GPIO_MODE_INPUT;
         io.pull_down_en = GPIO_PULLDOWN_ENABLE;
         io.intr_type = GPIO_INTR_ANYEDGE;
@@ -225,7 +226,9 @@ bool M5Tab5Keyboard::isLineAsserted() const {
 
 // Woken by the line's edges, Input's lock changes and the next key repeat: nothing else.
 void M5Tab5Keyboard::run() {
-        if (!isLineAsserted()) (void)attach();
+        // At the start, tried whatever the line says: low is a keyboard with keys already queued
+        // (Esc held at power on) as well as no keyboard; the bus tells them apart.
+        if (attach().isOk() && isLineAsserted() && drain().isError()) detach();
         for (;;) {
                 const uint32_t repeatIn = _attached ? _decoder.repeat(nowMs(), emit, this) : KeyboardDecoder::NoRepeat;
                 (void)_wake.acquire(repeatIn == KeyboardDecoder::NoRepeat ? WaitForever : repeatIn);
@@ -235,7 +238,8 @@ void M5Tab5Keyboard::run() {
                         showLeds();
                 }
                 if (!_attached) {
-                        if (!isLineAsserted()) (void)attach(); // its pull-up: it came
+                        // Its pull-up: it came; keys it queued as it started, keyed at once.
+                        if (!isLineAsserted() && attach().isOk() && isLineAsserted() && drain().isError()) detach();
                         continue;
                 }
                 if (isLineAsserted() && drain().isError()) detach(); // no answer: it went
@@ -262,14 +266,19 @@ Error M5Tab5Keyboard::attach() {
                         break;
                 }
         }
-        // Normal mode (raw keys), only its events raise the line, the LEDs ours, the queue empty.
-        if (err.isOk()) err = _device->writeRegister(RegMode, 0, BusTimeoutMs);
+        // Normal mode (raw keys; its default: set only if it isn't, as a switch empties the queue,
+        // and a key held as it started must reach the AttachKey handler), only its events raising
+        // the line, the LEDs ours. Its queue is kept: drained by the caller.
+        if (err.isOk()) {
+                auto [mode, merr] = _device->readRegister(RegMode, BusTimeoutMs);
+                err = merr;
+                if (err.isOk() && mode != 0) err = _device->writeRegister(RegMode, 0, BusTimeoutMs);
+        }
         if (err.isOk()) err = _device->writeRegister(RegIntConfig, 0x01, BusTimeoutMs);
         if (err.isOk()) err = _device->writeRegister(RegLedMode, 1, BusTimeoutMs);
-        if (err.isOk()) err = _device->writeRegister(RegEventCount, 0, BusTimeoutMs);
-        if (err.isOk()) err = _device->writeRegister(RegIntStatus, 0, BusTimeoutMs);
         if (err.isError()) return err;
         _attached = true;
+        _attachedMs = nowMs();
         _ctrl = _alt = _aa = _aaUsed = _oneShot = _sym = false;
         for (Down &d : _down) d = Down();
         _decoder.setLocks(_locks.load(std::memory_order_acquire));
@@ -366,6 +375,8 @@ void M5Tab5Keyboard::key(uint8_t row, uint8_t col, bool pressed) {
                 slot->col = col;
                 slot->usage = _sym ? def.symUsage : def.usage;
                 slot->shift = (_sym ? def.symShift : def.shift) || _oneShot;
+                // Held as it came (or as the system started): Esc there starts recovery.
+                if (nowMs() - _attachedMs < Input::AttachKeyMs) Input::attachKey(slot->usage);
                 if (_oneShot) {
                         _oneShot = false;
                         showLeds();

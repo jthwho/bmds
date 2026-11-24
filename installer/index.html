@@ -135,7 +135,7 @@ summary { cursor: pointer; color: var(--accent); }
 <body>
 <main>
 <h1>BMDS</h1>
-<p class="subtitle">Bare Metal Do Stuff &mdash; installer for the Olimex ESP32-P4-PC</p>
+<p class="subtitle">Bare Metal Do Stuff &mdash; installer for the Olimex ESP32-P4-PC and the M5Stack Tab5</p>
 
 <section class="box" data-step="unsupported" hidden>
 <h2>Browser</h2>
@@ -146,6 +146,10 @@ computer. Or flash with esptool from the release's flash zip<span class="release
 
 <section class="box">
 <h2>1. Firmware</h2>
+<div id="board-choice" hidden>
+<p class="muted">Which board? The page can't tell them apart: they have the same chip.</p>
+<label class="choice">Board <select id="board"></select></label>
+</div>
 <p class="info" id="firmware-info">Not chosen yet.</p>
 <div id="folder-picker" hidden>
 <p class="muted">Choose the firmware folder (the one with <code>flash.json</code>, made by
@@ -200,16 +204,21 @@ DIR</code>, then <code>rom import DIR</code> afterwards), or update on the board
 <h2>3. Install</h2>
 <p class="error">The install failed: <span id="flash-problem"></span></p>
 <p class="muted">The board's recovery firmware may still start; if not, reload this page and try
-again. Holding BOOT while pressing RESET puts the board in its download mode by hand.</p>
+again. Holding BOOT while the board resets (its RESET button) puts it in its download mode by
+hand.</p>
 </section>
 
 <section class="box" data-step="done" hidden>
 <h2>3. Installed</h2>
 <p class="good">BMDS is installed and the board is starting.</p>
-<p>Next, plug in the monitor, keyboard, mouse and Ethernet, and put in an SD card (FAT32 or
+<p data-board="olimex_esp32p4_pc">Next, plug in the monitor, keyboard, mouse and Ethernet, and put in an SD card (FAT32 or
 exFAT). A window on the desktop offers to install the standard set of programs from the network.
 Without a network, unzip the release's packages zip<span class="packages-link"></span> onto the
 card first: the window finds the packages there.</p>
+<p data-board="m5stack_tab5" hidden>Next, attach the Tab5 Keyboard (or a USB one) and put in an SD
+card (FAT32 or exFAT). Wi-Fi isn't supported yet, so unzip the release's packages
+zip<span class="packages-link"></span> onto the card first: the desktop's window finds the
+packages there.</p>
 </section>
 
 <section class="box" id="setup" hidden>

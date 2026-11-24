@@ -87,6 +87,7 @@ class M5Tab5Keyboard {
                 uint8_t              _ledsShown = 0xff; // the LED state written (0xff: none yet)
                 uint32_t             _aaDownMs = 0;     // when Aa went down
                 uint32_t             _aaTapMs = 0;      // when the last tap began (a double tap's)
+                uint32_t             _attachedMs = 0;   // when it attached (keys then: Input::attachKey())
                 bool                 _attached = false;
                 bool                 _ctrl = false;
                 bool                 _alt = false;

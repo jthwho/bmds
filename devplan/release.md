@@ -64,6 +64,19 @@ table (0x8000), the main firmware (`ota_0`, 0x10000), the recovery firmware (`ot
 the blank `otadata` (0x570000) and the ROM (0x600000). `/flash` and `nvs` get no image: a fresh
 install erases them, and the first boot formats `/flash` and fills it with its defaults.
 
+### 3b. Boards (2026-11-23, `tab5.md` step 8)
+
+A release is built for every board (`components/bmds_board/boards/`) and chip variant: `tools/release`
+builds `build-release/BOARD-VARIANT` and its recovery, the packages once (they are the chip's, not a
+board's). Each board's files carry its `CONFIG_BMDS_BOARD_RELEASE_PREFIX` before the variant: the
+Olimex board's is empty, so its names stay as published (`bmds-X.Y.Z-p4r1.bmup`, `bmds-p4r1.bmup`:
+every installed board's `update/url` names the latter); the Tab5's is `m5stack_tab5-`
+(`bmds-X.Y.Z-m5stack_tab5-p4r1-flash.zip`, `bmds-m5stack_tab5-p4r1.bmup`, which its `update/url`
+names). The `.bmup` already names its board, and a board refuses another's (`update.md`). `flash.json`
+carries `board` and `boardName`; the site's `firmware/latest.json` is format 2 (`boards`: each
+board's name and variants, at `firmware/VERSION/BOARD/VARIANT/`), and the installer asks which
+board before it connects (the two have the same chip: it can't tell).
+
 ### 3a. Chip revisions: two builds
 
 The P4's silicon before v3.0 and from v3.0 on need different builds

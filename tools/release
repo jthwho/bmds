@@ -8,23 +8,27 @@
 # Makes a release of BMDS (devplan/release.md §3, §5; devplan/packages.md §25): every file a GitHub
 # release carries, in release/VERSION/, and with --publish the GitHub release itself.
 #
-#   tools/release [--dev] [--variant NAME]... [--skip-packages] [--publish] [--repo OWNER/NAME]
-#                 [--remote NAME]
+#   tools/release [--dev] [--board NAME]... [--variant NAME]... [--skip-packages] [--publish]
+#                 [--repo OWNER/NAME] [--remote NAME]
 #   tools/release site --from DIR --out SITE
 #
 # A release is made from a clean tree whose HEAD is tagged vX.Y.Z, X.Y.Z being bmds/version.h's,
 # with a "## X.Y.Z" section in RELEASE_NOTES.md. --dev makes one from any tree (to try it; its
 # version is the firmware's, "0.1.0+0269544e-dirty"), and never publishes.
 #
-# Run it with ESP-IDF's environment (. ~/esp/esp-idf/export.sh). It builds, in order:
-#   build-release/VARIANT-recovery, build-release/VARIANT   the firmware, from sdkconfig.defaults
-#                                                           and the variant's settings only
-#   build-release/dist                                      the packages (tools/bmds-dist)
-# and writes to release/VERSION/:
-#   bmds-VERSION-VARIANT-flash.zip   the flash images, flash.json (tools/mkinstaller's) and a
-#                                    README.txt with the esptool command
-#   bmds-VERSION-VARIANT.bmup        the update package (signed with the dev key: release.md §2)
-#   bmds-VARIANT.bmup                the same, named for releases/latest/download/ (update/url)
+# Run it with ESP-IDF's environment (. ~/esp/esp-idf/export.sh). For each board (every one in
+# components/bmds_board/boards/ unless --board names some; devplan/tab5.md §3.10) and chip variant
+# it builds, in order:
+#   build-release/BOARD-VARIANT-recovery, build-release/BOARD-VARIANT   the firmware, from the
+#                                    repository's, the board's and the variant's settings only
+# then build-release/dist, the packages (tools/bmds-dist: one set, every board's), and writes to
+# release/VERSION/ (PREFIX: the board's CONFIG_BMDS_BOARD_RELEASE_PREFIX, "" for the Olimex board,
+# whose names were published before the second board: every installed one's update/url names them;
+# "m5stack_tab5-" for the Tab5):
+#   bmds-VERSION-PREFIXVARIANT-flash.zip   the flash images, flash.json (tools/mkinstaller's) and
+#                                    a README.txt with the esptool command
+#   bmds-VERSION-PREFIXVARIANT.bmup  the update package (signed with the dev key: release.md §2)
+#   bmds-PREFIXVARIANT.bmup          the same, named for releases/latest/download/ (update/url)
 #   NAME_VERSION.bmpk                every package
 #   index.bmpi                       the package list for Pages: its files named by this release's
 #                                    download URLs, signed with the dev key
@@ -40,8 +44,9 @@
 # REPO defaults to jthwho/bmds ($BMDS_GITHUB_REPO), REMOTE to github.
 #
 # `site` lays out the Pages site from a release's files (the workflow runs it, .github/workflows/
-# pages.yml): installer/, firmware/VERSION/VARIANT/ (each flash zip unpacked), firmware/latest.json
-# and packages/index.bmpi.
+# pages.yml): installer/, firmware/VERSION/BOARD/VARIANT/ (each flash zip unpacked),
+# firmware/latest.json (format 2: the boards, each with its name and variants) and
+# packages/index.bmpi.
 #
 # Python's standard library only.
 
@@ -67,9 +72,12 @@ INSTALLER = os.path.join(ROOT, "installer")
 # The project's own GitHub repository (packages.md §25): its releases hold the files.
 DEFAULT_REPO = "jthwho/bmds"
 
-# The board released (docs/boards/): its directory under components/bmds_board/boards/. One board
-# for now; the release's names gain the board with the second (devplan/tab5.md §3.10).
-BOARD = "olimex_esp32p4_pc"
+# The boards (docs/boards/): their directories under components/bmds_board/boards/.
+BOARDS_DIR = os.path.join(ROOT, "components", "bmds_board", "boards")
+
+
+def boards():
+    return sorted(d for d in os.listdir(BOARDS_DIR) if os.path.isdir(os.path.join(BOARDS_DIR, d)))
 
 # The chip variants (release.md §3a): the settings each adds to sdkconfig.defaults.
 VARIANTS = {
@@ -146,8 +154,9 @@ def build_wrapper():
     return found
 
 
-def build_firmware(project, build_dir, variant, extra_defines):
-    """Configures BUILD_DIR from sdkconfig.defaults plus the variant's settings, then builds it."""
+def build_firmware(project, build_dir, board, variant, extra_defines):
+    """Configures BUILD_DIR from the repository's, the board's and the variant's settings, then
+    builds it."""
     os.makedirs(build_dir, exist_ok=True)
     variant_defaults = os.path.join(build_dir, "variant.defaults")
     with open(variant_defaults, "w") as f:
@@ -155,7 +164,7 @@ def build_firmware(project, build_dir, variant, extra_defines):
         f.write("".join(line + "\n" for line in VARIANTS[variant]))
     # The repository's, the board's (cmake/board.cmake), the project's, the variant's.
     defaults = [os.path.join(ROOT, "sdkconfig.defaults"),
-                os.path.join(ROOT, "components", "bmds_board", "boards", BOARD, "sdkconfig.defaults")]
+                os.path.join(BOARDS_DIR, board, "sdkconfig.defaults")]
     if project != ROOT:
         defaults.append(os.path.join(project, "sdkconfig.defaults"))
     defaults.append(variant_defaults)
@@ -163,7 +172,7 @@ def build_firmware(project, build_dir, variant, extra_defines):
     sdkconfig = os.path.join(build_dir, "sdkconfig")
     if os.path.exists(sdkconfig):
         os.remove(sdkconfig)
-    run(["idf.py", "-C", project, "-B", build_dir, "-DIDF_TARGET=esp32p4",
+    run(["idf.py", "-C", project, "-B", build_dir, "-DIDF_TARGET=esp32p4", "-DBMDS_BOARD=" + board,
          "-DSDKCONFIG=" + sdkconfig, "-DSDKCONFIG_DEFAULTS=" + ";".join(defaults),
          *extra_defines, "reconfigure"])
     run([build_wrapper()], cwd=build_dir)
@@ -210,8 +219,9 @@ def make_flash_zip(out_dir, name, build_dir, variant, version):
     shutil.rmtree(stage, ignore_errors=True)
     descriptor = mkinstaller.make_firmware(build_dir, stage, variant)
     pairs = " ".join("0x%x %s" % (im["offset"], im["file"]) for im in descriptor["images"])
+    revisions = "before v3.0" if variant == "p4r1" else "v3.0 on"
     with open(os.path.join(stage, "README.txt"), "w") as f:
-        f.write("BMDS %s for the Olimex ESP32-P4-PC (%s: chip revisions before v3.0)\n\n" % (version, variant))
+        f.write("BMDS %s for the %s (%s: chip revisions %s)\n\n" % (version, descriptor["boardName"], variant, revisions))
         f.write("The web installer flashes these from Chrome or Edge. Without it, use esptool\n")
         f.write("(pip install esptool), the board on its USB port, from this folder:\n\n")
         f.write("  esptool --chip esp32p4 write-flash --flash-mode %s --flash-freq %s --flash-size %s \\\n"
@@ -329,14 +339,15 @@ def site_main(argv):
         fail("%s has no bmds-*-flash.zip" % opts.source)
     shutil.rmtree(opts.out, ignore_errors=True)
     shutil.copytree(INSTALLER, opts.out, ignore=shutil.ignore_patterns("README.md"))
-    latest = {"format": 1, "variants": {}}
+    latest = {"format": 2, "boards": {}}
     for name in flash_zips:
         with zipfile.ZipFile(os.path.join(opts.source, name)) as z:
             top = name[:-len(".zip")] + "/"
             with z.open(top + "flash.json") as f:
                 descriptor = json.load(f)
             version, variant = descriptor["version"], descriptor["variant"]
-            dest = os.path.join(opts.out, "firmware", version, variant)
+            board = descriptor.get("board", "olimex_esp32p4_pc")
+            dest = os.path.join(opts.out, "firmware", version, board, variant)
             os.makedirs(dest)
             for member in z.namelist():
                 if member.startswith(top) and not member.endswith("/") and "/" not in member[len(top):]:
@@ -345,8 +356,9 @@ def site_main(argv):
         if latest.get("version", version) != version:
             fail("the flash zips are of different versions (%s, %s)" % (latest["version"], version))
         latest["version"] = version
-        latest["variants"][variant] = "firmware/%s/%s/flash.json" % (version, variant)
-        say("site: firmware %s %s" % (version, variant))
+        entry = latest["boards"].setdefault(board, {"name": descriptor.get("boardName", board), "variants": {}})
+        entry["variants"][variant] = "firmware/%s/%s/%s/flash.json" % (version, board, variant)
+        say("site: firmware %s %s %s" % (version, board, variant))
     # The release's page and its packages zip, for the installer's links: the tag is the version
     # without the firmware's commit (0.1.0+72cba49a is v0.1.0's).
     release = latest["version"].split("+")[0]
@@ -373,6 +385,8 @@ def main():
         return
     parser = argparse.ArgumentParser(description="Makes a release of BMDS into release/VERSION/.")
     parser.add_argument("--dev", action="store_true", help="from any tree, to try it (never published)")
+    parser.add_argument("--board", action="append", choices=boards(),
+                        help="boards to build (default: every one)")
     parser.add_argument("--variant", action="append", choices=sorted(VARIANTS),
                         help="chip variants to build (default: p4r1)")
     parser.add_argument("--skip-packages", action="store_true", help="leave out the packages and sources")
@@ -382,6 +396,7 @@ def main():
     parser.add_argument("--remote", default="github", help="the git remote of that repository (default: github)")
     opts = parser.parse_args()
     variants = opts.variant or ["p4r1"]
+    targets = [(b, v) for b in (opts.board or boards()) for v in variants]
 
     if not shutil.which("idf.py"):
         fail("idf.py isn't on PATH: run . ~/esp/esp-idf/export.sh first")
@@ -396,21 +411,21 @@ def main():
     # so the same commit makes the same files (devplan/debuginfo.md §13b).
     os.environ.setdefault("SOURCE_DATE_EPOCH", git("log", "-1", "--format=%ct"))
 
-    # The firmware, for each variant: the recovery first (the main build carries it).
+    # The firmware, for each board and variant: the recovery first (the main build carries it).
     built = {}
-    for variant in variants:
-        recovery_dir = os.path.join(BUILDS, variant + "-recovery")
-        main_dir = os.path.join(BUILDS, variant)
-        say("building the %s recovery firmware in %s" % (variant, recovery_dir))
-        build_firmware(os.path.join(ROOT, "recovery"), recovery_dir, variant, [])
-        say("building the %s firmware in %s" % (variant, main_dir))
-        build_firmware(ROOT, main_dir, variant,
+    for board, variant in targets:
+        recovery_dir = os.path.join(BUILDS, "%s-%s-recovery" % (board, variant))
+        main_dir = os.path.join(BUILDS, "%s-%s" % (board, variant))
+        say("building the %s %s recovery firmware in %s" % (board, variant, recovery_dir))
+        build_firmware(os.path.join(ROOT, "recovery"), recovery_dir, board, variant, [])
+        say("building the %s %s firmware in %s" % (board, variant, main_dir))
+        build_firmware(ROOT, main_dir, board, variant,
                        ["-DBMDS_RECOVERY_BIN=" + os.path.join(recovery_dir, "bmds_recovery.bin")])
-        built[variant] = (main_dir, recovery_dir)
+        built[(board, variant)] = (main_dir, recovery_dir)
 
     # The version as the firmware carries it ("0.1.0", or "0.1.0+0269544e-dirty" for --dev).
     mkinstaller = load_tool("mkinstaller")
-    first_main = built[variants[0]][0]
+    first_main = built[targets[0]][0]
     _, firmware_version = mkinstaller.app_info(os.path.join(first_main, "bmds.bin"))
     name_version = version if not opts.dev else firmware_version.replace("+", "-")
     if not opts.dev and firmware_version.split("+")[0] != version:
@@ -426,8 +441,9 @@ def main():
     with open(notes_path, "w") as f:
         f.write(notes)
 
-    for variant, (main_dir, recovery_dir) in built.items():
-        base = "bmds-%s-%s" % (name_version, variant)
+    for (board, variant), (main_dir, recovery_dir) in built.items():
+        prefix = mkinstaller.board_of(main_dir)[2]
+        base = "bmds-%s-%s%s" % (name_version, prefix, variant)
         say("making %s-flash.zip" % base)
         make_flash_zip(out_dir, base + "-flash", main_dir, variant, firmware_version)
         say("making %s.bmup" % base)
@@ -441,7 +457,7 @@ def main():
              "--partitions", os.path.join(ROOT, "partitions.csv"),
              "--accept", os.path.join(ROOT, "keys", "dev.pub")])
         # The same under a name without the version: update/url's releases/latest/download/.
-        shutil.copy(os.path.join(out_dir, base + ".bmup"), os.path.join(out_dir, "bmds-%s.bmup" % variant))
+        shutil.copy(os.path.join(out_dir, base + ".bmup"), os.path.join(out_dir, "bmds-%s%s.bmup" % (prefix, variant)))
 
     if not opts.skip_packages:
         dist_dir = os.path.join(BUILDS, "dist")

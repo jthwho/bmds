@@ -32,14 +32,16 @@ BMDS_NAMESPACE_BEGIN
 namespace {
 
         // Where this board's packages are published (devplan/update.md §17): one URL that names the newest,
-        // the project's latest release's for this chip variant (devplan/packages.md §25).
+        // the project's latest release's for this board and chip variant (devplan/packages.md §25,
+        // devplan/tab5.md §3.10).
 #if CONFIG_ESP32P4_SELECTS_REV_LESS_V3
 #define BMDS_UPDATE_VARIANT "p4r1"
 #else
 #define BMDS_UPDATE_VARIANT "p4r3"
 #endif
         BMDS_SYSCONF(updateUrl, "update/url", Config::Type::String,
-                     "https://github.com/jthwho/bmds/releases/latest/download/bmds-" BMDS_UPDATE_VARIANT ".bmup",
+                     "https://github.com/jthwho/bmds/releases/latest/download/"
+                     "bmds-" CONFIG_BMDS_BOARD_RELEASE_PREFIX BMDS_UPDATE_VARIANT ".bmup",
                      "Where this board's update packages are published: a URL naming the newest (update fetch)", 0,
                      1023, nullptr, nullptr)
 

@@ -446,10 +446,16 @@ class Surface {
                 friend class Scanout;
                 friend struct ScanoutIsr;
 
-                // For the scanout (its interrupt).
+                // For the scanout (its interrupt, which runs with the flash's cache off: everything it
+                // calls here is forced inline, as an inline function the compiler leaves out of line
+                // lands in flash. Found 2026-11-23: askedFromIsr() out of line in flash, a cache
+                // error at the first swap during an update's flash write; docs/platforms/esp32p4.md).
                 // While the flash is written (the cache off), @p notify false: the waiters, whose
                 // semaphores may be on stacks in PSRAM, are woken by notifyFromIsr() afterwards.
-                const uint8_t *askedFromIsr() const { return scanBuffer(_front.load(std::memory_order_relaxed) ^ 1); }
+                [[gnu::always_inline]] const uint8_t *askedFromIsr() const {
+                        const uint32_t i = _front.load(std::memory_order_relaxed) ^ 1;
+                        return _turn != Turn::None ? _scan[i] : _buffers[i];
+                }
                 // The scan's side: turned, the scan buffers and their (turned) size.
                 const uint8_t *scanBuffer(uint32_t i) const { return _turn != Turn::None ? _scan[i] : _buffers[i]; }
                 const uint8_t *scanned() const { return scanBuffer(_front.load(std::memory_order_acquire)); }
@@ -458,17 +464,17 @@ class Surface {
                 uint16_t       scanHeight() const { return isQuarterTurned() ? _width : shownHeight(); }
                 size_t         scanStride() const { return size_t(scanWidth()) * BytesPerPixel; }
                 // A present waits to be swapped in, and no hold keeps it waiting.
-                bool swapDueFromIsr() const {
+                [[gnu::always_inline]] bool swapDueFromIsr() const {
                         return _asked.load(std::memory_order_acquire) &&
                                _swapHolds.load(std::memory_order_acquire) == 0;
                 }
                 void           swappedFromIsr(bool notify);
-                void           frameFromIsr(bool notify) {
+                [[gnu::always_inline]] void frameFromIsr(bool notify) {
                         _frames.fetch_add(1, std::memory_order_release);
                         if (notify) notifyFromIsr();
                         return;
                 }
-                void notifyFromIsr() {
+                [[gnu::always_inline]] void notifyFromIsr() {
                         if (_waiters.hasWaiters()) _waiters.notifyFromIsr();
                         return;
                 }

@@ -135,9 +135,12 @@ namespace {
         constinit std::atomic<bool>       idfHoldsAes{false};
         constinit Dma                     dma;
         constinit StaticObject<Semaphore> dmaDone;
+        // The interrupt's way to it: StaticObject's accessor is out of line, in flash, and the GDMA's
+        // interrupt runs with the flash's cache off (a cache error mid flash write: tab5.md step 8).
+        constinit Semaphore *dmaDoneIsr = nullptr;
 
         bool IRAM_ATTR dmaEof(gdma_channel_handle_t, gdma_event_data_t *, void *) {
-                dmaDone->releaseFromIsr();
+                dmaDoneIsr->releaseFromIsr();
                 return false; // releaseFromIsr() switches at the interrupt's end
         }
 
@@ -156,6 +159,7 @@ namespace {
                 dma.tail = dma.head + Line;
                 dma.blockBytes = total;
                 dmaDone.create(1u, 0u);
+                dmaDoneIsr = &*dmaDone;
                 gdma_channel_alloc_config_t config = {};
                 if (gdma_new_axi_channel(&config, &dma.tx, &dma.rx) != ESP_OK) return false;
                 gdma_transfer_config_t transfer = {};

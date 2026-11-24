@@ -22,4 +22,12 @@ menu "BMDS board"
         default "olimex_esp32p4_pc" if BMDS_BOARD_OLIMEX_ESP32P4_PC
         default "m5stack_tab5" if BMDS_BOARD_M5STACK_TAB5
 
+    config BMDS_BOARD_RELEASE_PREFIX
+        string
+        # Its release files' names before the chip variant (devplan/tab5.md §3.10): the first
+        # board's have none (bmds-p4r1.bmup, published already: every installed board's update/url
+        # names it), later boards' their own.
+        default "" if BMDS_BOARD_OLIMEX_ESP32P4_PC
+        default "m5stack_tab5-" if BMDS_BOARD_M5STACK_TAB5
+
 endmenu

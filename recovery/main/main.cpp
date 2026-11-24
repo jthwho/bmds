@@ -26,6 +26,7 @@
 #include <bmds/sysconf.h>
 #include <bmds/thread.h>
 #include <bmds/update.h>
+#include <bmds/m5tab5keyboard.h>
 #include <bmds/usbhost.h>
 #include <bmds/usbserialconsole.h>
 #include <bmds/vfs.h>
@@ -81,9 +82,10 @@ namespace {
                 {"sysconf", bmds::SysConf::init}, // the system configuration, saved in /cfg
                 {"logs", bmds::LogFiles::init},   // /dev/log; the log's files once the card mounts
                 {"input", bmds::Input::init},
-                {"usb", bmds::UsbHost::init},           // the keyboard
-                {"screen", bmds::RecoveryScreen::init}, // Recovery Mode, the update, a terminal
-                {"update", bmds::Update::init},         // the intent applied, once the card is in
+                {"usb", bmds::UsbHost::init},             // the keyboard
+                {"keyboard", bmds::M5Tab5Keyboard::init}, // or the board's own (the Tab5's)
+                {"screen", bmds::RecoveryScreen::init},   // Recovery Mode, the update, a terminal
+                {"update", bmds::Update::init},           // the intent applied, once the card is in
                 {"shell", startShells},
         };
 

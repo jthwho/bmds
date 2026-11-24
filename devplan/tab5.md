@@ -345,6 +345,18 @@ The release matrix gets a board dimension (board × chip revision), file names c
 installer asks which board before flashing (both boards are the same chip, so it can't tell).
 Recovery is built per board.
 
+**Built (step 8, 2026-11-23):** `CONFIG_BMDS_BOARD_RELEASE_PREFIX` (the Olimex board's empty: its
+published names and every installed board's `update/url` stay as they are; the Tab5's
+`m5stack_tab5-`) names each board's files and its `update/url` default; `tools/release` builds every
+board (`--board` to choose), `flash.json` names the board, `latest.json` is format 2 (boards), and
+the installer asks which board (`release.md` §3b). Recovery on the Tab5: its screen landscape (a
+turned surface needs `present()`: recovery now presents each redraw), the Tab5 Keyboard in it, the
+panel's probe tried for half a second (recovery asked 150 ms after the start, before the touch
+controller answered). Entering recovery: Esc held as the Tab5 Keyboard attaches (its queue is kept
+at attach, a mode written only if it differs, so a key held through power-on arrives), or the board's
+button (BOOT) held 2 s within 10 s of the start (it is a strap: held through reset it is the ROM's
+download mode), on both boards.
+
 ## 4. Phase A: LCD and keyboard
 
 1. **Board abstraction groundwork** (§3.1-§3.4, §3.6): selection, `BoardLine` and the expander

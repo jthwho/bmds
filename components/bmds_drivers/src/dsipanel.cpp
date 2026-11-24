@@ -172,6 +172,8 @@ namespace {
         static_assert(sizeof(Models) / sizeof(Models[0]) == size_t(BoardPanel::St7121) + 1, "a model a panel");
 
         constexpr unsigned int ProbeTimeoutMs = 50;
+        constexpr unsigned int ProbeRounds = 10;  // tried this many times, ProbeRetryMs apart:
+        constexpr unsigned int ProbeRetryMs = 50; // half a second for the chips to come up
         constexpr uint32_t     ProbeHz = 400'000;
         constexpr unsigned int LineTimeoutMs = 100; // the backlight's line (an expander's, on some board)
 
@@ -252,12 +254,23 @@ Error DsiPanel::probe(const BoardPanelProbe &probe, bool &matched) {
 
 Error DsiPanel::attach() {
         if (_model != nullptr) return Error::Ok;
-        for (const BoardPanelChoice &choice : board().display.panels) {
-                bool        matched = false;
-                const Error err = probe(choice.probe, matched);
-                if (err.isError()) return err;
-                if (!matched) continue;
-                _model = &DsiPanelModel::of(choice.panel);
+        // The probes' chips (touch controllers) answer some time after their reset is let go at
+        // the power-on steps: recovery asked ~150 ms after the start and found none (step 8).
+        const BoardPanelChoice *found = nullptr;
+        for (unsigned int round = 0; found == nullptr && round < ProbeRounds; ++round) {
+                if (round != 0) Task::sleep(ProbeRetryMs);
+                for (const BoardPanelChoice &choice : board().display.panels) {
+                        bool        matched = false;
+                        const Error err = probe(choice.probe, matched);
+                        if (err.isError() && err != Error::IoError && err != Error::Timeout) return err;
+                        if (matched) {
+                                found = &choice;
+                                break;
+                        }
+                }
+        }
+        if (found != nullptr) {
+                _model = &DsiPanelModel::of(found->panel);
                 bmdsInfo("Display: %s panel, %ux%u%s", _model->name, unsigned(_model->timing.hActive),
                          unsigned(_model->timing.vActive), _model->tested ? "" : " (untested: its vendor's setup)");
                 if (!brightnessWatcher.isCreated()) {

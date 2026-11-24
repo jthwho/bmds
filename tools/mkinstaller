@@ -13,9 +13,11 @@
 #       OUT/firmware/, the build's images with flash.json. Open the HTML in Chrome or Edge and
 #       choose the firmware folder. Defaults: --build build, --out BUILD/installer, --variant p4r1.
 #
-# flash.json, the firmware's descriptor (format 1): name, version, variant, chip, chipRevision
-# {min, max} (from the app image's header: what the bootloader accepts), flashSize, flashMode,
-# flashFreq, and images [{name, file, offset, size, sha256}] from the build's flasher_args.json.
+# flash.json, the firmware's descriptor (format 1): name, version, variant, board and boardName
+# (the board it is built for: its directory and its name, from the build's sdkconfig and boarddef.h;
+# devplan/tab5.md §3.10), chip, chipRevision {min, max} (from the app image's header: what the
+# bootloader accepts), flashSize, flashMode, flashFreq, and images [{name, file, offset, size,
+# sha256}] from the build's flasher_args.json.
 #
 # Python's standard library only.
 
@@ -24,6 +26,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -56,6 +59,25 @@ def app_info(path):
         fail("%s has no app description" % path)
     version = head[48:80].split(b"\0")[0].decode()
     return {"min": rev_min, "max": rev_max}, version
+
+
+def board_of(build):
+    """The board BUILD is for: (its directory, its name, its release files' prefix)."""
+    path = os.path.join(build, "sdkconfig")
+    if not os.path.exists(path):
+        fail("no %s: configure first" % path)
+    with open(path) as f:
+        text = f.read()
+    board = re.search(r'^CONFIG_BMDS_BOARD_DIR="([^"]+)"', text, re.M)
+    prefix = re.search(r'^CONFIG_BMDS_BOARD_RELEASE_PREFIX="([^"]*)"', text, re.M)
+    if not board or not prefix:
+        fail("%s names no board" % path)
+    boarddef = os.path.join(ROOT, "components", "bmds_board", "boards", board.group(1), "bmds", "boarddef.h")
+    with open(boarddef) as f:
+        name = re.search(r'\.name = "([^"]+)"', f.read())
+    if not name:
+        fail("%s has no .name" % boarddef)
+    return board.group(1), name.group(1), prefix.group(1)
 
 
 def make_firmware(build, out, variant):
@@ -95,6 +117,8 @@ def make_firmware(build, out, variant):
         "name": "BMDS",
         "version": version,
         "variant": variant,
+        "board": board_of(build)[0],
+        "boardName": board_of(build)[1],
         "chip": "ESP32-P4",
         "chipRevision": revisions,
         "flashSize": settings["flash_size"],

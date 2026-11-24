@@ -4,13 +4,15 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE file in the project root folder for license information.
 //
-// The web installer (devplan/release.md §4): flashes BMDS onto an Olimex ESP32-P4-PC from the
-// browser over Web Serial with esptool-js, then shows the board's console.
+// The web installer (devplan/release.md §4): flashes BMDS onto a board (the Olimex ESP32-P4-PC, the
+// M5Stack Tab5) from the browser over Web Serial with esptool-js, then shows the board's console.
 //
 // The firmware comes from a descriptor, flash.json (written by tools/mkinstaller): the images and
 // their offsets, the flash's size, and the chip revisions the build runs on. On a web server the
-// descriptors are fetched (firmware/latest.json names one for each chip variant, written by
-// tools/release site), and the board's chip revision picks one; opened as a file, the page can't
+// descriptors are fetched (firmware/latest.json, format 2, names each board's for each chip variant,
+// written by tools/release site); the user picks the board (both have the same chip: the page can't
+// tell them apart, devplan/tab5.md §3.10) and its chip revision picks the variant; opened as a file,
+// the page can't
 // fetch, so the user picks the firmware's folder. After the install the page can type the first
 // settings into the board's console (the setup).
 
@@ -24,7 +26,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const state = {
         latest: null, // firmware/latest.json, when the page is on the site
-        firmwares: [], // each { descriptor, read(image) -> Promise<Uint8Array> }
+        firmwares: [], // each { descriptor, read(image) -> Promise<Uint8Array> }, every board's
+        boards: [], // [{ id, name }] in the order shown
         firmware: null, // the one for the board's chip
         port: null,
         transport: null,
@@ -87,8 +90,38 @@ function revisionRange(r) {
         return maxSet ? `${revisionText(r.min)} to ${revisionText(r.max)}` : `${revisionText(r.min)} and later`;
 }
 
+// The board chosen (its directory name: "olimex_esp32p4_pc"), and its firmwares.
+function chosenBoard() {
+        return $("board").value || (state.boards[0]?.id ?? "");
+}
+
+function boardFirmwares() {
+        return state.firmwares.filter((f) => (f.descriptor.board ?? "olimex_esp32p4_pc") === chosenBoard());
+}
+
+function listBoards() {
+        const seen = new Map(state.boards.map((b) => [b.id, b]));
+        for (const f of state.firmwares) {
+                const id = f.descriptor.board ?? "olimex_esp32p4_pc";
+                if (!seen.has(id)) seen.set(id, { id, name: f.descriptor.boardName ?? id });
+        }
+        state.boards = [...seen.values()];
+        const select = $("board");
+        const was = select.value;
+        select.replaceChildren(...state.boards.map((b) => new Option(b.name, b.id)));
+        if (state.boards.some((b) => b.id === was)) select.value = was;
+        $("board-choice").hidden = state.boards.length === 0;
+}
+
+// The page's board-specific text (data-board), the chosen board's shown.
+function showBoardText() {
+        for (const el of document.querySelectorAll("[data-board]")) el.hidden = el.dataset.board !== chosenBoard();
+}
+
 function showFirmware() {
-        const lines = state.firmwares.map((f) => {
+        listBoards();
+        showBoardText();
+        const lines = boardFirmwares().map((f) => {
                 const d = f.descriptor;
                 const bytes = d.images.reduce((n, im) => n + im.size, 0);
                 return `${d.name} ${d.version} (${d.variant}): ${d.images.length} images, ` +
@@ -113,8 +146,9 @@ async function fetchLatest() {
         const response = await fetch("firmware/latest.json");
         if (!response.ok) throw new Error(`firmware/latest.json: ${response.status}`);
         const latest = await response.json();
-        if (latest.format !== 1) throw new Error("firmware/latest.json: a format this page doesn't read");
+        if (latest.format !== 2) throw new Error("firmware/latest.json: a format this page doesn't read");
         state.latest = latest;
+        state.boards = Object.entries(latest.boards).map(([id, b]) => ({ id, name: b.name }));
         if (latest.release) addLink(".release-link", latest.release, "the release's page");
         if (latest.packages) addLink(".packages-link", latest.packages, latest.packages.split("/").pop());
         return latest;
@@ -122,7 +156,7 @@ async function fetchLatest() {
 
 async function fetchFirmware() {
         const latest = state.latest ?? (await fetchLatest());
-        for (const path of Object.values(latest.variants)) {
+        for (const path of Object.values(latest.boards).flatMap((b) => Object.values(b.variants))) {
                 const base = new URL(path, location.href);
                 const response = await fetch(base);
                 if (!response.ok) throw new Error(`${path}: ${response.status}`);
@@ -198,15 +232,16 @@ async function connect() {
                 $("board-info").textContent =
                         `${description}, ${flashSize ?? "unknown"} flash` + (mac ? `, MAC ${mac}` : "");
                 const problems = [];
-                state.firmware = state.firmwares.find((f) => runsOn(f.descriptor.chipRevision, revision)) ?? null;
+                const candidates = boardFirmwares();
+                state.firmware = candidates.find((f) => runsOn(f.descriptor.chipRevision, revision)) ?? null;
                 if (!state.firmware) {
-                        const built = state.firmwares.map((f) => revisionRange(f.descriptor.chipRevision)).join(", ");
+                        const built = candidates.map((f) => revisionRange(f.descriptor.chipRevision)).join(", ");
                         problems.push(
                                 `This board's chip is revision ${revisionText(revision)}; this BMDS is built for ` +
                                         `${built}. Builds for revision 3 and later aren't published yet.`);
                 } else {
                         const d = state.firmware.descriptor;
-                        log(`The ${d.variant} build runs on this chip.`);
+                        log(`The ${d.boardName ?? "board's"} ${d.variant} build runs on this chip.`);
                         if (flashSize !== d.flashSize) {
                                 problems.push(`This board has ${flashSize ?? "an unknown size of"} flash; BMDS needs ` +
                                               `${d.flashSize}.`);
@@ -593,6 +628,7 @@ function start() {
         $("folder").addEventListener("change", (e) =>
                 pickFolder(e.target.files).catch((err) => log(err.message, "error")));
         $("connect").addEventListener("click", connect);
+        $("board").addEventListener("change", showFirmware);
         $("install").addEventListener("click", install);
         $("console-open").addEventListener("click", openConsole);
         $("console-close").addEventListener("click", closeConsole);

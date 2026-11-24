@@ -108,6 +108,17 @@ hot loops), and `WindowFrame`'s constants become functions.
    it is too big).
 5. **Built-in apps** (terminal, files, settings, sysmon, editor, panel): no special cases; they use
    the toolkit (`builtin-apps-not-special`) and their own constants go through `px()`.
+6. **Recovery's screen** (`recovery/main/recoveryscreen.cpp`, its own drawing: the band, the
+   panel's text, the progress bar, an 8×16-cell terminal over 1280×720): the same scale (it reads
+   `display/scale` as the main firmware does, `auto` from the panel), its cells at the bitmap
+   font's whole factor. Seen on the Tab5 (the user, 2026-11-23): right, but the text too small.
+7. **Text wraps wherever a scale shortens the line** (the user, 2026-11-23: "make sure text wrap
+   is going to work"): at 200 % the 1280-pixel desktop holds 80 columns of the terminal font, at
+   175 % ~91, recovery's panel half its 1280/8. So every place that lays text into a width checks
+   that it wraps (word-wise, a long word broken) rather than clips: recovery's panel and messages,
+   dialogs and message boxes, notifications, labels with a width, tooltips, the panel's buttons
+   (elided with … where wrapping can't fit), the desktop icons' two-line names, menus (elided).
+   Step 6 lists each and checks it at the Tab5's scale.
 
 ## 6. Programs (the ABI)
 
@@ -141,7 +152,8 @@ What programs were promised stays true; the scale is something they can ask abou
 4. **Toolkit:** `GuiStyle` and every widget; icons at 24/48/64 (ROM measured).
 5. **Programs:** the ABI additions and the decided meaning of program numbers (§6); SDK example;
    lock tests.
-6. **Checks:** at 100 % the Olimex board's desktop is **pixel-identical** to before (screenshots of a
+6. **Checks:** text wraps (or elides) everywhere §5.7 lists, at 175 % and 200 %; recovery's screen
+   at the Tab5's scale. At 100 % the Olimex board's desktop is **pixel-identical** to before (screenshots of a
    fixed set of windows compared byte for byte); on the Tab5, `auto` and its neighbours by eye, with
    the built-in apps' windows fitting the smaller logical desktop (window defaults and minimum sizes
    checked against 731×411 at 175 %, 640×360 at 200 %).
