@@ -1211,8 +1211,8 @@ class WindowManager {
                 void            startingEnded(int32_t session); // a window of @p session opened
                 void            startingChanged();              // the pointer's shape again
                 bool            isCursorDrawn() const {
-                        return _cursorShown && !_pointerHidden && !_typingHidden && _shape != Pointer::None &&
-                               lockedId() == 0;
+                        return _cursorShown && !_pointerHidden && !_typingHidden && !_touchHidden &&
+                               _shape != Pointer::None && lockedId() == 0;
                 }
                 void            act(uint8_t id, WindowFrame::Part part);
                 WindowFrame     frame(uint8_t id, const Rect &outer) const;
@@ -1374,6 +1374,7 @@ class WindowManager {
                 int64_t           _startingFrameUs = 0;   // when the sand turns next
                 bool              _pointerHidden = false; // by setPointerVisible()
                 bool              _typingHidden = false;  // a key went to a window asking: until a move
+                bool              _touchHidden = false;   // touch was the last input: until a mouse moves
                 uint8_t           _sizeId = 0;            // its resize handle pressed: resized while held
                 uint8_t           _sizeEdges = 0;         // the edges it holds
                 Rect              _sizeStart;             // the window at the press

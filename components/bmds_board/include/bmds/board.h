@@ -223,6 +223,20 @@ struct BoardKeyboard {
                 BoardLine         interrupt = {}; ///< Asserted while it has events (a GPIO: its edges wake the driver).
 };
 
+/** @brief Touch controllers: their protocols. */
+enum class BoardTouchChip : uint8_t {
+        None,   ///< No touch screen.
+        St712x, ///< Sitronix ST7121/ST7123 (TDDI: the panel's own), 16-bit registers, ten points.
+};
+
+/** @brief A touch screen over the display (devplan/tab5.md step 9): its controller on a bus. */
+struct BoardTouch {
+                BoardTouchChip chip = BoardTouchChip::None; ///< Its protocol.
+                uint8_t        i2c = 0;                     ///< Its bus (`Board::i2c`'s index).
+                uint8_t        address = 0;                 ///< Its 7-bit address.
+                BoardLine      interrupt = {}; ///< Pulsed as it has a report (a GPIO: its edges wake the driver).
+};
+
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
 struct BoardUsbHost {
                 uint8_t  portCount = 0;  ///< User-facing ports; 0 = no USB host.
@@ -351,6 +365,7 @@ struct Board {
                 Span<const BoardConnector> connectors;            ///< Where pads are brought out.
                 uint8_t           jpegCodecs = 0;        ///< JPEG codec blocks (`devplan/images.md` §3c): `jpeg0`...
                 BoardKeyboard              keyboard = {};         ///< A keyboard on a bus (attachable), if any.
+                BoardTouch                 touch = {};            ///< A touch screen, if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {

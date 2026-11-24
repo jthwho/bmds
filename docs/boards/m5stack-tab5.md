@@ -104,9 +104,14 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   (`BoardDisplay::backlightMin` = 40 per mille) on LEDC channel 7 at 44.1 kHz, M5Stack's
   (`BoardDisplay::backlightPwm`): `io/pwm7` is the board's on the Tab5 (`io` shows GPIO22 as the
   system's "backlight"). Off while the output is off (`display output`).
-- Touch: interrupt **GPIO23**, reset TP_RST. ST712x at 0x55 (10 points; packet format in
-  M5Stack's ST7123 protocol PDF, **unread**). GT911 at 0x14: its INT pull-up stops it scanning, so
-  the vendors drive GPIO23 low and poll; only the old panel needs that.
+- Touch: interrupt **GPIO23** (pulsed low as each report is ready), reset TP_RST. ST712x at 0x55
+  (`PanelTouch`, step 9): 16-bit registers, high byte first; 0x0010 a status byte (bit 3: points),
+  0x0009 their count, 0x0014 seven bytes a point (bit 7 valid, 14-bit x, 16-bit y, area,
+  intensity), 0x0005 the range: ours reports firmware 1, 720×1280, 10 points, in the panel's
+  own orientation (turned back through `display/rotation`). The protocol from M5Stack's drivers
+  (`esp_lcd_touch_st7121.c`, M5GFX's `Touch_ST7123`); their PDF unread. GT911 at 0x14: its INT
+  pull-up stops it scanning, so the vendors drive GPIO23 low and poll; only the old panel needs
+  that (not supported).
 
 ## The keyboard (A164)
 

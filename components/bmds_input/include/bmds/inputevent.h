@@ -135,6 +135,7 @@ struct PointerEvent {
                 bool     absolute = false; ///< `x`, `y` say where, not `dx`, `dy`.
                 uint16_t x = 0;            ///< The screen's pixel to move to (`absolute`).
                 uint16_t y = 0;
+                bool     touch = false; ///< From a touch screen: the arrow hides until a mouse moves.
 };
 
 /**

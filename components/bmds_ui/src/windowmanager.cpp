@@ -262,6 +262,7 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         _shape = Pointer::Arrow;
         _pointerHidden = false;
         _typingHidden = false;
+        _touchHidden = false;
         _lockId = 0;
         _mouseId = 0;
         _hoverId = 0;
@@ -558,7 +559,8 @@ void WindowManager::pointer(const PointerEvent &event) {
                 SpinLock::Locker keys(_inputLock);
                 PointerEvent    *last =
                         _pointerCount > 0 ? &_pointers[(_pointerHead + _pointerCount - 1) % PointerQueue] : nullptr;
-                if (last != nullptr && last->buttons == event.buttons && last->absolute == event.absolute) {
+                if (last != nullptr && last->buttons == event.buttons && last->absolute == event.absolute &&
+                    last->touch == event.touch) {
                         // Motion alone: merged, so a fast mouse costs one event a round (a position
                         // replaces the one before it).
                         last->dx = static_cast<int16_t>(last->dx + event.dx);
@@ -612,6 +614,14 @@ void WindowManager::applyPointer() {
                 const bool wasDrawn = isCursorDrawn();
                 const bool moved = nx != _pointerX || ny != _pointerY;
                 if (moved || event.buttons != _buttons || event.wheel != 0) _typingHidden = false; // the mouse is back
+                // A finger needs no arrow (devplan/tab5.md §5): hidden while touch was the last
+                // input, back with a mouse's motion or buttons.
+                if (event.touch) {
+                        _touchHidden = true;
+                } else if (moved || event.buttons != _buttons || event.wheel != 0) {
+                        _touchHidden = false;
+                }
+                if (wasDrawn != isCursorDrawn()) _cursorMoved = true; // put back, or drawn again
                 if (moved) {
                         _pointerX = nx;
                         _pointerY = ny;

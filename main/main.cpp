@@ -44,6 +44,7 @@
 #include <bmds/update.h>
 #include <bmds/usbdevice.h>
 #include <bmds/m5tab5keyboard.h>
+#include <bmds/paneltouch.h>
 #include <bmds/usbhost.h>
 #include <bmds/usbserialconsole.h>
 #include <bmds/vfs.h>
@@ -131,6 +132,7 @@ namespace {
                 {"gui", startGui},                         // programs' windows (gui_open), while the window system runs
                 {"usb", bmds::UsbHost::init},
                 {"keyboard", bmds::M5Tab5Keyboard::init}, // a keyboard on the board's bus (the Tab5's)
+                {"touch", bmds::PanelTouch::init},        // a touch screen as a pointer (the Tab5's)
                 {"usbdev", startUsbDevice},               // usb/device/mode: the console port as a USB device
                 {"net", bmds::EthernetDevice::init},      // eth0 (devplan/network.md)
                 {"ip", bmds::NetStack::init},             // lwIP, lo, and eth0's addresses from sysconf

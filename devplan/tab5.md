@@ -504,7 +504,11 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   (`display/scale`, auto ~175 % on the Tab5, 100 % on the Olimex's monitor) that fonts, frames,
   menus, widgets, icons, the pointer and the terminal go through; programs' numbers kept (§8 of
   that plan has the user's decisions). Before touch, whose targets build on it.
-- [ ] 9. Touch as a pointer (§5).
+- [x] 9. Touch as a pointer (§5). (2026-11-24: `PanelTouch` (`BoardTouch` in the board) on GPIO23's
+  edges, a read every 250 ms only while a finger is down; the panel's point turned back through
+  the display's turn. A tap clicks, a move past 8 logical pixels drags from where the finger went
+  down, held still 500 ms clicks the right button; `PointerEvent::touch` hides the arrow until a
+  mouse moves. The user: works, lands in the right place. The old panel's GT911 not done.)
 - [ ] 10. `NetDevice` and the shared SDMMC host; Wi-Fi through the C6 (§6).
 - [ ] 11. Power and battery (`devplan/power.md`).
 - [ ] 12. Audio: ES8388, the amplifier, headphones, ES7210 capture.

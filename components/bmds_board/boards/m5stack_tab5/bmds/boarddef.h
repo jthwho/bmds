@@ -293,6 +293,15 @@ namespace Detail {
                                 .address = 0x6d,
                                 .interrupt = {.gpio = 50, .activeLow = true},
                         },
+                // The ST7121's (and ST7123's) touch, the panel's own controller, on the system bus;
+                // GPIO23 pulsed low as each report is ready (M5Stack's driver: its falling edge).
+                .touch =
+                        {
+                                .chip = BoardTouchChip::St712x,
+                                .i2c = 0,
+                                .address = 0x55,
+                                .interrupt = {.gpio = 23, .activeLow = true},
+                        },
         };
 
 } // namespace Detail
