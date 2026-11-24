@@ -500,7 +500,7 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   build's recovery image by board (`BMDS_RECOVERY_BIN`). (2026-11-23: §3.10's "Built"; a dev
   release of both boards checked; bmds0 updated (after the IRAM fix, docs/platforms). Not yet
   tried by hand: Esc held at power-on and BOOT held on the Tab5, and the installer in a browser.)
-- [ ] 8b. UI scale (`devplan/uiscale.md`, planned 2026-11-23): the display's density sets one scale
+- [x] 8b. UI scale (`devplan/uiscale.md`, planned 2026-11-23; done 2026-11-24, its §9): the display's density sets one scale
   (`display/scale`, auto ~175 % on the Tab5, 100 % on the Olimex's monitor) that fonts, frames,
   menus, widgets, icons, the pointer and the terminal go through; programs' numbers kept (§8 of
   that plan has the user's decisions). Before touch, whose targets build on it.

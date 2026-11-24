@@ -74,7 +74,7 @@ bool FolderItemModel::identifySome(size_t count) {
 // Drawn on the window manager's task: an icon not loaded yet is asked for, and loaded on the loop.
 const Icon *FolderItemModel::icon(size_t row, uint16_t size) const {
         const FolderModel::Entry &e = _folder.entry(row);
-        const uint16_t            side = size > 16 ? 32 : 16;
+        const uint16_t            side = size; // the view's: an icon side the pack has (UiScale::IconSides)
         const Icon               *icon = nullptr;
         if (e.isDirectory() && Apps::isFolderName(_folder.name(row))) {
                 // An application (apps.md §7): its own icon (its Icon=, else its program's).

@@ -773,7 +773,7 @@ Plan: [`input.md`](input.md).
   Keyboard, BMDS's keymap with Aa and sym, its LEDs, hot-plugged; the locks the system's); step 8
   (2026-11-23: recovery on the Tab5, releases and the installer by board).
 
-- [ ] UI scale (`uiscale.md`, planned 2026-11-23, Tab5 step 8b): one scale from the display's
+- [x] UI scale (`uiscale.md`, planned 2026-11-23, done 2026-11-24, Tab5 step 8b): one scale from the display's
   density for everything the system draws; sharp at any scale, programs' numbers kept.
 
 ## Phase 8 — Self-Hosting

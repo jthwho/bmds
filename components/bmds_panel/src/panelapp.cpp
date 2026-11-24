@@ -558,6 +558,8 @@ namespace {
                         String                         _setting; // setting()'s last value
                         char                           _theme[64] = {};          // panel/icon-theme, as applied
                         bool                           _settingsPending = false; // applySettings() posted
+                        uint16_t _iconPercent = 0;    // the UI scale its icons were found at (0: not yet)
+                        bool     _iconsStale = false; // the scale changed: whatever holds icons made again
                         Entry                         *_entries = nullptr;
                         size_t                         _entryCount = 0;
                         Rect                           _screen;
@@ -1478,7 +1480,15 @@ namespace {
         // The panel's height follows its font and the UI scale (devplan/uiscale.md §5.2): resized at
         // its edge, and the strip it reserves with it (the work area, the balloons).
         void PanelApp::panelRestyled(void *arg) {
-                auto          *self = static_cast<PanelApp *>(arg);
+                auto *self = static_cast<PanelApp *>(arg);
+                // Icons found at another scale's sizes: everything holding them made again, as for a
+                // new theme (posted: this runs inside the restyle of the widgets it would destroy).
+                const uint16_t percent = UiScale::percent();
+                if (self->_iconPercent != 0 && self->_iconPercent != percent) {
+                        self->_iconsStale = true;
+                        if (!self->_settingsPending) self->_settingsPending = self->_app.post(settingsDue, self).isOk();
+                }
+                self->_iconPercent = percent;
                 const uint16_t height = panelHeight();
                 if (self->_panel == nullptr || !self->_panel->isShown() || self->_panel->reserve() == height) return;
                 const uint16_t y = self->_bottom ? uint16_t(self->_screen.height - height) : 0;
@@ -2094,6 +2104,7 @@ namespace {
                 void *mem = Memory::alloc(MemSpace::Psram, sizeof(PanelWindow));
                 if (mem == nullptr) return Error::NoMem;
                 _panel = ::new (mem) PanelWindow(_app, pc, panelEscaped, panelRestyled, this);
+                _iconPercent = UiScale::percent(); // its icons are found at this scale's sizes
                 _panel->setClosed(windowClosed, this);
                 _panel->setTabOut(panelTabOut, this);
                 auto *row = Widget::create<MenuArea<BoxLayout>>(_panel, BoxLayout::Direction::Horizontal);
@@ -2175,7 +2186,8 @@ namespace {
                 }
                 // A new theme drops the old one's icons: whatever holds them is made again.
                 const StringView theme = setting(bmdsConf_panelIconTheme);
-                const bool       themed = theme != StringView(_theme);
+                const bool       themed = theme != StringView(_theme) || _iconsStale;
+                _iconsStale = false;
                 if (themed) {
                         std::snprintf(_theme, sizeof(_theme), "%.*s", int(theme.size()), theme.data());
                         // The type icons' copies go first, then the theme's: the windows take new ones.

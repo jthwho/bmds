@@ -21,7 +21,7 @@ BMDS_NAMESPACE_BEGIN
 
 /**
  * @brief Icons for file types, shared by a program's folder views
- *        (`devplan/filebrowser.md` §4h): each type's at 16 and 32 pixels, found
+ *        (`devplan/filebrowser.md` §4h): each type's at the icon sides (UiScale::IconSides), found
  *        once and copied (the theme's cache may drop its own).
  *
  * A type's icon is its own name's (`text-plain`), else its generic one
@@ -43,7 +43,7 @@ class FileIcons {
                 FileIcons(const FileIcons &) = delete;
                 FileIcons &operator=(const FileIcons &) = delete;
 
-                /** @brief Returns type @p type's icon of @p side pixels (16 or 32), or null. */
+                /** @brief Returns type @p type's icon of @p side pixels (one of UiScale::IconSides), or null. */
                 const Icon *forType(StringView type, uint16_t side);
 
                 /** @brief Returns icon @p name of @p side pixels (`folder`), or null. */

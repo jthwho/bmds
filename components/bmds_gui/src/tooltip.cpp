@@ -24,6 +24,7 @@ namespace {
         constexpr UiScale::PxColumn Pad{4};    // the text from the border, across
         constexpr UiScale::Px       PadY{2};   // and down
         constexpr UiScale::Px       Below{20}; // under the pointer (its arrow's height)
+        constexpr UiScale::Px       MaxWidth{400}; // a line's most before it wraps
         constexpr uint16_t Align = WindowStack::Align;
 
         GuiWindow::Config toolTipConfig() {
@@ -94,7 +95,8 @@ void ToolTip::due(void *arg) {
 }
 
 // Its text from the widget, in a window fitted to it below the pointer (above it near the
-// screen's bottom), on the window manager's columns; a line at each \n.
+// screen's bottom), on the window manager's columns; wrapped in its font at MaxWidth (or the
+// screen's), and at each \n (devplan/uiscale.md §5.7).
 void ToolTip::open() {
         const StringView text = _target->toolTip();
         size_t           n = text.size() < MaxText ? text.size() : MaxText;
@@ -106,16 +108,17 @@ void ToolTip::open() {
                 return;
         }
         const Rect screen = application().windowManager().screen();
-        uint32_t   widest = 0;
-        size_t     lines = 0;
-        StringView rest(_text);
-        while (!rest.isEmpty() && lines < MaxLines) {
-                const StringView line = nextLine(rest);
-                const uint32_t   lw = font().textWidth(line);
+        const int      u = UiScale::textWhole(); // the border's thickness
+        const Font     f = font();
+        const uint32_t room = uint32_t(screen.width) - 2 * Pad - 2 * u;
+        const uint32_t most = MaxWidth < room ? uint32_t(MaxWidth) : room;
+        _lineCount = GuiStyle::wrap(StringView(_text), f, most, Span<StringView>(_lines, MaxLines));
+        const size_t lines = _lineCount;
+        uint32_t     widest = 0;
+        for (size_t i = 0; i < lines; ++i) {
+                const uint32_t lw = f.textWidth(_lines[i]);
                 widest = lw > widest ? lw : widest;
-                ++lines;
         }
-        const int u = UiScale::textWhole(); // the border's thickness
         uint32_t  w = widest + 2 * Pad + 2 * u;
         w = (w + Align - 1) / Align * Align;
         const uint16_t h = uint16_t(lines * textHeight() + 2 * PadY + 2 * u);
@@ -138,14 +141,6 @@ void ToolTip::open() {
         return;
 }
 
-StringView ToolTip::nextLine(StringView &rest) {
-        size_t end = 0;
-        while (end < rest.size() && rest[end] != '\n') ++end;
-        const StringView line = rest.left(end);
-        rest = end < rest.size() ? rest.mid(end + 1) : StringView();
-        return line;
-}
-
 void ToolTip::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
         const Rect          &g = geometry();
@@ -159,10 +154,9 @@ void ToolTip::paint(Painter &painter) {
         (void)painter.fill(Span<const Rect>(border), fg);
         (void)painter.fill(
                 Rect{uint16_t(g.x + u), uint16_t(g.y + u), uint16_t(g.width - 2 * u), uint16_t(g.height - 2 * u)}, bg);
-        StringView rest(_text);
-        int        y = g.y + u + PadY;
-        for (size_t i = 0; i < MaxLines && !rest.isEmpty(); ++i, y += textHeight())
-                (void)painter.text(g.x + Pad, y, nextLine(rest), font(), fg, bg, uint16_t(g.width - 2 * u - Pad));
+        int y = g.y + u + PadY;
+        for (size_t i = 0; i < _lineCount; ++i, y += textHeight())
+                (void)painter.text(g.x + Pad, y, _lines[i], font(), fg, bg, uint16_t(g.width - 2 * u - Pad));
         return;
 }
 

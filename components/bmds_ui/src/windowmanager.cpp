@@ -2682,8 +2682,21 @@ void WindowManager::workAreaChanged() {
         _listChanged = true; // the watchers told: a shell's panel follows the work area
         for (size_t id = 1; id <= _windows.size(); ++id) {
                 const Window &w = _windows[id - 1];
-                if (w.maximized && _stack.rectOf(uint8_t(id)).isOk())
+                auto [at, err] = _stack.rectOf(uint8_t(id));
+                if (err.isError()) continue;
+                if (w.maximized) {
                         (void)resizeLocked(uint8_t(id), placed(area), w.decorations);
+                        continue;
+                }
+                // A window whose top (its title bar) the new area leaves out (a panel grown with
+                // the UI scale, or moved to its edge) comes back inside it.
+                if (!WindowStack::isApplication(_stack.levelOf(uint8_t(id)))) continue;
+                const int top = int(area.y), last = int(area.bottom()) - int(WindowFrame::TitleHeight);
+                int       y = at.y;
+                if (y > last) y = last;
+                if (y < top) y = top;
+                if (y != at.y)
+                        (void)resizeLocked(uint8_t(id), Rect{at.x, uint16_t(y), at.width, at.height}, w.decorations);
         }
         return;
 }

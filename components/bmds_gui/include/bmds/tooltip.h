@@ -60,14 +60,15 @@ class ToolTip final : public GuiWindow {
         private:
                 static void due(void *arg);
                 void        open();
-                static StringView nextLine(StringView &rest); // the text up to a \n, @p rest after it
 
                 Widget *_target = nullptr; // the widget hovered (shown or waiting)
                 int     _x = 0;            // the pointer when it came, on the screen
                 int     _y = 0;
                 int     _timer = -1;
                 bool    _hidden = false; // hidden for this widget: not again until another
-                char    _text[MaxText + 1] = {};
+                char       _text[MaxText + 1] = {};
+                StringView _lines[MaxLines]; // _text wrapped (uiscale.md §5.7)
+                size_t     _lineCount = 0;
 };
 
 BMDS_NAMESPACE_END

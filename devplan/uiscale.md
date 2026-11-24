@@ -224,9 +224,13 @@ test `automatic(294, true) == 175` holds it).
   (`GuiPixels`), `Window.devicePixels`, Hello's `scale`; a logical canvas stretched by the PPA;
   program images enlarged to the icon size. The SDK's gallery at 175 % on the Olimex laid out as
   at 100 %, its canvas drawn under the pointer. The gui and AngelScript locks appended.)
-- [~] 6. Checks on both boards. (2026-11-24, by screenshots of the Olimex at 175 %: the panel and
+- [x] 6. Checks on both boards. (2026-11-24, by screenshots of the Olimex at 175 %: the panel and
   tray, the Apps menu, a long notification (title two lines, body wrapped in its font, "…" when
-  cut; it wrapped short and lost its title's end before), the gallery. Recovery's screen at the
-  text factor, its panel's texts wrapped (`TextWrap`, now bmds_core's) and the panel as tall as
-  its longest: built, on the Tab5, not yet seen. Left: message boxes, tooltips, the desktop
-  icons' names, and the Tab5 by eye.)
+  cut; it wrapped short and lost its title's end before), the gallery and its message box, a tray
+  tooltip (tooltips now wrap in their font at 400 logical pixels), a folder's icon names (two
+  lines, "…"). Recovery's screen at the text factor, its panel's texts wrapped (`TextWrap`, now
+  bmds_core's), seen right on the Tab5 by the user. A live change: windows kept below a grown
+  panel, the panel's and folder windows' icons found again at the new sizes; the file icons
+  were asked for at 16 or 32 whatever the view wanted (now its size). Known: other applications'
+  icons follow a live change when they are opened again; a window asked 440 wide reads back 441
+  (the window manager's 4-pixel columns).)
