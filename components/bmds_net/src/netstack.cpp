@@ -18,6 +18,7 @@
 #include <lwip/timeouts.h>
 #include <bmds/assert.h>
 #include <bmds/ethernetdevice.h>
+#include <bmds/netdevice.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
 #include <bmds/mutex.h>
@@ -159,8 +160,8 @@ Error NetStack::init() {
                         lo->mtu = 0xffff;
                         NETIF_SET_CHECKSUM_CTRL(lo, NETIF_CHECKSUM_GEN_IP | NETIF_CHECKSUM_CHECK_IP);
                 }
-                for (size_t i = 0; i < EthernetDevice::count() && err.isOk(); ++i) {
-                        auto [device, e] = EthernetDevice::device(i);
+                for (size_t i = 0; i < NetDevice::count() && err.isOk(); ++i) { // every kind's
+                        auto [device, e] = NetDevice::device(i);
                         err = e.isOk() ? NetInterface::create(*device) : e;
                 }
         }

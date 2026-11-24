@@ -220,8 +220,8 @@ namespace {
                 NetInterface *ni = static_cast<InterfaceCounters *>(arg)->interface;
                 if (ni == nullptr) return;
                 NetStack::QuietLocker          lock;
-                const EthernetDevice::Link     link = ni->device().link();
-                const EthernetDevice::Counters c = ni->device().counters();
+                const NetDevice::Link          link = ni->device().link();
+                const NetDevice::Counters      c = ni->device().counters();
                 const NetInterface::Counters  &k = ni->counters();
                 v[0] = link.up ? 1 : 0;
                 v[1] = link.up ? link.speedMbps : 0;

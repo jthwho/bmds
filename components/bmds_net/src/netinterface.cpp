@@ -77,7 +77,7 @@ namespace {
 
 } // namespace
 
-Error NetInterface::create(EthernetDevice &device) {
+Error NetInterface::create(NetDevice &device) {
         if (interfaceCount == MaxInterfaces) return Error::Full;
         NetInterface &n = interfaces[interfaceCount].create(device);
         Error         err = n.declareSettings();
@@ -113,7 +113,7 @@ void NetInterface::pollAll() {
         return;
 }
 
-NetInterface::NetInterface(EthernetDevice &device) : _device(device) {
+NetInterface::NetInterface(NetDevice &device) : _device(device) {
         for (RxPbuf &r : _rxPbufs) {
                 r.owner = this;
                 r.custom.custom_free_function = &NetInterface::freeRx;
@@ -188,7 +188,7 @@ err_t NetInterface::netifInit(struct netif *netif) {
         // what it didn't (`input()`); frames looped back on this interface never left memory and
         // aren't checked. lwIP makes the checksums it sends: the MAC's insertion works only for
         // frames that fit its 256-byte transmit FIFO (devplan/network.md §29).
-        if (n._device.features().rxChecksum)
+        if (n._device.checksumsReceived())
                 n._checksums = NETIF_CHECKSUM_GEN_IP | NETIF_CHECKSUM_GEN_UDP | NETIF_CHECKSUM_GEN_TCP |
                                NETIF_CHECKSUM_GEN_ICMP | NETIF_CHECKSUM_CHECK_IP;
         NETIF_SET_CHECKSUM_CTRL(netif, n._checksums);
@@ -197,13 +197,13 @@ err_t NetInterface::netifInit(struct netif *netif) {
 
 // --- Receiving ------------------------------------------------------------------------------
 
-void NetInterface::received(void *arg, EthernetDevice &device, const EthernetDevice::RxFrame &frame) {
+void NetInterface::received(void *arg, NetDevice &device, const NetDevice::RxFrame &frame) {
         auto &n = *static_cast<NetInterface *>(arg);
         bool  queued = false, first = false;
         {
                 SpinLock::Locker lock(n._rxLock);
-                if (n._rxCount < EthernetDevice::RxBuffers) {
-                        n._rxQueue[(n._rxHead + n._rxCount) % EthernetDevice::RxBuffers] = frame;
+                if (n._rxCount < NetDevice::MaxRxHeld) {
+                        n._rxQueue[(n._rxHead + n._rxCount) % NetDevice::MaxRxHeld] = frame;
                         first = n._rxCount++ == 0;
                         queued = true;
                 }
@@ -223,7 +223,7 @@ void NetInterface::poll() {
         if (_linkPending.exchange(false)) applyLink();
         freeSent();
         for (;;) {
-                EthernetDevice::RxFrame f;
+                NetDevice::RxFrame f;
                 // Sent frames freed as it goes too: a flood keeps this loop going, and its
                 // replies are sent in place.
                 if (_txFreeCount.load(std::memory_order_relaxed) != 0) freeSent();
@@ -231,7 +231,7 @@ void NetInterface::poll() {
                         SpinLock::Locker lock(_rxLock);
                         if (_rxCount == 0) break;
                         f = _rxQueue[_rxHead];
-                        _rxHead = (_rxHead + 1) % EthernetDevice::RxBuffers;
+                        _rxHead = (_rxHead + 1) % NetDevice::MaxRxHeld;
                         --_rxCount;
                 }
                 input(f);
@@ -239,7 +239,7 @@ void NetInterface::poll() {
         return;
 }
 
-void NetInterface::input(const EthernetDevice::RxFrame &frame) {
+void NetInterface::input(const NetDevice::RxFrame &frame) {
         if (!netif_is_up(&_netif)) {
                 _device.release(frame);
                 ++_counters.rxDropped;
@@ -265,7 +265,7 @@ void NetInterface::input(const EthernetDevice::RxFrame &frame) {
                 RxPbuf &r = _rxPbufs[frame.buffer];
                 r.frame = frame;
                 p = pbuf_alloced_custom(PBUF_RAW, frame.length, PBUF_REF, &r.custom, frame.data,
-                                        EthernetDevice::BufferBytes);
+                                        NetDevice::BufferBytes);
                 PbufMarks::setArrival(p, frame.stamped ? frame.stamp.toNs() : 0, Clock::now().ns);
                 _held.fetch_add(1, std::memory_order_relaxed);
         }
@@ -304,7 +304,7 @@ err_t NetInterface::linkOutput(struct netif *netif, struct pbuf *p) {
         if (count != 0 && !n._icmpLimit.allow(pieces[0], static_cast<int64_t>(System::uptimeUs()))) return ERR_OK;
         // A socket's marks (§30f): its class, and a stamp it asked for. A fragment's pbufs are
         // lwIP's own and carry none.
-        const uint32_t flags = p->bmds_tx_class == PbufMarks::Priority ? uint32_t(EthernetDevice::TxPriority) : 0u;
+        const uint32_t flags = p->bmds_tx_class == PbufMarks::Priority ? uint32_t(NetDevice::TxPriority) : 0u;
         const uint32_t cookie = p->bmds_tx_cookie;
         if (cookie != 0) {
                 const auto frame = Span<const Span<const uint8_t>>(pieces, count);
@@ -381,7 +381,7 @@ void NetInterface::freeSent() {
 
 // --- The link, the settings, the groups -----------------------------------------------------
 
-void NetInterface::linkChanged(void *arg, EthernetDevice &) {
+void NetInterface::linkChanged(void *arg, NetDevice &) {
         static_cast<NetInterface *>(arg)->_linkPending.store(true);
         NetStack::wake();
         return;
@@ -392,7 +392,24 @@ void NetInterface::applyLink() {
                 netif_set_link_up(&_netif);
         else
                 netif_set_link_down(&_netif);
+        chooseDefault();
         NetStatus::noteChange();
+        return;
+}
+
+// The default route's interface: the first, in order, with its link up and an address; else the
+// first with its link up; else the first (devplan/tab5.md §3.7: Ethernet and Wi-Fi alike).
+void NetInterface::chooseDefault() {
+        NetInterface *linked = nullptr, *addressed = nullptr;
+        for (size_t i = 0; i < interfaceCount; ++i) {
+                NetInterface &n = *interfaces[i];
+                if (!netif_is_link_up(&n._netif)) continue;
+                if (linked == nullptr) linked = &n;
+                if (addressed == nullptr && !ip4_addr_isany_val(*netif_ip4_addr(&n._netif))) addressed = &n;
+        }
+        NetInterface *chosen = addressed != nullptr ? addressed : linked;
+        if (chosen == nullptr && interfaceCount > 0) chosen = &*interfaces[0];
+        if (chosen != nullptr && netif_default != &chosen->_netif) netif_set_default(&chosen->_netif);
         return;
 }
 
@@ -492,6 +509,7 @@ void NetInterface::apply(Mode was) {
 void NetInterface::statusChanged(struct netif *netif) {
         auto &n = *static_cast<NetInterface *>(netif->state);
         n._ipv4.store(fromLwip(netif_ip4_addr(netif)), std::memory_order_relaxed);
+        chooseDefault();
         if (!n._applying) n.logAddress();
         NetStatus::noteChange();
         // A lease lost takes its servers with it.

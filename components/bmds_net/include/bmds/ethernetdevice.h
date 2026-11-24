@@ -20,6 +20,7 @@
 #include <bmds/ethernet.h>
 #include <bmds/mutex.h>
 #include <bmds/netclassifier.h>
+#include <bmds/netdevice.h>
 #include <bmds/result.h>
 #include <bmds/semaphore.h>
 #include <bmds/span.h>
@@ -30,44 +31,6 @@
 BMDS_NAMESPACE_BEGIN
 
 class NetFlow;
-
-/**
- * @brief A time on a 1588 clock: seconds and nanoseconds.
- *
- * @par Thread Safety
- * A value type.
- */
-struct PtpTime {
-                uint64_t seconds = 0;     ///< 48 bits on the wire.
-                uint32_t nanoseconds = 0; ///< Below 1e9.
-
-                /** @brief Returns the time as nanoseconds (to year 2262). */
-                constexpr int64_t toNs() const {
-                        return static_cast<int64_t>(seconds) * 1'000'000'000 + static_cast<int64_t>(nanoseconds);
-                }
-
-                /** @brief Returns @p ns (at least 0) as a time. */
-                static constexpr PtpTime fromNs(int64_t ns) {
-                        if (ns < 0) ns = 0;
-                        return {static_cast<uint64_t>(ns / 1'000'000'000), static_cast<uint32_t>(ns % 1'000'000'000)};
-                }
-};
-
-/**
- * @brief Who a stamped frame's departure time goes to (`EthernetDevice::transmitStamped()`).
- *
- * @par Thread Safety
- * `stamped()` is called from whichever task reclaims the frame (a sender's or the device's), not
- * with the driver's locks held; it must not block.
- */
-class TxStampSink {
-        public:
-                /** @brief Frame @p ticket, sent with @p cookie, left at @p time. @nonblocking */
-                virtual void stamped(uint32_t cookie, uint32_t ticket, const PtpTime &time) = 0;
-
-        protected:
-                ~TxStampSink() = default;
-};
 
 /**
  * @brief An Ethernet interface: the EMAC's DMA rings, its 1588 clock, and
@@ -87,7 +50,7 @@ class TxStampSink {
  * @par Thread Safety
  * Thread-safe in tasks. Not ISR-safe.
  */
-class EthernetDevice {
+class EthernetDevice final : public NetDevice {
         public:
                 /** @brief Devices the system can have. */
                 static constexpr size_t MaxDevices = 1;
@@ -103,16 +66,7 @@ class EthernetDevice {
 
                 /** @brief Transmit descriptors (each with a buffer for copies). */
                 static constexpr size_t TxDescriptors = 16;
-
-                /** @brief A buffer: a whole frame, in whole cache lines (128 bytes). */
-                static constexpr size_t BufferBytes = 1536;
-
-                /** @brief Transmit flags. */
-                enum TxFlag : uint32_t {
-                        TxStamp = 1u << 0,    ///< Record the departure time (`waitTxStamp()`).
-                        TxRealTime = 1u << 1, ///< Not bulk: never waits behind the bulk limit.
-                        TxPriority = 1u << 2, ///< Not bulk, not a flow's: within `priorityTxLimit()`.
-                };
+                static_assert(RxBuffers <= MaxRxHeld && TxDescriptors <= MaxTxQueued, "NetDevice's limits");
 
                 /** @brief The bulk transmit limit while real-time flows of 1 ms packets or longer run. */
                 static constexpr size_t RealTimeBulkTxLimit = 2;
@@ -125,13 +79,6 @@ class EthernetDevice {
 
                 /** @brief Real-time flows (`NetFlow`) a device takes at once. */
                 static constexpr size_t MaxFlows = 8;
-
-                /** @brief The link as the PHY reports it. */
-                struct Link {
-                                bool     up = false;
-                                bool     fullDuplex = false;
-                                uint16_t speedMbps = 0; ///< 10 or 100; 0 while down.
-                };
 
                 /**
                  * @brief What the MAC was built with: its DMA feature register
@@ -153,34 +100,6 @@ class EthernetDevice {
                                 bool     mmc = false;            ///< The RMON counters.
                 };
 
-                /** @brief Counters since boot. */
-                struct Counters {
-                                uint64_t rxFrames = 0;
-                                uint64_t rxBytes = 0;
-                                uint64_t txFrames = 0;
-                                uint64_t txBytes = 0;
-                                uint32_t rxErrors = 0;    ///< Frames with an error in their status (dropped).
-                                uint32_t rxNoBuffer = 0;  ///< Times the ring ran out of buffers.
-                                uint32_t rxMissed = 0;    ///< Frames the MAC dropped (its missed-frame counter).
-                                uint32_t rxOverflow = 0;  ///< Frames lost to its receive FIFO overflowing.
-                                uint32_t rxUnclaimed = 0; ///< Frames with no receiver to take them.
-                                uint32_t txErrors = 0;    ///< Frames whose status reported an error.
-                                uint32_t txFull = 0;      ///< Sends that waited for a free descriptor.
-                                uint32_t interrupts = 0;
-                                uint32_t linkChanges = 0;
-                                uint32_t rxHeld = 0;      ///< Buffers receivers hold now.
-                                uint32_t rxHeldMax = 0;   ///< The most they have held at once.
-                                uint32_t txQueuedMax = 0; ///< The most descriptors queued in the ring at once.
-                                uint64_t rxChecksummed = 0;    ///< Frames whose checksums the MAC checked.
-                                uint64_t txInPlace = 0;        ///< Frames the DMA read in place (`transmitInPlace()`).
-                                uint64_t txRealTime = 0;       ///< Frames sent with `TxRealTime`.
-                                uint32_t txRealTimeWaited = 0; ///< Of those, ones that found the ring full.
-                                uint32_t rxBulkDropped = 0;    ///< Frames dropped as bulk held its share of buffers.
-                                uint32_t rxRestarts = 0;       ///< Times the receive path wedged and the MAC was reset.
-                                uint64_t rxRealTime = 0;       ///< Frames given to real-time flows.
-                                uint32_t rxRealTimeDropped = 0; ///< Of those for flows, ones past a flow's depth.
-                };
-
                 /** @brief Registers as read, for diagnosis (`net regs`). */
                 struct Registers {
                                 uint32_t macConfig = 0;
@@ -198,38 +117,6 @@ class EthernetDevice {
                                 uint32_t rxFree = 0;       ///< Buffers in the pool.
                                 uint32_t rxOwnedByDma = 0; ///< Ring descriptors the DMA owns.
                 };
-
-                /** @brief A received frame, owned by its receiver until `release()`. */
-                struct RxFrame {
-                                uint8_t *data = nullptr;
-                                uint16_t length = 0; ///< Without the FCS.
-                                uint8_t  buffer = 0; ///< The pool slot (for `release()`).
-                                bool     stamped = false;
-                                bool checksummed = false; ///< The MAC found its IPv4 and TCP/UDP/ICMP checksums good.
-                                PtpTime stamp;            ///< The hardware arrival time, if `stamped`.
-                };
-
-                /**
-                 * @brief Takes a received frame. Runs on the device's task: it must not block, and
-                 *        must call `release()` for the frame once (now or later). It may only read
-                 *        the frame there; a receiver that writes into it releases it from another
-                 *        task (the buffer's cache lines are cleaned there).
-                 */
-                using Receiver = void (*)(void *arg, EthernetDevice &device, const RxFrame &frame);
-
-                /**
-                 * @brief Told that the DMA has finished with a frame sent in place
-                 *        (`transmitInPlace()`): its buffers are the caller's again. Runs in a sender
-                 *        or on the device's task, without the driver's locks; must not block or
-                 *        send.
-                 */
-                using TxDone = void (*)(void *arg, void *token);
-
-                /** @brief The most pieces a frame sent in place may have. */
-                static constexpr size_t MaxInPlacePieces = 4;
-
-                /** @brief Told of a link change (`link()`), on the device's task; must not block. */
-                using LinkHandler = void (*)(void *arg, EthernetDevice &device);
 
                 /** @brief Address filters the MAC has beyond the station's: the most groups filtered exactly. */
                 static constexpr size_t MaxFilters = 15;
@@ -255,20 +142,20 @@ class EthernetDevice {
                 uint8_t number() const { return _number; }
 
                 /** @brief Returns the device's name, "eth0". */
-                const char *name() const { return _name; }
+                const char *name() const override { return _name; }
 
                 /** @brief Returns the station address. @nonblocking */
-                MacAddress address() const;
+                MacAddress address() const override;
 
                 /** @brief Returns the address the chip came with (its eFuse). */
-                MacAddress factoryAddress() const { return _factoryAddress; }
+                MacAddress factoryAddress() const override { return _factoryAddress; }
 
                 /**
                  * @brief Sets the station address: frames to it are received, and it is what senders
                  *        should put as their source.
                  * @return `Ok`, or `Invalid` for a group or zero address.
                  */
-                Error setAddress(const MacAddress &address);
+                Error setAddress(const MacAddress &address) override;
 
                 /**
                  * @brief Sets the multicast groups to receive: the MAC's address filters
@@ -277,7 +164,7 @@ class EthernetDevice {
                  *        Broadcast is always received.
                  * @return `Ok`, or `Invalid` for an address that isn't a group's.
                  */
-                Error setMulticast(Span<const MacAddress> groups);
+                Error setMulticast(Span<const MacAddress> groups) override;
 
                 /** @brief Returns how many address filters the MAC has for groups (probed at start). */
                 size_t multicastFilters() const { return _multicastFilters; }
@@ -286,13 +173,16 @@ class EthernetDevice {
                 bool passesAllMulticast() const { return _allMulticast; }
 
                 /** @brief Returns the link. @nonblocking */
-                Link link() const;
+                Link link() const override;
 
                 /** @brief Returns what the MAC was built with. */
                 const Features &features() const { return _features; }
 
+                Kind kind() const override { return Kind::Ethernet; }
+                bool checksumsReceived() const override { return _features.rxChecksum; }
+
                 /** @brief Returns the counters. @nonblocking */
-                Counters counters() const;
+                Counters counters() const override;
 
                 /**
                  * @brief Sets the receiver of every frame (nullptr: frames are dropped and counted).
@@ -300,20 +190,20 @@ class EthernetDevice {
                  *        go away once this returns.
                  * @blocking Briefly (receivers don't block).
                  */
-                void setReceiver(Receiver receiver, void *arg);
+                void setReceiver(Receiver receiver, void *arg) override;
 
                 /** @brief Returns the receiver and its argument (to pass frames on to it). */
-                Receiver receiver(void *&arg) const;
+                Receiver receiver(void *&arg) const override;
 
                 /** @brief Sets who is told of link changes (nullptr: nobody). */
-                void setLinkHandler(LinkHandler handler, void *arg);
+                void setLinkHandler(LinkHandler handler, void *arg) override;
 
                 /**
                  * @brief Gives a received frame's buffer back. Any task; from any but the device's,
                  *        it cleans the buffer's cache lines (a receiver may have written it).
                  * @nonblocking
                  */
-                void release(const RxFrame &frame);
+                void release(const RxFrame &frame) override;
 
                 /**
                  * @brief Sends @p frame (destination, source, type and payload; no FCS), copying it.
@@ -323,7 +213,7 @@ class EthernetDevice {
                  *         `NotReady` while the link is down, `Timeout`.
                  * @blocking
                  */
-                Result<uint32_t> transmit(Span<const uint8_t> frame, uint32_t flags, unsigned int timeoutMs);
+                Result<uint32_t> transmit(Span<const uint8_t> frame, uint32_t flags, unsigned int timeoutMs) override;
 
                 /**
                  * @brief As `transmit()`, the frame gathered from @p pieces, in order (an IP stack's
@@ -331,7 +221,7 @@ class EthernetDevice {
                  * @blocking
                  */
                 Result<uint32_t> transmit(Span<const Span<const uint8_t>> pieces, uint32_t flags,
-                                          unsigned int timeoutMs);
+                                          unsigned int timeoutMs) override;
 
                 /**
                  * @brief As `transmit()`, but the DMA reads the pieces where they are: they must stay
@@ -343,7 +233,7 @@ class EthernetDevice {
                  * @blocking
                  */
                 Result<uint32_t> transmitInPlace(Span<const Span<const uint8_t>> pieces, uint32_t flags, void *token,
-                                                 unsigned int timeoutMs);
+                                                 unsigned int timeoutMs) override;
 
                 /**
                  * @brief As `transmit()` with `TxStamp`: the departure time goes to @p sink with
@@ -352,16 +242,16 @@ class EthernetDevice {
                  * @blocking
                  */
                 Result<uint32_t> transmitStamped(Span<const Span<const uint8_t>> pieces, uint32_t flags,
-                                                 TxStampSink &sink, uint32_t cookie, unsigned int timeoutMs);
+                                                 TxStampSink &sink, uint32_t cookie, unsigned int timeoutMs) override;
 
                 /**
                  * @brief Stamps of frames queued for @p sink go nowhere from now on; waits for one
                  *        being handed over. Not with the transmit path's locks held. @blocking Briefly.
                  */
-                void forgetStampSink(TxStampSink &sink);
+                void forgetStampSink(TxStampSink &sink) override;
 
                 /** @brief Sets who is told when frames sent in place are done (before sending any). */
-                void setTxDone(TxDone done, void *arg);
+                void setTxDone(TxDone done, void *arg) override;
 
                 /**
                  * @brief Sets how many transmit descriptors bulk frames (those without

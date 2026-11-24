@@ -30,7 +30,7 @@ BMDS_NAMESPACE_BEGIN
  */
 namespace RxCopies {
 
-        /** @brief The largest frame a slot holds (`EthernetDevice::BufferBytes`). */
+        /** @brief The largest frame a slot holds (`NetDevice::BufferBytes`). */
         constexpr size_t SlotBytes = 1536;
 
         /** @brief How the pool is used. */

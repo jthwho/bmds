@@ -18,7 +18,7 @@
 #include <lwip/pbuf.h>
 #include <bmds/config.h>
 #include <bmds/error.h>
-#include <bmds/ethernetdevice.h>
+#include <bmds/netdevice.h>
 #include <bmds/hostname.h>
 #include <bmds/icmpratelimit.h>
 #include <bmds/multicastfilter.h>
@@ -29,7 +29,7 @@
 BMDS_NAMESPACE_BEGIN
 
 /**
- * @brief An `EthernetDevice` joined to lwIP's `netif`, named after it (`eth0`).
+ * @brief A `NetDevice` joined to lwIP's `netif`, named after it (`eth0`).
  *
  * Received frames are queued by the device's task and given to lwIP by the
  * network task (`poll()`), in the driver's buffers while lwIP holds few of
@@ -44,8 +44,8 @@ BMDS_NAMESPACE_BEGIN
  */
 class NetInterface final : public TxStampSink {
         public:
-                /** @brief Interfaces the system can have (one per Ethernet device). */
-                static constexpr size_t MaxInterfaces = EthernetDevice::MaxDevices;
+                /** @brief Interfaces the system can have (one per network device). */
+                static constexpr size_t MaxInterfaces = NetDevice::MaxDevices;
 
                 /** @brief Received buffers lwIP may hold before frames are copied instead. */
                 static constexpr uint32_t MaxHeld = 6;
@@ -71,7 +71,7 @@ class NetInterface final : public TxStampSink {
                 };
 
                 /** @brief Makes the interface for @p device (core lock held). @return `Ok`, `Full`, `NoMem`. */
-                static Error create(EthernetDevice &device);
+                static Error create(NetDevice &device);
 
                 /** @brief Returns the number of interfaces. */
                 static size_t count();
@@ -85,7 +85,7 @@ class NetInterface final : public TxStampSink {
                 /** @brief Network task, core lock held: frames in, the link, the settings. */
                 static void pollAll();
 
-                explicit NetInterface(EthernetDevice &device);
+                explicit NetInterface(NetDevice &device);
                 NetInterface(const NetInterface &) = delete;
                 NetInterface &operator=(const NetInterface &) = delete;
 
@@ -96,7 +96,7 @@ class NetInterface final : public TxStampSink {
                 struct netif &netif() { return _netif; }
 
                 /** @brief Returns the device. */
-                EthernetDevice &device() { return _device; }
+                NetDevice &device() { return _device; }
 
                 /** @brief Returns the address mode in effect. */
                 Mode mode() const { return _mode; }
@@ -133,7 +133,7 @@ class NetInterface final : public TxStampSink {
                 struct RxPbuf {
                                 struct pbuf_custom      custom; // first: lwIP's pbuf is its address
                                 NetInterface           *owner = nullptr;
-                                EthernetDevice::RxFrame frame;
+                                NetDevice::RxFrame      frame;
                 };
 
                 enum Setting : uint8_t {
@@ -146,8 +146,8 @@ class NetInterface final : public TxStampSink {
                         SettingCount,
                 };
 
-                static void  received(void *arg, EthernetDevice &device, const EthernetDevice::RxFrame &frame);
-                static void  linkChanged(void *arg, EthernetDevice &device);
+                static void  received(void *arg, NetDevice &device, const NetDevice::RxFrame &frame);
+                static void  linkChanged(void *arg, NetDevice &device);
                 static void  settingsChanged(void *arg);
                 static err_t netifInit(struct netif *netif);
                 static err_t linkOutput(struct netif *netif, struct pbuf *p);
@@ -157,18 +157,19 @@ class NetInterface final : public TxStampSink {
                                         enum netif_mac_filter_action action);
                 static void  statusChanged(struct netif *netif);
                 static void  freeRx(struct pbuf *p);
+                static void  chooseDefault(); // the default route's interface: the first up
                 static void  txDone(void *arg, void *token);
 
                 Error declareSettings();
                 void  poll();
-                void  input(const EthernetDevice::RxFrame &frame);
+                void  input(const NetDevice::RxFrame &frame);
                 void  freeSent();
                 void  applySettings();
                 void  apply(Mode was);
                 void  applyLink();
                 void  logAddress();
 
-                EthernetDevice &_device;
+                NetDevice      &_device;
                 struct netif    _netif = {};
                 Mode            _mode = Mode::Off;
                 MulticastFilter _groups;
@@ -178,17 +179,17 @@ class NetInterface final : public TxStampSink {
                 // Frames the device's task has queued for the network task: each holds one of
                 // the device's buffers, so the queue can't hold more than there are.
                 SpinLock                _rxLock;
-                EthernetDevice::RxFrame _rxQueue[EthernetDevice::RxBuffers];
+                NetDevice::RxFrame      _rxQueue[NetDevice::MaxRxHeld];
                 size_t                  _rxHead = 0;
                 size_t                  _rxCount = 0;
-                RxPbuf                  _rxPbufs[EthernetDevice::RxBuffers];
+                RxPbuf                  _rxPbufs[NetDevice::MaxRxHeld];
                 std::atomic<uint32_t>   _held{0};
 
                 // Frames sent in place that the device's task found done: their pbufs, freed by
                 // the network task. A descriptor is free again once reclaimed, so what bounds the
                 // queue is `_inPlace`: frames out in place, not yet freed (under the core lock);
                 // at the queue's size, frames are copied instead.
-                static constexpr size_t MaxInPlace = 2 * EthernetDevice::TxDescriptors;
+                static constexpr size_t MaxInPlace = 2 * NetDevice::MaxTxQueued;
                 SpinLock                _txFreeLock;
                 struct pbuf            *_txFree[MaxInPlace] = {};
                 std::atomic<size_t>     _txFreeCount{0};

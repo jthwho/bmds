@@ -349,7 +349,7 @@ namespace {
                         bool       stamped = false;
                         bool       done = false;
 
-                        static void receive(void *arg, EthernetDevice &device, const EthernetDevice::RxFrame &frame) {
+                        static void receive(void *arg, NetDevice &device, const NetDevice::RxFrame &frame) {
                                 auto                     &p = *static_cast<Probe *>(arg);
                                 Ethernet::Header          h;
                                 Arp::Packet               a;

@@ -65,6 +65,7 @@ if(COMMAND idf_component_register)
                                     src/ethernetdevice.cpp
                                     src/httptls.cpp
                                     src/netcommand.cpp
+                                    src/netdevice.cpp
                                     src/netflow.cpp
                                     src/netinterface.cpp
                                     src/netmdns.cpp

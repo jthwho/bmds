@@ -12,6 +12,7 @@
 #include <new>
 #include <lwip/netif.h>
 #include <bmds/memory.h>
+#include <bmds/ethernetdevice.h>
 #include <bmds/netflow.h>
 #include <bmds/netstack.h>
 
@@ -159,6 +160,9 @@ namespace {
 Result<SocketFastPath *> SocketFastPath::open(const Config &config) {
         NetInterface *ni = interfaceFor(config);
         if (ni == nullptr) return makeError<SocketFastPath *>(Error::NotExist);
+        // Real-time flows are Ethernet's (its DMA rings and 1588 clock): another kind's socket
+        // takes the IP stack's path.
+        if (ni->device().kind() != NetDevice::Kind::Ethernet) return makeError<SocketFastPath *>(Error::NotSupported);
         void *block = Memory::alloc(MemSpace::Internal, sizeof(FlowPath));
         if (block == nullptr) return makeError<SocketFastPath *>(Error::NoMem);
         auto           *f = new (block) FlowPath();
@@ -172,7 +176,7 @@ Result<SocketFastPath *> SocketFastPath::open(const Config &config) {
         c.ttl = config.ttl;
         c.dscp = static_cast<uint8_t>(config.tos >> 2);
         f->_flow.setListener(config.listener, config.listenerArg);
-        const Error err = f->_flow.open(ni->device(), c);
+        const Error err = f->_flow.open(static_cast<EthernetDevice &>(ni->device()), c);
         if (err.isError()) {
                 f->~FlowPath();
                 Memory::free(block);

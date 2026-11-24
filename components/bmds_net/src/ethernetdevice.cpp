@@ -275,6 +275,7 @@ Error EthernetDevice::init() {
         if (e.phy == BoardEthPhy::None) return Error::Ok;
         EthernetDevice &d = devices[0].create(static_cast<uint8_t>(0));
         deviceCount = 1;
+        (void)NetDevice::add(d); // the IP stack's interface for it, whether or not it starts
         const Error err = d.start();
         if (err.isError()) bmdsErr("%s: not started: %s", d.name(), err.desc());
         return err;

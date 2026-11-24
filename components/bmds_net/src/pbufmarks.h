@@ -23,7 +23,7 @@ namespace PbufMarks {
         /** @brief `bmds_tx_class`: how the driver sends the frame. */
         enum TxClass : uint8_t {
                 Bulk = 0,     ///< Within bulk's share.
-                Priority = 1, ///< `EthernetDevice::TxPriority`.
+                Priority = 1, ///< `NetDevice::TxPriority`.
         };
 
         inline void setNs(u32_t (&to)[2], int64_t ns) {

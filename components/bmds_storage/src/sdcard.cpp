@@ -151,7 +151,11 @@ namespace {
         // The SDMMC host and slot, brought up for each card and taken down
         // after it: once a card has been set up, IDF's slot keeps its bus
         // width (and the D3 handling that puts a new card into SD mode)
-        // for good, so only a fresh slot can identify the next card.
+        // for good, so only a fresh slot can identify the next card. Only
+        // the card's slot: the controller is shared with the other slot's
+        // device (the Tab5's Wi-Fi, devplan/tab5.md §3.8). IDF counts the
+        // slots: its host init finds a controller already made, and the
+        // last slot removed deletes it.
         bool hostRunning = false;
 
         esp_err_t startHost(bool uhs) {
@@ -172,11 +176,10 @@ namespace {
                 config.wp = SDMMC_SLOT_NO_WP;
                 config.width = sd.busWidth;
                 if (uhs) config.flags |= SDMMC_SLOT_FLAG_UHS1;
+                // Failed, the controller is left as it is (sdmmc_host_deinit() would take the other
+                // slot down too); made for this slot alone, the next card's init uses it again.
                 err = sdmmc_host_init_slot(sd.slot, &config);
-                if (err != ESP_OK) {
-                        (void)sdmmc_host_deinit();
-                        return err;
-                }
+                if (err != ESP_OK) return err;
                 hostRunning = true;
                 return ESP_OK;
         }

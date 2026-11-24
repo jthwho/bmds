@@ -510,6 +510,13 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   down, held still 500 ms clicks the right button; `PointerEvent::touch` hides the arrow until a
   mouse moves. The user: works, lands in the right place. The old panel's GT911 not done.)
 - [ ] 10. `NetDevice` and the shared SDMMC host; Wi-Fi through the C6 (§6).
+  (2026-11-24: `NetDevice` (§3.7): Ethernet is one, in a registry the IP stack makes its interfaces
+  from; the shared types moved to it; real-time flows and PTP stay Ethernet's (`kind()`); the
+  default route follows the first interface up with an address. The SDMMC host (§3.8): IDF v6.1
+  counts the slots itself (its host init finds a made controller, the last slot removed deletes
+  it); the card driver no longer calls the host-wide `sdmmc_host_deinit()`. Both checked on the
+  Olimex board: eth0's link, DHCP, mDNS, NTP, ping; the card and a rescan. Wi-Fi: the host
+  driver's choice, below.)
 - [ ] 11. Power and battery (`devplan/power.md`).
 - [ ] 12. Audio: ES8388, the amplifier, headphones, ES7210 capture.
 - [ ] 13. RTC (RX8130CE) as a clock source and the wake alarm.

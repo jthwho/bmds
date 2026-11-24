@@ -98,7 +98,7 @@ namespace {
                         return Error::Ok;
                 }
                 std::memcpy(info.mac, n->hwaddr, sizeof(info.mac));
-                const EthernetDevice::Link link = ni->device().link();
+                const NetDevice::Link link = ni->device().link();
                 info.link = link.up;
                 info.fullDuplex = link.fullDuplex;
                 info.speedMbps = link.speedMbps;
@@ -119,7 +119,7 @@ namespace {
                 }
                 info.dns[0] = ni->leaseServers().dns[0];
                 info.dns[1] = ni->leaseServers().dns[1];
-                const EthernetDevice::Counters c = ni->device().counters();
+                const NetDevice::Counters      c = ni->device().counters();
                 const NetInterface::Counters  &k = ni->counters();
                 info.rxBytes = c.rxBytes;
                 info.txBytes = c.txBytes;

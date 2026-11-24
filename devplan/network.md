@@ -3313,3 +3313,70 @@ info's peer is "the other side"). `abilock.c` checks the two values. Errors as �
   bmds0 with a client CA of its own (clientAuth): none taken, one from the CA taken and seen, a
   stranger's refused, the same through libtls.
 
+
+## 38. Wi-Fi through a hosted coprocessor (2026-11-24, devplan/tab5.md step 10)
+
+The Tab5's Wi-Fi is an ESP32-C6 on the P4's SDIO (SDMMC slot 1: CLK 12, CMD 13, D0-D3 11/10/9/8,
+4-bit; reset GPIO15 active low; power WLAN_PWR_EN, expander 0x44 P0; antenna 0x43 P0), running
+Espressif's esp-hosted slave: M5Stack ships `ESP32C6-WiFi-SDIO-Interface-V1.4.1` (their host side
+pins `esp_hosted` 1.4.0). The custom board's C5 (`custom-board-wifi`) speaks the same protocol.
+
+**Decided (the user, 2026-11-24): our own host driver**, not Espressif's component. Theirs needs
+IDF's lwIP and `esp_netif` built beside ours (IDF v6.1's `esp_wifi` requires them on the P4), plus
+Bluetooth, OpenThread and an HTTP client (2.x), its own tasks, a `malloc` and copy for each frame
+received, and `ESP_ERROR_CHECK` aborts. The protocol is small (research, 2026-11-24: references in
+`~/.cache/bmds-hosted-research/`): Espressif's SDIO slave registers, a 12-byte frame header, and
+protobuf RPCs of which a station needs about twelve.
+
+### 38.1 The protocol (esp-hosted 1.4 to 2.x; ids append-only)
+
+- **SDIO:** function 1, 512-byte blocks, the SLC host registers (base 0x3FF55000: `INT_RAW` +0x50,
+  `INT_CLR` +0xD4, `PACKET_LEN` +0x60, `TOKEN_RDATA` +0x44; the host's interrupt to the slave by
+  scratch register 7). Send: CMD53 to `0x1F800 - length` while the slave's buffer tokens allow.
+  Receive: the card interrupt on DAT1 (bit 23: new packets); `PACKET_LEN` (a running count, modulo
+  0x100000) says how much; CMD53 reads it. Bits 7 and 6: throttle on and off.
+- **A frame:** 12 bytes, little-endian, packed: `if_type:4 if_num:4, flags, len16, offset16,
+  checksum16, seq16, throttle:2 reserved:6, packet type`; the checksum the bytes' sum with its
+  own field 0. Interfaces: station 1, AP 2, serial 3, HCI 4, private 5. A station's data frame is
+  a plain 802.3 frame. Buffers 1536 bytes.
+- **Start:** the slave sends a private event (0x22) of TLVs (capabilities, chip, queue sizes); the
+  host answers with its own (host capabilities 0x44, throttle thresholds).
+- **RPCs** on the serial interface: two TLVs (endpoint `"RPCReq"`, replies `"RPCRsp"`, events
+  `"RPCEvt"`; then the body), the body protobuf `Rpc{msg_type, msg_id, uid, payload}`. A station's:
+  WifiInit, SetMode, SetConfig, Start, Connect, Disconnect, ScanStart, ScanGetApRecords,
+  StaGetApInfo, GetMacAddress, GetCoprocessorFwVersion; events StaConnected, StaDisconnected,
+  ScanDone; later the OTA ones (Begin, Write, End; Activate from 2.x). Encoded by hand (varints
+  and length-delimited fields for these messages): protobuf-c's generated code for the whole
+  schema is 33,000 lines.
+
+### 38.2 BMDS's side
+
+- **`SdioHost`'s slot 1** through IDF's SDMMC host (`sdmmc_host_init_slot`, `sdmmc_io_*`: CMD52,
+  CMD53, the card interrupt), the controller shared with the card's slot 0 (§3.8 of tab5.md: IDF
+  counts the slots). The interrupt wakes the driver's task (`sdmmc_io_wait_int`): no polling.
+- **`HostedDevice`** (bmds_net): the transport (frames in and out, the checksum, throttling, the
+  start-up exchange), the RPC client (one request at a time, events queued), and **`wlan0`, a
+  `NetDevice`** (`Kind::Wifi`): received station frames in its own buffers to the receiver without
+  a copy (released as Ethernet's are), sent frames copied into a transmit buffer (no in-place
+  sends: the SDIO DMA's alignment), its link up while associated. No 1588 clock: PTP and
+  real-time flows stay Ethernet's.
+- **The board** says where it is (`BoardWifi`: the chip's protocol, its slot and pins, reset and
+  power lines); the Olimex board has none.
+- **Late devices:** the IP stack makes an interface for a `NetDevice` added after its start (Wi-Fi
+  comes up after the network's boot stage, and may be turned on later).
+- **Settings:** `net/wlan0/enabled`, `.../ssid`, `.../passphrase` (kept as the other secrets are),
+  the IPv4 ones as eth0's; `wifi scan`, `wifi connect SSID`, `wifi status` (signal, channel,
+  security, the C6's firmware). Then the panel's tray and a Settings page.
+- **Power:** the C6 off (WLAN_PWR_EN low, EN held) while Wi-Fi is off.
+- **Budget:** one task (`wlan0`, 4 KB stack); receive buffers 16 × 1536 in internal DMA RAM
+  (24 KB; PSRAM if measured fine), transmit 4 × 1536.
+
+### 38.3 Steps
+
+1. Bring-up: power and reset the C6, slot 1 up, CMD52 reads; the start-up event's TLVs and
+   GetCoprocessorFwVersion logged (the real firmware's, before the driver is built against it).
+2. The transport: frames both ways, the checksum, throttling, the interrupt.
+3. The RPC client and `wlan0`: scan, connect (WPA2/WPA3), events as the link; DHCP through our stack.
+4. Settings, commands, the late interface; the C6 off while disabled.
+5. The panel's tray (signal) and Settings' page.
+6. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
