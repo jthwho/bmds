@@ -37,6 +37,8 @@ namespace {
                            s.powered ? "" : " (off)", s.powered ? "up" : "off",
                            s.firmware[0] != '\0' ? ", firmware " : "", s.firmware);
                 if (s.powered) ctx.printf("  address %s\n", a);
+                if (s.antennaSwitch)
+                        ctx.printf("  antenna %s (net/wlan0/antenna)\n", s.externalAntenna ? "external" : "internal");
                 if (s.associated) {
                         ctx.printf("  joined %s (%s), channel %u, %s, signal %d dBm\n", s.ssid, b, unsigned(s.channel),
                                    WifiDevice::authName(s.auth), int(s.rssi));

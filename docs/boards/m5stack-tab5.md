@@ -129,7 +129,8 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
 
 - ESP32-C6-MINI-1U on **SDIO 4-bit**: CLK 12, CMD 13, D0 11, D1 10, D2 9, D3 8 (SDMMC slot 1 by
   the vendors). C6 reset (EN) **GPIO15**, active low. **GPIO14** to C6 IO2 **(unconfirmed: likely
-  the hosted protocol's data-ready or wake line)**. Power by WLAN_PWR_EN; antenna by 0x43 P0.
+  the hosted protocol's data-ready or wake line)**. Power by WLAN_PWR_EN; antenna by 0x43 P0 (`net/wlan0/antenna`, `internal` by default: with
+  nothing on the MMCX, `external` read -92 dBm where the internal one read -67).
 - It runs Espressif's **esp-hosted** slave (UserDemo: host `esp_hosted` 1.4.0 with
   `esp_wifi_remote` 0.8.5; slave image `ESP32C6-WiFi-SDIO-Interface-V1.4.1`). **Ours answers
   GetCoprocessorFwVersion with 1.4.1** (`wifi probe`, 2026-11-24). Updated by esp-hosted's slave

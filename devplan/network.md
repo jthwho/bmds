@@ -3396,7 +3396,9 @@ protobuf RPCs of which a station needs about twelve.
    interface; wlan0 registered before the stack starts, so no late interface is needed; the C6 off
    unless enabled with a network set or a scan asked for in the last two minutes. A saved network
    joined at boot: up 1.5 s, joined 4.5 s, DHCP 4.5 s; the connect's 0x3007 absorbed by the retry.)
-5. The antenna (§38.4): `BoardWifi::antenna`, `net/wlan0/antenna`, applied while the C6 is up.
+5. [x] The antenna (§38.4): `BoardWifi::antenna`, `net/wlan0/antenna`, applied while the C6 is up.
+   (2026-11-24: set as it changes (when it differs from the switch's) and after each power-up;
+   `wifi` shows it. Measured: internal -67 dBm, external with nothing on the MMCX -92, back -68.)
 6. Several interfaces in the tray, Wi-Fi's with its signal (§38.4): `NetStatus` gains each
    interface's kind and signal; one tray icon an interface.
 7. The Settings app's network pages (§38.4): every interface's settings, Wi-Fi's network chooser.

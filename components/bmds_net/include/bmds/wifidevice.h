@@ -33,7 +33,7 @@ class HostedLink;
  * receiver, RPC replies, events) as its interrupt says; the control task (`wlan0c`) powers it,
  * starts Wi-Fi on it, and joins the network the settings name (`net/wlan0/ssid`,
  * `net/wlan0/passphrase`), again after each loss. `net/wlan0/enabled` off powers the coprocessor
- * off. Received frames are copied out of the read buffer into the device's own (the coprocessor
+ * off; `net/wlan0/antenna` chooses the antenna where the board has a switch. Received frames are copied out of the read buffer into the device's own (the coprocessor
  * sends them back to back); sent ones into the transfer's.
  *
  * @par Thread Safety
@@ -66,6 +66,8 @@ class WifiDevice final : public NetDevice {
                                 uint8_t    auth = 0;
                                 uint32_t   lastReason = 0; ///< Why it last lost the network (802.11's reason codes).
                                 uint32_t   connects = 0;   ///< Associations since boot.
+                                bool       antennaSwitch = false;   ///< The board can choose an antenna.
+                                bool       externalAntenna = false; ///< The external one is in use.
                 };
 
                 /** @brief Boot stage: makes the board's `wlan0` (registered as a network device), if it has one. */
@@ -123,6 +125,7 @@ class WifiDevice final : public NetDevice {
                 Error powerUp();
                 void  powerDown();
                 Error join(const char *ssid, const char *pass);
+                void  applyAntenna();
 
                 Impl *_impl = nullptr;
 };

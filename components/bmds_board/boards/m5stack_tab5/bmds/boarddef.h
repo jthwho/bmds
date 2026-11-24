@@ -318,6 +318,7 @@ namespace Detail {
                                 .d3 = 8,
                                 .reset = {.gpio = 15, .activeLow = true},
                                 .power = WifiPower,
+                                .antenna = AntennaExternal, // the MMCX connector; the internal one by default
                         },
         };
 

@@ -257,6 +257,7 @@ struct BoardWifi {
                 GpioNum       d3 = NoGpio;                ///< D3 GPIO.
                 BoardLine     reset = {};                 ///< Its reset (EN; asserted = in reset).
                 BoardLine     power = {};                 ///< Its supply (asserted = powered).
+                BoardLine     antenna = {}; ///< Its antenna switch (asserted = the external one); none: one antenna.
 };
 
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */

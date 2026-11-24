@@ -15,6 +15,7 @@
 #include <cstring>
 #include <new>
 #include <bmds/board.h>
+#include <bmds/boardlines.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
 #include <bmds/staticobject.h>
@@ -75,6 +76,7 @@ namespace {
         constexpr const char *KeyEnabled = "net/wlan0/enabled";
         constexpr const char *KeySsid = "net/wlan0/ssid";
         constexpr const char *KeyPassphrase = "net/wlan0/passphrase";
+        constexpr const char *KeyAntenna = "net/wlan0/antenna";
 
         uint32_t nowMs() {
                 return uint32_t(System::uptimeUs() / 1000);
@@ -146,6 +148,7 @@ struct WifiDevice::Impl {
                 bool             configured = false;
                 uint32_t         reconnectAtMs = 0; // 0: none due
                 uint32_t         backoffMs = 2000;
+                int8_t           appliedAntenna = -1; // the switch as set (-1: not yet)
                 size_t           readerErrors = 0;
 };
 
@@ -182,6 +185,19 @@ Error WifiDevice::init() {
         for (const Config::Param *p : {&ssid, &pass}) {
                 auto [id, err] = SysConf::declareKernel(*p);
                 if (err.isError()) return err;
+        }
+        // The antenna, where the board can switch it (the Tab5: its internal one or the MMCX).
+        if (board().wifi.antenna.isValid()) {
+                Config::Param antenna;
+                antenna.key = KeyAntenna;
+                antenna.type = Config::Type::Enum;
+                antenna.defaultValue = "internal";
+                antenna.help = "The antenna Wi-Fi uses: the built-in one, or the external connector's";
+                antenna.choices = "internal|external";
+                auto [id, err] = SysConf::declareKernel(antenna);
+                if (err.isError()) return err;
+                SpinLock::Locker l(m.statusLock);
+                m.status.antennaSwitch = true;
         }
         Error err = NetDevice::add(d);
         if (err.isOk()) err = m.watcher.start(StringView("net/wlan0"), &WifiDevice::settingsChanged, &d);
@@ -511,9 +527,31 @@ Error WifiDevice::powerUp() {
         }
         m.powered.store(true, std::memory_order_release);
         m.configured = false;
+        m.appliedAntenna = -1; // set again (the board's lines may have been reset with it)
+        applyAntenna();
         bmdsInfo("wlan0: up (coprocessor firmware %s, %02x:%02x:%02x:%02x:%02x:%02x)", m.status.firmware,
                  m.mac.bytes[0], m.mac.bytes[1], m.mac.bytes[2], m.mac.bytes[3], m.mac.bytes[4], m.mac.bytes[5]);
         return Error::Ok;
+}
+
+// The antenna the settings choose, set when it differs from the switch's (an expander pin: a bus
+// write saved while nothing changed).
+void WifiDevice::applyAntenna() {
+        Impl            &m = *_impl;
+        const BoardLine &line = board().wifi.antenna;
+        if (!line.isValid()) return;
+        String value;
+        (void)SysConf::get(StringView(KeyAntenna), value);
+        const int8_t external = value.view() == "external" ? 1 : 0;
+        if (external == m.appliedAntenna) return;
+        if (BoardLines::set(line, external != 0, 100).isError()) {
+                bmdsWarn("wlan0: the antenna switch didn't answer");
+                return;
+        }
+        m.appliedAntenna = external;
+        SpinLock::Locker l(m.statusLock);
+        m.status.externalAntenna = external != 0;
+        return;
 }
 
 void WifiDevice::powerDown() {
@@ -598,6 +636,7 @@ void WifiDevice::controlEntry(void *arg) {
                         SpinLock::Locker l(m.statusLock);
                         m.status.enabled = !enabled.isOk() || enabled.value();
                 }
+                d.applyAntenna();
                 if (m.powered.load(std::memory_order_acquire) && !m.readerRun.load(std::memory_order_acquire))
                         d.powerDown(); // the coprocessor stopped answering: started again below
                 if (!wanted) {
