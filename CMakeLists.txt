@@ -3,6 +3,13 @@
 
 cmake_minimum_required(VERSION 3.22)
 
+# The board (docs/boards/): its directory under components/bmds_board/boards/, whose
+# sdkconfig.defaults is layered over the repository's when the build is configured. Another board's
+# build keeps its sdkconfig in its own build folder, not the one at the top shared by `build/`:
+#   idf.py -B build-tab5 -DBMDS_BOARD=m5stack_tab5 build
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/board.cmake)
+bmds_board_defaults(${CMAKE_CURRENT_LIST_DIR} "")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # Only build the components `main` actually depends on (transitively),
@@ -14,6 +21,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/version.cmake)
 
 project(bmds)
 bmds_version_every_build()
+bmds_board_check()
 
 # Guard against linking code BMDS must never contain (see cmake/check_map.cmake).
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD

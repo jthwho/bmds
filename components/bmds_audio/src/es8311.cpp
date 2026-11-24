@@ -12,7 +12,7 @@
 
 #include <array>
 #include <cstdio>
-#include <driver/gpio.h>
+#include <bmds/boardlines.h>
 #include <bmds/es8311.h>
 #include <bmds/task.h>
 
@@ -50,24 +50,19 @@ namespace {
 
 } // namespace
 
-Es8311::Es8311(I2cBus &bus, uint8_t address, GpioLine power) : _bus(bus), _power(power), _address(address) {
+Es8311::Es8311(I2cBus &bus, uint8_t address, BoardLine power) : _bus(bus), _power(power), _address(address) {
         for (size_t i = 0; i < ControlCount; ++i) _values[i] = Defaults[i];
 }
 
 Error Es8311::attach() {
         _fault = {};
         if (_power.isValid()) {
-                // Level first, so turning the pin into an output doesn't pulse it off.
-                const auto pin = static_cast<gpio_num_t>(_power.gpio);
-                (void)gpio_set_level(pin, _power.activeLow ? 0 : 1);
-                gpio_config_t io = {};
-                io.pin_bit_mask = 1ull << _power.gpio;
-                io.mode = GPIO_MODE_OUTPUT;
-                if (gpio_config(&io) != ESP_OK) {
-                        _fault = {Error::IoError, -1, 0, 0, "power pin"};
-                        return Error::IoError;
+                // On (the level set before the pin is driven, so it doesn't pulse off).
+                const Error err = BoardLines::set(_power, true, TimeoutMs);
+                if (err.isError()) {
+                        _fault = {err, -1, 0, 0, "power line"};
+                        return err;
                 }
-                (void)gpio_set_level(pin, _power.activeLow ? 0 : 1);
         }
         if (_device == nullptr) {
                 auto [device, err] = _bus.device(_address, 0, TimeoutMs);

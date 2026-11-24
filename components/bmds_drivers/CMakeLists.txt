@@ -1,5 +1,6 @@
-# bmds_drivers — hardware drivers (devplan/display.md): the I2C buses, the
-# LT8912B HDMI bridge, EDID, and the `display` command.
+# bmds_drivers — hardware drivers (devplan/display.md): the I2C buses, the board's
+# lines and IO expanders (devplan/tab5.md §3.2), the LT8912B HDMI bridge, EDID, and
+# the `display` command.
 #
 # EDID parsing is portable: it is also built as a plain CMake library for
 # the host tests (tests/host).
@@ -19,6 +20,7 @@ if(COMMAND idf_component_register)
                                     src/benchdisplay.cpp
                                     src/benchmemory.cpp
                                     src/benchwindowdma.cpp
+                                    src/boardlines.cpp
                                     src/display.cpp
                                     src/displaycommand.cpp
                                     src/displayppa.cpp
@@ -26,6 +28,7 @@ if(COMMAND idf_component_register)
                                     src/i2cbus.cpp
                                     src/i2cclient.cpp
                                     src/i2ccommand.cpp
+                                    src/ioexpander.cpp
                                     src/jpegcodec.cpp
                                     src/lt8912b.cpp
                                     src/memtestcommand.cpp
@@ -34,8 +37,8 @@ if(COMMAND idf_component_register)
                                     src/scanout.cpp
                                     src/surface.cpp
                                INCLUDE_DIRS include
-                               REQUIRES bmds_core bmds_io bmds_kernel
-                               PRIV_REQUIRES bmds_bench bmds_board bmds_fs bmds_shell bmds_sysconf esp_driver_dma esp_driver_i2c esp_driver_jpeg esp_hw_support esp_hal_lcd esp_hal_ppa esp_mm esp_timer
+                               REQUIRES bmds_board bmds_core bmds_io bmds_kernel
+                               PRIV_REQUIRES bmds_bench bmds_fs bmds_shell bmds_sysconf esp_driver_dma esp_driver_gpio esp_driver_i2c esp_driver_jpeg esp_hw_support esp_hal_lcd esp_hal_ppa esp_mm esp_timer
                                              spi_flash
                                WHOLE_ARCHIVE)
         bmds_target_options(${COMPONENT_LIB})

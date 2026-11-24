@@ -48,7 +48,8 @@ The Olimex ESP32-P4-PC: an ESP32-P4 (two RISC-V cores at 360 MHz, 768 KB of inte
 PSRAM), 16 MB of flash, HDMI out, four USB-A ports, 100 Mbit Ethernet, a microSD slot, an audio
 codec with a 3.5 mm jack, and USB-C for power and the serial console. BMDS runs on the chip
 revisions before v3.0 (ours are v1.3); boards with v3 silicon need a separate build that hasn't
-been tried yet. See [`docs/HARDWARE.md`](docs/HARDWARE.md) for everything known about the board.
+been tried yet. See [`docs/boards/olimex-esp32p4-pc.md`](docs/boards/olimex-esp32p4-pc.md) for everything
+known about the board; a port to the M5Stack Tab5 is under way ([`devplan/tab5.md`](devplan/tab5.md)).
 
 ## Getting started
 
@@ -123,7 +124,7 @@ The plans, and what each step taught, are in [`devplan/`](devplan/); start with
 | [`docs/VISION.md`](docs/VISION.md) | Goals, non-goals, high-level roadmap |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layering, components, open design questions |
 | [`docs/ABI.md`](docs/ABI.md) | The programs' interface and how it stays compatible |
-| [`docs/HARDWARE.md`](docs/HARDWARE.md) | The board and the chip |
+| [`docs/boards/`](docs/boards/README.md) | The boards, one document each |
 | [`docs/platforms/esp32p4.md`](docs/platforms/esp32p4.md) | The chip's tricks and pitfalls, as found |
 | [`docs/BUILDING.md`](docs/BUILDING.md) | Toolchain setup, building, flashing, testing |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Coding conventions |

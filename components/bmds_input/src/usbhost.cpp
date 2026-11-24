@@ -15,6 +15,7 @@
 #include <esp_private/usb_phy.h>
 #include <tusb.h>
 #include <bmds/board.h>
+#include <bmds/boardlines.h>
 #include <bmds/input.h>
 #include <bmds/io.h>
 #include <bmds/log.h>
@@ -177,9 +178,10 @@ namespace {
                 return;
         }
 
-        void setHubReset(const GpioLine &line, bool asserted) {
-                (void)gpio_set_level(static_cast<gpio_num_t>(line.gpio), asserted != line.activeLow);
-                return;
+        constexpr unsigned int LineTimeoutMs = 100; // an expander's line: its bus
+
+        Error setHubReset(const BoardLine &line, bool asserted) {
+                return BoardLines::set(line, asserted, LineTimeoutMs);
         }
 
         void stringDone(tuh_xfer_t *xfer) {
@@ -229,7 +231,8 @@ Error UsbHost::start() {
         if (!pins[_number].isCreated()) {
                 char owner[8];
                 std::snprintf(owner, sizeof(owner), "usb%u", static_cast<unsigned>(_number));
-                const IoUse uses[] = {{Io::pad(board.hubReset.gpio), "hub reset"}};
+                const IoUse uses[] = {{Io::pad(board.hubReset.gpio), "hub reset"},
+                                      {Io::pad(board.vbusOn.gpio), "VBUS switch"}};
                 IoResource  blocked = NoIoResource;
                 auto [claim, err] = Io::claim(owner, uses, 0, &blocked);
                 if (err.isError()) {
@@ -241,12 +244,11 @@ Error UsbHost::start() {
                 pins[_number].create(std::move(claim));
         }
         if (board.hubReset.isValid()) {
-                gpio_config_t io = {};
-                io.pin_bit_mask = 1ull << board.hubReset.gpio;
-                io.mode = GPIO_MODE_OUTPUT;
-                setHubReset(board.hubReset, true);
-                if (gpio_config(&io) != ESP_OK) return Error::IoError;
-                setHubReset(board.hubReset, true);
+                if (const Error err = setHubReset(board.hubReset, true); err.isError()) return err;
+        }
+        // VBUS on, where the board switches it (else the hub or the port has it on).
+        if (board.vbusOn.isValid()) {
+                if (const Error err = BoardLines::set(board.vbusOn, true, LineTimeoutMs); err.isError()) return err;
         }
         // The UTMI PHY, from ESP-IDF; TinyUSB drives the controller.
         usb_phy_config_t phy = {};
@@ -282,7 +284,7 @@ Error UsbHost::start() {
         }
         if (board.hubReset.isValid()) {
                 Task::sleep(HubResetMs);
-                setHubReset(board.hubReset, false);
+                (void)setHubReset(board.hubReset, false);
         }
         _stats = Stats();
         _running = true;

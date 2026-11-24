@@ -21,7 +21,7 @@ device classes (storage, serial) come later (§8).
 
 - **The ports are behind a hub.** The four USB-A ports hang off a Terminus FE1.1s (a
   high-speed hub, one transaction translator) on the P4's high-speed OTG controller. Its reset
-  is GPIO21 (active low); VBUS is switched by the hub (`docs/HARDWARE.md`).
+  is GPIO21 (active low); VBUS is switched by the hub (`docs/boards/olimex-esp32p4-pc.md`).
 - **Keyboards and mice are low or full speed.** Behind a high-speed hub they are reached with
   split transactions: the host talks to the hub's transaction translator at high speed, the hub
   talks to the device at its own speed. The DWC2 controller does splits in hardware per

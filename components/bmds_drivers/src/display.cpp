@@ -20,9 +20,12 @@ namespace {
 
         constinit StaticObject<Display> displays[Display::MaxDisplays];
 
+        // The links the board's display can have (BoardDisplay::link): made with it.
+        constinit StaticObject<Lt8912b> lt8912b;
+
         // The output's policy (devplan/vnc.md §5a, R3), followed live.
         BMDS_SYSCONF(displayOutput, "display/output", Config::Type::Enum, "on",
-                     "The HDMI output: on, off with the desktop still running (the monitor sleeps, the "
+                     "The display's output: on, off with the desktop still running (a monitor sleeps, the "
                      "scan reads no PSRAM), or remote (off while a program watches the screen: a VNC viewer)",
                      0, 0, "on|off|remote", nullptr)
         BMDS_SYSCONF(displayOutputWake, "display/output-wake", Config::Type::Bool, "true",
@@ -59,7 +62,7 @@ namespace {
                 return;
         }
 
-        // The monitor's EDID on the DDC bus (the bridge's I2C).
+        // The monitor's EDID on the DDC bus (the link's I2C).
         constexpr uint8_t      EdidAddress = 0x50;
         constexpr uint32_t     DdcHz = 100'000; // DDC's standard clock
         constexpr unsigned int DdcTimeoutMs = 100;
@@ -205,13 +208,20 @@ namespace {
 
 Result<Display *> Display::display(size_t number) {
         const BoardDisplay &d = board().display;
-        if (number >= MaxDisplays || d.bridge != BoardDisplayBridge::Lt8912b)
-                return makeError<Display *>(Error::NotSupported);
+        if (number >= MaxDisplays || d.link == BoardDisplayLink::None) return makeError<Display *>(Error::NotSupported);
         StaticObject<Display> &slot = displays[number];
         if (!slot.isCreated()) {
-                I2cBus *bus = I2cBus::bus(static_cast<size_t>(d.i2c));
+                I2cBus *bus = I2cBus::bus(d.i2c);
                 if (bus == nullptr) return makeError<Display *>(Error::NotExist);
-                slot.create(*bus, d.i2cAddr, static_cast<uint8_t>(number));
+                DisplayLink *link = nullptr;
+                switch (d.link) {
+                        case BoardDisplayLink::None: return makeError<Display *>(Error::NotSupported);
+                        case BoardDisplayLink::Lt8912b:
+                                lt8912b.create(*bus, d.i2cAddr);
+                                link = &*lt8912b;
+                                break;
+                }
+                slot.create(*link, static_cast<uint8_t>(number));
                 if (number == 0) {
                         outputWatcher.create();
                         const Error werr = outputWatcher->start(bmdsConf_displayOutput.key, outputChanged, &*slot);
@@ -221,17 +231,23 @@ Result<Display *> Display::display(size_t number) {
                 const Error err = Stats::add(slot->_stats);
                 if (err.isError()) bmdsWarn("display%u's counters aren't shown: %s", unsigned(number), err.desc());
         }
-        if (!slot->_attached) { // tried again until the bridge answers
-                const Error err = slot->_bridge.attach();
+        if (!slot->_attached) { // tried again until the link's chip answers
+                const Error err = slot->_link.attach();
                 if (err.isError()) return makeError<Display *>(err);
                 slot->_attached = true;
         }
         return makeResult(&*slot);
 }
 
-Display::Display(I2cBus &bus, uint8_t bridgeAddress, uint8_t number)
-    : _bridge(bus, bridgeAddress), _scanout(0), _number(number),
-      _stats(DisplayStats, StatCount, readStats, this, adjustStats) {}
+Display::Display(DisplayLink &link, uint8_t number)
+    : _link(link), _scanout(0), _number(number), _stats(DisplayStats, StatCount, readStats, this, adjustStats) {}
+
+Lt8912b *Display::bridge() {
+        // The board says what the link is (no RTTI): the LT8912B is the only bridge.
+        if (_link.kind() != DisplayLink::Kind::HdmiBridge || board().display.link != BoardDisplayLink::Lt8912b)
+                return nullptr;
+        return static_cast<Lt8912b *>(&_link);
+}
 
 void Display::readStats(void *arg, Span<int64_t> v) {
         Display             &d = *static_cast<Display *>(arg);
@@ -310,9 +326,9 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
         _timing = timing;
         if (_number == 0) _outputOn = outputByPolicy(_viewers.load(std::memory_order_acquire));
         Error err = _surface.start(timing.hActive, timing.vActive, buffering, Memory::Lifetime::System);
-        if (err.isOk()) err = _bridge.configure(timing, d.dsiLanes, true);
+        if (err.isOk()) err = _link.prepare(timing, d.dsiLanes);
         if (err.isOk()) err = _scanout.start(c, _surface);
-        if (err.isOk()) err = _bridge.resetReceiver();
+        if (err.isOk()) err = _link.started();
         if (err.isOk() && !_outputOn) err = setOutput(false, StartTimeoutMs); // as it was before
         if (err.isError()) stop();
         return err;
@@ -346,10 +362,10 @@ void Display::wake() {
         return;
 }
 
-// The scan dark or lit (the scanout's task): the HDMI transmitter follows, off while dark so the
+// The scan dark or lit (the scanout's task): the link's output follows, off while dark so a
 // monitor sleeps.
 void Display::onDark(void *arg, bool dark) {
-        (void)static_cast<Display *>(arg)->_bridge.setOutput(!dark);
+        (void)static_cast<Display *>(arg)->_link.setOutput(!dark);
         return;
 }
 
@@ -372,12 +388,14 @@ Error Display::readEdidBlock(I2cBus &bus, uint8_t n, uint8_t (&block)[Edid::Bloc
 }
 
 Result<Edid> Display::monitor() {
+        I2cBus *ddc = board().display.hasDdc ? _link.ddcBus() : nullptr;
+        if (ddc == nullptr) return makeError<Edid>(Error::NotSupported);
         uint8_t     block[Edid::BlockBytes];
-        const Error err = readEdidBlock(_bridge.bus(), 0, block);
+        const Error err = readEdidBlock(*ddc, 0, block);
         if (err.isError()) return makeError<Edid>(err);
         auto [edid, perr] = Edid::parse(ByteSpan(block, sizeof(block)));
         if (perr.isError()) return makeError<Edid>(perr);
-        if (edid.extensions > 0 && readEdidBlock(_bridge.bus(), 1, block).isOk())
+        if (edid.extensions > 0 && readEdidBlock(*ddc, 1, block).isOk())
                 (void)edid.parseExtension(ByteSpan(block, sizeof(block)));
         return makeResult(edid);
 }
@@ -394,14 +412,14 @@ Error Display::claim(const char *owner) {
         return Error::Ok;
 }
 
-// A rebuilt DSI link: the bridge set up again, as at the start (after a link
-// drop its receiver alone doesn't always lock), at the timing now sent (a
-// program's full-screen mode, or surface 0's).
+// A rebuilt DSI link: the link's chip set up again, as at the start (after a
+// link drop a bridge's receiver alone doesn't always lock), at the timing now
+// sent (a program's full-screen mode, or surface 0's).
 void Display::onLinkRestart(void *arg) {
         auto &self = *static_cast<Display *>(arg);
-        if (self._bridge.configure(self._scanout.timing(), self._scanout.lanes(), true).isOk()) {
-                (void)self._bridge.resetReceiver();
-                if (self._scanout.isDark()) (void)self._bridge.setOutput(false); // configure() turned it on
+        if (self._link.prepare(self._scanout.timing(), self._scanout.lanes()).isOk()) {
+                (void)self._link.started();
+                if (self._scanout.isDark()) (void)self._link.setOutput(false); // prepare() turned it on
         }
         return;
 }

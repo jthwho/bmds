@@ -89,8 +89,8 @@ class I2cDevice {
 };
 
 /**
- * @brief An I²C master bus, numbered as the board lists them (`i2c0` is
- *        the board's main bus, `i2c1` the expansion connector's).
+ * @brief An I²C master bus, numbered as the board lists them (`Board::i2c`:
+ *        `i2c0` first), on an HP controller or an LP one.
  *
  * `init()` starts every bus the board has at boot; drivers then take a
  * `device()` per address they use. Built on IDF's `i2c_master` driver

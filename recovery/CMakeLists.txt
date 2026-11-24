@@ -9,8 +9,10 @@ cmake_minimum_required(VERSION 3.22)
 # matches none, leaving this machine's paths in the debug information (devplan/debuginfo.md §13b).
 get_filename_component(BMDS_COMPONENTS "${CMAKE_CURRENT_LIST_DIR}/../components" ABSOLUTE)
 set(EXTRA_COMPONENT_DIRS ${BMDS_COMPONENTS})
-set(SDKCONFIG_DEFAULTS
-    "${CMAKE_CURRENT_LIST_DIR}/../sdkconfig.defaults;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+# The repository's defaults, the board's (cmake/board.cmake), then recovery's own.
+get_filename_component(BMDS_REPOSITORY "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+include(${BMDS_REPOSITORY}/cmake/board.cmake)
+bmds_board_defaults(${BMDS_REPOSITORY} "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
 # Size-checked against its own slot (components/bmds_storage/project_include.cmake).
 set(BMDS_APP_PARTITION ota_1)
 
@@ -33,3 +35,4 @@ include(${CMAKE_CURRENT_LIST_DIR}/../cmake/version.cmake)
 
 project(bmds_recovery)
 bmds_version_every_build()
+bmds_board_check()

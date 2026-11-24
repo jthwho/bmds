@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/displaylink.h>
 #include <bmds/error.h>
 #include <bmds/lt8912b.h>
 #include <bmds/result.h>
@@ -23,10 +24,11 @@
 BMDS_NAMESPACE_BEGIN
 
 /**
- * @brief An HDMI output: the bridge chip, the scanout, and surface 0, the
- *        picture it shows (`devplan/display.md` §5c).
+ * @brief A display: the scanout, what its DSI link drives (`DisplayLink`: an
+ *        HDMI bridge, devplan/tab5.md §3.4), and surface 0, the picture it
+ *        shows (`devplan/display.md` §5c).
  *
- * Numbered: the board's bridge is display 0. One user at a time may claim
+ * Numbered: the board's is display 0. One user at a time may claim
  * it (the desktop), so commands don't pull the picture from under it.
  *
  * @par Thread Safety
@@ -38,13 +40,13 @@ class Display {
                 static constexpr size_t MaxDisplays = 1;
 
                 /**
-                 * @brief Returns display @p number, its bridge attached on first use.
-                 * @return The display, `NotSupported` (no bridge on this board, or
-                 *         no such number), or the bridge's error.
+                 * @brief Returns display @p number, its link attached on first use.
+                 * @return The display, `NotSupported` (no display on this board, or
+                 *         no such number), or the link's error.
                  */
                 static Result<Display *> display(size_t number);
 
-                Display(I2cBus &bus, uint8_t bridgeAddress, uint8_t number);
+                Display(DisplayLink &link, uint8_t number);
                 Display(const Display &) = delete;
                 Display &operator=(const Display &) = delete;
 
@@ -65,7 +67,7 @@ class Display {
                  *        the pixels' need; never under it). Stops whatever ran
                  *        before.
                  * @return `Ok`, `NotSupported`, `Invalid` (a size the scan can't
-                 *         take), `NoMem`, or the bridge's or scanout's error.
+                 *         take), `NoMem`, or the link's or scanout's error.
                  * @blocking
                  */
                 Error start(const VideoTiming &mode, Surface::Buffering buffering, uint32_t laneMbps);
@@ -92,7 +94,7 @@ class Display {
 
                 /**
                  * @brief Reads the monitor's EDID (the base block and its first extension) over
-                 *        the bridge's bus.
+                 *        the link's DDC bus (`NotSupported`: none, as a panel has).
                  * @return The EDID, or the bus's error, `Invalid` (a damaged block).
                  * @blocking
                  */
@@ -107,10 +109,10 @@ class Display {
                 /**
                  * @brief Turns the output off (@p on false) or on again with the display running
                  *        (`devplan/vnc.md` §5a): off, the scan goes on sending black from internal
-                 *        RAM (`Scanout::setDark()`: no PSRAM reads) and the HDMI transmitter goes
+                 *        RAM (`Scanout::setDark()`: no PSRAM reads) and the link's output goes
                  *        off (the monitor sleeps); surface 0, its frames and swaps go on as when on.
                  *        Kept across `start()`, `show()` and rebuilds of the link.
-                 * @return `Ok`, or the scanout's or bridge's error (the state is set either way and
+                 * @return `Ok`, or the scanout's or link's error (the state is set either way and
                  *         applied at the next `start()`).
                  * @blocking
                  */
@@ -156,8 +158,11 @@ class Display {
                 /** @brief Returns the scanout. */
                 Scanout &scanout() { return _scanout; }
 
-                /** @brief Returns the bridge chip. */
-                Lt8912b &bridge() { return _bridge; }
+                /** @brief Returns what the DSI link drives. */
+                DisplayLink &link() { return _link; }
+
+                /** @brief Returns the HDMI bridge if the link is the LT8912B, else null. */
+                Lt8912b *bridge();
 
                 /**
                  * @brief Claims the display for @p owner (a name that outlives the claim).
@@ -180,7 +185,7 @@ class Display {
                 static void readStats(void *arg, Span<int64_t> values);
                 static void adjustStats(void *arg, size_t index, Stat::Limits &limits);
 
-                Lt8912b     _bridge;
+                DisplayLink      &_link;
                 Scanout     _scanout;
                 Surface     _surface;
                 VideoTiming _timing;

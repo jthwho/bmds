@@ -81,7 +81,7 @@ class TxStampSink {
  *
  * The device's task (`eth0`, priority `CONFIG_BMDS_NET_PRIORITY`) takes the
  * frames the DMA has written, reclaims sent ones, and checks the link once a
- * second: the board's PHY has no interrupt line (docs/HARDWARE.md), the one
+ * second: the board's PHY has no interrupt line (docs/boards/olimex-esp32p4-pc.md), the one
  * timed wake-up in the driver.
  *
  * @par Thread Safety

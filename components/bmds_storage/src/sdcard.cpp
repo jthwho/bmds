@@ -18,6 +18,7 @@
 #include <sd_pwr_ctrl_by_on_chip_ldo.h>
 #include <sdmmc_cmd.h>
 #include <bmds/board.h>
+#include <bmds/boardlines.h>
 #include <bmds/io.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
@@ -82,10 +83,12 @@ namespace {
         sdmmc_card_t        *card = nullptr;
         sd_pwr_ctrl_handle_t ioSupply = nullptr;
 
-        void setPower(bool on) {
-                const GpioLine &power = board().sdCard.powerOn;
-                if (power.isValid()) (void)gpio_set_level(static_cast<gpio_num_t>(power.gpio), on != power.activeLow);
-                return;
+        constexpr unsigned int LineTimeoutMs = 100; // an expander's line: its bus
+
+        Error setPower(bool on) {
+                const BoardLine &power = board().sdCard.powerOn;
+                if (!power.isValid()) return Error::Ok;
+                return BoardLines::set(power, on, LineTimeoutMs);
         }
 
         // A power cycle: it resets a card left in a failed attempt or any state but 1.8 V
@@ -93,9 +96,9 @@ namespace {
         // D0-D3 are on the IO supply, and only about a second without power resets it, after which
         // its inrush at power-on browns the board out (devplan/storage.md §18).
         void powerCycle() {
-                setPower(false);
+                (void)setPower(false);
                 Task::sleep(PowerOffMs);
-                setPower(true);
+                (void)setPower(true);
                 Task::sleep(PowerOnMs);
                 return;
         }
@@ -189,17 +192,11 @@ namespace {
 
         Error initGpio(gpio_isr_t detectIsr, SdCard &c) {
                 const BoardSdCard &sd = board().sdCard;
-                if (sd.powerOn.isValid()) {
-                        // Set the level before driving the pin: the card is
-                        // powered by default, and stays so without a glitch.
-                        setPower(true);
-                        gpio_config_t power = {};
-                        power.pin_bit_mask = 1ull << sd.powerOn.gpio;
-                        power.mode = GPIO_MODE_OUTPUT;
-                        const esp_err_t err = gpio_config(&power);
-                        if (err != ESP_OK) return Error::fromEspErr(err);
-                }
-                if (!sd.cardDetect.isValid()) return Error();
+                // On, as the card is by default: the level is set before the line is driven, so it
+                // stays on without a glitch.
+                if (const Error err = setPower(true); err.isError()) return err;
+                // The switch's interrupt: only an SoC GPIO has one (an expander's is read).
+                if (!sd.cardDetect.isGpio()) return Error();
                 // The pull-up is on the board (powered by the IO supply).
                 gpio_config_t detect = {};
                 detect.pin_bit_mask = 1ull << sd.cardDetect.gpio;
@@ -266,9 +263,10 @@ void SdCard::detectIsr(void *arg) {
 }
 
 bool SdCard::isInserted() const {
-        const GpioLine &detect = board().sdCard.cardDetect;
+        const BoardLine &detect = board().sdCard.cardDetect;
         if (!detect.isValid()) return true; // No switch: assume a card.
-        return (gpio_get_level(static_cast<gpio_num_t>(detect.gpio)) != 0) != detect.activeLow;
+        auto [in, err] = BoardLines::isAsserted(detect, LineTimeoutMs);
+        return err.isError() || in; // unreadable: as if there were a card
 }
 
 Error SdCard::waitForDetectChange(unsigned int timeoutMs) {
@@ -289,7 +287,7 @@ Error SdCard::attach() {
                 powerCycle();
                 err = startHost(khz != 0);
                 if (err != ESP_OK) {
-                        setPower(false);
+                        (void)setPower(false);
                         bmdsErr("SdCard: SDMMC host setup failed: %s", Error::fromEspErr(err).desc());
                         return Error::fromEspErr(err);
                 }
@@ -304,7 +302,7 @@ Error SdCard::attach() {
                 }
                 if (err == ESP_OK) break;
                 stopHost();
-                setPower(false);
+                (void)setPower(false);
                 // Pulled out while it was being set up.
                 if (!isInserted()) return Error::NoMedia;
                 bmdsDebug("SdCard: %d kHz: %s", khz != 0 ? khz : CONFIG_BMDS_SD_MAX_KHZ, Error::fromEspErr(err).desc());
@@ -323,7 +321,7 @@ void SdCard::detach() {
         Mutex::Locker lock(_lock, WaitForever);
         _attached.store(false, std::memory_order_release);
         stopHost();
-        setPower(false);
+        (void)setPower(false);
         // Back to 3.3 V from UHS-I's 1.8 V: the card detect's pull-up is on this supply.
         if (ioSupply != nullptr) (void)sd_pwr_ctrl_set_io_voltage(ioSupply, board().sdCard.ioLdoMv);
         return;

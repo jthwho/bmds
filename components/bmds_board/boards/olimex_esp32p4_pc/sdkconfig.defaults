@@ -1,0 +1,5 @@
+# The Olimex ESP32-P4-PC's configuration, layered over the repository's sdkconfig.defaults when a
+# build is configured for it (BMDS_BOARD=olimex_esp32p4_pc, the default; docs/BUILDING.md). Only
+# what is this board's goes here: the chip's settings are common to every board.
+
+CONFIG_BMDS_BOARD_OLIMEX_ESP32P4_PC=y

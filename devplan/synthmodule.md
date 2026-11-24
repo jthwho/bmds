@@ -55,7 +55,7 @@ Decided with the user (2026-10-28, §6):
   device on the USB-C (`audio.md` §23: the full-speed OTG controller swapped onto it, the serial
   console gone while it is), network MIDI (RTP-MIDI). Serial MIDI waits for the next board.
 - **Output today:** the ES8311 is mono, and the jack's left and right are its two outputs in
-  opposite polarity (`HARDWARE.md`). Good enough for building this; the next board's codec is the
+  opposite polarity (`docs/boards/olimex-esp32p4-pc.md`). Good enough for building this; the next board's codec is the
   real output.
 - **USB audio:** none yet. TinyUSB has a USB Audio Class 2 device driver (`class/audio`); it has no
   audio host class. The full-speed OTG controller (already a MIDI device) can carry 48 kHz stereo

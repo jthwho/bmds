@@ -2052,7 +2052,7 @@ router, the fds or the ABI changes.
 
 ### Facts: the board as a USB device
 
-- **The USB-C is USB-Serial/JTAG's** (`HARDWARE.md`): fixed function, on full-speed PHY 0
+- **The USB-C is USB-Serial/JTAG's** (`docs/boards/olimex-esp32p4-pc.md`): fixed function, on full-speed PHY 0
   (GPIO24/25). The high-speed controller is wired to the hub's upstream port, so it can't be a
   device.
 - **The P4 has a second, full-speed OTG controller** (`USB_WRAP`, TinyUSB's root port 0) and

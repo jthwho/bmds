@@ -1,6 +1,6 @@
 # Hardware: Olimex ESP32-P4-PC
 
-The initial (and currently only) target board. All hardware facts used by code come from the board definition (`components/bmds_board/boards/olimex_esp32p4_pc/bmds/boarddef.h`). This document is the human-readable reference the board definition is built from. Update both together. The pin map below is also the definition's `BoardPins` table (every pad, Fixed, Device or Free; `devplan/io.md`), which a compile-time check holds to the drivers' own fields; `io` shows it on the board.
+The first target board; the board BMDS was developed on. Other boards: [`README.md`](README.md). All hardware facts used by code come from the board definition (`components/bmds_board/boards/olimex_esp32p4_pc/bmds/boarddef.h`). This document is the human-readable reference the board definition is built from. Update both together. The pin map below is also the definition's `BoardPins` table (every pad, Fixed, Device or Free; `devplan/io.md`), which a compile-time check holds to the drivers' own fields; `io` shows it on the board.
 
 > **Verification status.** Facts below come from the **Rev C** KiCad schematic, read as a full netlist export (the PDF has no usable text layer), and were cross-checked against Rev B. Every ESP32-P4 pin assignment is identical between the two revisions; the only difference is the core DC-DC part. Further sources: the BOM, the user manual (rev 2.0), and Olimex's production-test firmware (`SOFTWARE/ESP-IDF/p4_production_test`). Items marked **(unconfirmed)** still need checking on real hardware.
 

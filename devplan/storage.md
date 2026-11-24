@@ -1265,7 +1265,7 @@ CPU idle in both): the card's own behaviour with larger multi-block writes.
 **UHS-I** (`CONFIG_BMDS_SD_UHS`: none, SDR50 (default), SDR104):
 
 - **Electrically safe on this board:** the SD pads, the 4.7k pull-ups on CMD and D0-D3 and the card
-  detect's pull-up are all on LDO 4 (`docs/HARDWARE.md`), which ESP-IDF switches to 1.8 V with
+  detect's pull-up are all on LDO 4 (`docs/boards/olimex-esp32p4-pc.md`), which ESP-IDF switches to 1.8 V with
   CMD11. The slot gets `SDMMC_SLOT_FLAG_UHS1`, the host UHS-I's clock; ESP-IDF tunes the sampling
   phase (the setup cache of §17 keys on it, so tuning's settings are applied).
 - **The modes are tried fastest first**, SDR104 then SDR50 then high speed, each after a power

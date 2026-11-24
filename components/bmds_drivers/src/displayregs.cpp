@@ -258,7 +258,9 @@ namespace {
                         ctx.eprintf("display: %s\n", err.desc());
                         return nullptr;
                 }
-                return &d->bridge();
+                Lt8912b *b = d->bridge();
+                if (b == nullptr) ctx.eprintf("display: this display has no LT8912B\n");
+                return b;
         }
 
         bool pageOf(const char *name, uint8_t &page) {

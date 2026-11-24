@@ -9,7 +9,7 @@
  *
  * Source: the Rev C KiCad schematic (netlist export), cross-checked against
  * Rev B (identical SoC pin assignments) and Olimex's production-test
- * firmware. See docs/HARDWARE.md for details and references. Do not include
+ * firmware. See docs/boards/olimex-esp32p4-pc.md for details and references. Do not include
  * directly; use <bmds/board.h>.
  */
 
@@ -24,7 +24,7 @@ BMDS_NAMESPACE_BEGIN
 namespace Detail {
 
         // Every pad the board connects (devplan/io.md §3.1), from the Rev C schematic and PCB
-        // netlist; docs/HARDWARE.md's pin map says the same for people. Fixed pads are changed only
+        // netlist; docs/boards/olimex-esp32p4-pc.md's pin map says the same for people. Fixed pads are changed only
         // by force; Device pads are claimed by their drivers while they run; Free pads are the
         // user's (on a connector, or a board part nothing in BMDS drives: the LED, the sense lines).
         inline constexpr BoardPin BoardPins[] = {
@@ -98,6 +98,15 @@ namespace Detail {
                 {32, ""},         {33, ""},       {36, ""},        {46, ""}, {47, ""},       {48, ""},
         };
 
+        inline constexpr BoardI2cBus BoardI2cBuses[] = {
+                // i2c0: LT8912B (0x48-0x4A), ES8311 (0x18), HDMI DDC (0x50), DSI/CSI connectors.
+                // 10k pull-ups on board. 100 kHz: at 400 kHz about 40% of reads from the LT8912B came
+                // back wrong, and writes were corrupted.
+                {.port = 0, .sda = 7, .scl = 8, .clockHz = 100'000, .purpose = "on-board devices"},
+                // i2c1: UEXT pins 5/6, 2.2k pull-ups.
+                {.port = 1, .sda = 22, .scl = 23, .clockHz = 100'000, .purpose = "expansion bus"},
+        };
+
         inline constexpr BoardConnector BoardConnectors[] = {
                 {"UEXT", "UEXT: UART0, I2C1, SPI", 2, true, UextPins},
                 {"EXT1", "EXT1: 20-pin GPIO header", 2, false, Ext1Pins},
@@ -122,15 +131,9 @@ namespace Detail {
                                 {.heapCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_CACHE_ALIGNED},
                                 {.heapCaps = MALLOC_CAP_SPM},
                         },
-                .i2c =
-                        {
-                                // Main: LT8912B (0x48-0x4A), ES8311 (0x18), HDMI DDC (0x50), DSI/CSI connectors.
-                                // 10k pull-ups on board. 100 kHz: at 400 kHz about 40% of reads
-                                // from the LT8912B came back wrong, and writes were corrupted.
-                                {.port = 0, .sda = 7, .scl = 8, .clockHz = 100'000},
-                                // UEXT pins 5/6, 2.2k pull-ups.
-                                {.port = 1, .sda = 22, .scl = 23, .clockHz = 100'000},
-                        },
+                .i2c = BoardI2cBuses,
+                .expanders = {}, // every control line is a GPIO
+                .powerOn = {},   // nothing to switch on: the board's supplies are on from reset
                 // UART0 on UEXT pins 3/4 (the primary console is USB-Serial/JTAG on USB-C).
                 .usbSerialJtag = true,      // USB-C (GPIO24/25)
                 .usbDeviceOnConsole = true, // the full-speed OTG controller on the USB-C's PHY
@@ -158,8 +161,8 @@ namespace Detail {
                         },
                 .display =
                         {
-                                .bridge = BoardDisplayBridge::Lt8912b,
-                                .i2c = BoardI2c::Main,
+                                .link = BoardDisplayLink::Lt8912b,
+                                .i2c = 0,
                                 .i2cAddr = 0x48,
                                 .dsiLanes = 2,
                                 .laneMbps = 1000,
@@ -197,7 +200,7 @@ namespace Detail {
                 .audio =
                         {
                                 .codec = BoardAudioCodec::Es8311,
-                                .i2c = BoardI2c::Main,
+                                .i2c = 0,
                                 .i2cAddr = 0x18,
                                 .mclk = 13,
                                 .bclk = 12,

@@ -22,8 +22,11 @@ BMDS_NAMESPACE_BEGIN
 
 namespace {
 
-        constinit StaticObject<I2cBus> buses[BoardI2cCount];
-        constinit char                 fileNames[BoardI2cCount][8]; // `i2c-0`: /dev's names, kept
+        // As many as the board lists (one slot for a board with none: no zero-length arrays).
+        constexpr size_t BusSlots = board().i2c.size() > 0 ? board().i2c.size() : 1;
+
+        constinit StaticObject<I2cBus> buses[BusSlots];
+        constinit char                 fileNames[BusSlots][8]; // `i2c-0`: /dev's names, kept
 
         // IDF's timeout: -1 waits for ever.
         int idfTimeout(unsigned int timeoutMs) {
@@ -68,7 +71,7 @@ Result<uint8_t> I2cDevice::readRegister(uint8_t reg, unsigned int timeoutMs) {
 }
 
 Error I2cBus::init() {
-        for (size_t i = 0; i < BoardI2cCount; ++i) {
+        for (size_t i = 0; i < board().i2c.size(); ++i) {
                 const BoardI2cBus &b = board().i2c[i];
                 if (!b.isValid()) continue;
                 // Its pads and controller first (devplan/io.md §3.2): a board whose buses overlap
@@ -78,8 +81,7 @@ Error I2cBus::init() {
                 const IoUse uses[] = {
                         {Io::pad(b.sda), "SDA"},
                         {Io::pad(b.scl), "SCL"},
-                        {Io::instance(IoKind::I2c, b.port),
-                         i == static_cast<size_t>(BoardI2c::Main) ? "on-board devices" : "expansion bus"},
+                        {Io::instance(b.lowPower ? IoKind::LpI2c : IoKind::I2c, b.port), b.purpose},
                 };
                 IoResource blocked = NoIoResource;
                 auto [claim, claimErr] = Io::claim(owner, uses, 0, &blocked);
@@ -90,10 +92,16 @@ Error I2cBus::init() {
                         return claimErr;
                 }
                 i2c_master_bus_config_t config = {};
-                config.i2c_port = static_cast<i2c_port_num_t>(b.port);
                 config.sda_io_num = static_cast<gpio_num_t>(b.sda);
                 config.scl_io_num = static_cast<gpio_num_t>(b.scl);
-                config.clk_source = I2C_CLK_SRC_DEFAULT;
+                if (b.lowPower) {
+                        // IDF numbers the LP controllers after the HP ones; their pins are LP IOs.
+                        config.i2c_port = static_cast<i2c_port_num_t>(LP_I2C_NUM_0 + b.port);
+                        config.lp_source_clk = LP_I2C_SCLK_DEFAULT;
+                } else {
+                        config.i2c_port = static_cast<i2c_port_num_t>(b.port);
+                        config.clk_source = I2C_CLK_SRC_DEFAULT;
+                }
                 config.glitch_ignore_cnt = 7;
                 config.flags.enable_internal_pullup = 0; // the board's pull-ups
                 i2c_master_bus_handle_t handle = nullptr;
@@ -108,7 +116,7 @@ Error I2cBus::init() {
 }
 
 I2cBus *I2cBus::bus(size_t number) {
-        if (number >= BoardI2cCount || !buses[number].isCreated()) return nullptr;
+        if (number >= BusSlots || !buses[number].isCreated()) return nullptr;
         return &*buses[number];
 }
 
@@ -145,7 +153,7 @@ Error I2cBus::probe(uint8_t address, unsigned int timeoutMs) {
 
 size_t I2cBus::count() {
         size_t n = 0;
-        while (n < BoardI2cCount && buses[n].isCreated()) ++n;
+        while (n < BusSlots && buses[n].isCreated()) ++n;
         return n;
 }
 

@@ -10,7 +10,7 @@ Plan: [`foundation.md`](foundation.md). Complete; verified on hardware.
 - [x] Compiler flags: C++20, `-fno-exceptions`, `-fno-rtti`, warnings-as-errors for BMDS components.
 - [x] `bmds_core` skeleton: `config.h`, namespace macros, `Error`, `Result<T>`, `StringView`, `Span`.
 - [x] Host test harness (doctest, plain CMake) running `bmds_core` tests.
-- [x] `bmds_board`: Olimex ESP32-P4-PC board definition from the schematic; `MemSpace` mapping. Fill in `docs/HARDWARE.md`.
+- [x] `bmds_board`: Olimex ESP32-P4-PC board definition from the schematic; `MemSpace` mapping. Fill in `docs/boards/olimex-esp32p4-pc.md`.
 - [x] Logging macros (`bmdsDebug/Info/Warn/Err`, per-module debug registration).
 - [x] Boot sequence: `app_main()` → BMDS init stages, with boot timing and memory usage report.
 - [x] Baseline size report recorded (RAM/IRAM/flash) for future comparison.
@@ -751,6 +751,17 @@ Plan: [`input.md`](input.md).
   text at the theme's size; labels coloured to read on fills; faster code, grids and zoomed
   text; timed on the board); step 16 (2026-11-05: amber's and green's glow taken out). Checking
   the pad bindings waits for the user's pad.
+
+## Ports
+
+- [ ] M5Stack Tab5 (`tab5.md`, planned 2026-11-23): the first second board. The board abstraction
+  first (control lines on IO expanders, numbered I²C buses with LP I²C, a display link that is an
+  HDMI bridge or a DSI panel, rotation, input sources besides USB, `NetDevice`, a shared SDMMC
+  host, codecs by board, releases by board), verified on the Olimex board; then the ST7121 panel
+  in landscape and the Tab5 Keyboard, touch as a pointer, Wi-Fi through the ESP32-C6
+  (esp-hosted on SDIO), power and battery, audio, and first-class tablet support. Done: step 1
+  (2026-11-23: boards chosen by `BMDS_BOARD` with their own sdkconfig.defaults, `docs/boards/`,
+  `BoardLine` and IO expanders, numbered I²C buses with LP I²C, `DisplayLink`).
 
 ## Phase 8 — Self-Hosting
 

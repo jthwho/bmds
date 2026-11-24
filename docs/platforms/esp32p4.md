@@ -3,11 +3,11 @@
 What working on the ESP32-P4 (its cores, its accelerators, its toolchain and ESP-IDF) has taught,
 kept so it isn't learned twice. **Read before low-level work on this chip**: vector kernels, DMA,
 caches, the accelerators, ESP-IDF's drivers. Board facts (pins, wiring, the board's own gotchas)
-are `docs/HARDWARE.md`'s; designs and measurements in full are in the devplans cited.
+are `docs/boards/olimex-esp32p4-pc.md`'s; designs and measurements in full are in the devplans cited.
 
 Each entry says what is true, how it was found, and where it is used. **Add to it** when something
 costs a debugging session or a measurement surprises; correct it when a newer chip revision or
-ESP-IDF changes the answer. Our silicon is **v1.3** (`docs/HARDWARE.md`); several entries are about
+ESP-IDF changes the answer. Our silicon is **v1.3** (`docs/boards/olimex-esp32p4-pc.md`); several entries are about
 revisions before 3.
 
 ## 1. The PIE vector unit (`devplan/simd.md`)
@@ -829,7 +829,7 @@ until silicon v3; then test again.
     only the L1. Write back the L1 and then the L2 yourself (`Cache_WriteBack_Addr`) before a
     reset (`log.cpp` wraps `esp_restart_noos`).
 - **Read the driver before trusting it with a DMA:** what it syncs, when, and what it reports at
-  a buffer's end (the JPEG encoder above, the USB-Serial/JTAG FIFO in `docs/HARDWARE.md`).
+  a buffer's end (the JPEG encoder above, the USB-Serial/JTAG FIFO in `docs/boards/olimex-esp32p4-pc.md`).
 - **A single-sector card read is the card's time, not the host's:** ~445 µs a sector, of which
   the CMD17 is ~430 µs and the CMD13 ESP-IDF sends after it ~24 µs; the bus moves 512 bytes in
   ~26 µs at 40 MHz. Dropping the CMD13 gained under 1%. Only fewer reads help (`devplan/storage.md` §3).

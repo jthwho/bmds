@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/displaylink.h>
 #include <bmds/edid.h>
 #include <bmds/error.h>
 #include <bmds/i2cbus.h>
@@ -24,12 +25,13 @@ BMDS_NAMESPACE_BEGIN
  * The chip answers at three consecutive addresses, its register pages:
  * main (the board's address, 0x48), CEC/DSI (+1) and AVI infoframe (+2).
  * It has no hot-plug or interrupt line on this board: the monitor's
- * presence is read from a register.
+ * presence is read from a register. A `DisplayLink`: the display's HDMI
+ * bridge, the monitor's EDID read on its bus.
  *
  * @par Thread Safety
  * Not thread-safe; owned by the display.
  */
-class Lt8912b {
+class Lt8912b final : public DisplayLink {
         public:
                 /** @brief The chip id in main registers 0x00 and 0x01. */
                 static constexpr uint16_t ChipId = 0x12b2;
@@ -37,15 +39,26 @@ class Lt8912b {
                 /** @brief Constructs a bridge whose main page is @p mainAddress on @p bus. */
                 Lt8912b(I2cBus &bus, uint8_t mainAddress) : _bus(bus), _mainAddress(mainAddress) {}
 
-                Lt8912b(const Lt8912b &) = delete;
-                Lt8912b &operator=(const Lt8912b &) = delete;
+                const char *name() const override { return "LT8912B"; }
+                Kind        kind() const override { return Kind::HdmiBridge; }
+
+                /** @brief `configure()` sending HDMI. */
+                Error prepare(const VideoTiming &timing, uint8_t lanes) override {
+                        return configure(timing, lanes, true);
+                }
+
+                /** @brief `resetReceiver()`. */
+                Error started() override { return resetReceiver(); }
+
+                /** @brief The bridge's bus: the HDMI DDC is on it. */
+                I2cBus *ddcBus() override { return &_bus; }
 
                 /**
                  * @brief Takes the bus devices for the three pages.
                  * @return `Ok`, or the bus's error.
                  * @blocking
                  */
-                Error attach();
+                Error attach() override;
 
                 /**
                  * @brief Reads the chip id (`ChipId` for an LT8912B).
@@ -81,7 +94,7 @@ class Lt8912b {
                  * @brief Turns the HDMI output on or off (the TMDS drivers).
                  * @blocking
                  */
-                Error setOutput(bool on);
+                Error setOutput(bool on) override;
 
                 /**
                  * @brief Sets the DSI receiver's settle count for the next `configure()` (0: the

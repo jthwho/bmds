@@ -16,6 +16,7 @@
 #include <bmds/flashdisk.h>
 #include <bmds/builtinprograms.h>
 #include <bmds/filehandle.h>
+#include <bmds/boardlines.h>
 #include <bmds/i2cbus.h>
 #include <bmds/input.h>
 #include <bmds/io.h>
@@ -70,8 +71,9 @@ namespace {
 
         constexpr bmds::Boot::Stage SystemStages[] = {
                 {"console", bmds::UsbSerialConsole::init},
-                {"io", bmds::Io::init},      // who holds each pin: before any driver claims
-                {"i2c", bmds::I2cBus::init}, // the display's bridge
+                {"io", bmds::Io::init},            // who holds each pin: before any driver claims
+                {"i2c", bmds::I2cBus::init},       // the display's bridge
+                {"lines", bmds::BoardLines::init}, // the board's IO expanders and power-on steps
                 {"vfs", bmds::Vfs::init},
                 {"flash", bmds::FlashDisk::init}, // /flash: the update's intent and result
                 {"storage", bmds::Storage::init}, // the card, where packages are; before /cfg

@@ -67,6 +67,10 @@ INSTALLER = os.path.join(ROOT, "installer")
 # The project's own GitHub repository (packages.md §25): its releases hold the files.
 DEFAULT_REPO = "jthwho/bmds"
 
+# The board released (docs/boards/): its directory under components/bmds_board/boards/. One board
+# for now; the release's names gain the board with the second (devplan/tab5.md §3.10).
+BOARD = "olimex_esp32p4_pc"
+
 # The chip variants (release.md §3a): the settings each adds to sdkconfig.defaults.
 VARIANTS = {
     "p4r1": [],  # silicon before v3.0: sdkconfig.defaults' (ESP32P4_SELECTS_REV_LESS_V3)
@@ -149,7 +153,9 @@ def build_firmware(project, build_dir, variant, extra_defines):
     with open(variant_defaults, "w") as f:
         f.write("# tools/release: the %s variant\n" % variant)
         f.write("".join(line + "\n" for line in VARIANTS[variant]))
-    defaults = [os.path.join(ROOT, "sdkconfig.defaults")]
+    # The repository's, the board's (cmake/board.cmake), the project's, the variant's.
+    defaults = [os.path.join(ROOT, "sdkconfig.defaults"),
+                os.path.join(ROOT, "components", "bmds_board", "boards", BOARD, "sdkconfig.defaults")]
     if project != ROOT:
         defaults.append(os.path.join(project, "sdkconfig.defaults"))
     defaults.append(variant_defaults)

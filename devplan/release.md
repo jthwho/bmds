@@ -67,7 +67,7 @@ install erases them, and the first boot formats `/flash` and fills it with its d
 ### 3a. Chip revisions: two builds
 
 The P4's silicon before v3.0 and from v3.0 on need different builds
-(`ESP32P4_SELECTS_REV_LESS_V3`, `docs/HARDWARE.md`), and neither boots on the other. Our boards are
+(`ESP32P4_SELECTS_REV_LESS_V3`, `docs/boards/olimex-esp32p4-pc.md`), and neither boots on the other. Our boards are
 v1.3; Olimex's newer runs may ship v3.x. So:
 - **releases are `p4r1` only for now** (the user, 2026-10-30): built for silicon before v3. The
   installer refuses v3 silicon with a clear message, and `tools/release` keeps the variant a

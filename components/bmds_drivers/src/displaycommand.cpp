@@ -76,11 +76,13 @@ namespace {
                 "The DSI lanes' rate in Mbps for 'display start' (0: a margin over the mode's need; at least the need)",
                 0, 1500, nullptr, nullptr)
 
-        // The board's bridge, attached on first use.
+        // The board's HDMI bridge, attached on first use (`NotSupported`: the display has none).
         Result<Lt8912b *> attachBridge() {
                 auto [d, err] = Display::display(0);
                 if (err.isError()) return makeError<Lt8912b *>(err);
-                return makeResult(&d->bridge());
+                Lt8912b *b = d->bridge();
+                if (b == nullptr) return makeError<Lt8912b *>(Error::NotSupported);
+                return makeResult(b);
         }
         // True, with a message, while another user (the desktop) has the display.
         bool isClaimed(CommandContext &ctx) {
@@ -286,7 +288,7 @@ namespace {
         Display *display0(CommandContext &ctx) {
                 auto [d, err] = Display::display(0);
                 if (err == Error::NotSupported) {
-                        ctx.eprintf("display: this board has no HDMI bridge\n");
+                        ctx.eprintf("display: this board has no display\n");
                 } else if (err.isError()) {
                         ctx.eprintf("display: %s\n", err.desc());
                 }
@@ -340,7 +342,7 @@ namespace {
                 Display *d = display0(ctx);
                 if (d == nullptr || isClaimed(ctx)) return Shell::ExitFailure;
                 d->stop();
-                (void)d->bridge().setOutput(false);
+                (void)d->link().setOutput(false);
                 return Shell::ExitSuccess;
         }
 
@@ -530,16 +532,22 @@ namespace {
                 for (const Rect &r : edges)
                         if (err.isOk()) err = surface->fill(r, 0xffffff, TimeoutMs);
                 if (err.isOk()) err = surface->present(TimeoutMs).error();
-                d->bridge().setSettle(static_cast<uint8_t>(settle));
-                d->bridge().setDds(dds);
+                Lt8912b *b = d->bridge(); // the bridge's own test settings, if it is one
+                if (b != nullptr) {
+                        b->setSettle(static_cast<uint8_t>(settle));
+                        b->setDds(dds);
+                }
                 // Already fitted: refitting keeps it (its clock is one the PLLs make).
                 if (err.isOk()) err = d->show(*surface, fitted, static_cast<uint8_t>(lanes), minKhz, 1000);
                 if (err.isOk()) {
-                        ctx.printf("Showing for %u s (the bridge's settle 0x%02x)\n", seconds,
-                                   static_cast<unsigned>(d->bridge().settle()));
+                        if (b != nullptr)
+                                ctx.printf("Showing for %u s (the bridge's settle 0x%02x)\n", seconds,
+                                           static_cast<unsigned>(b->settle()));
+                        else
+                                ctx.printf("Showing for %u s\n", seconds);
                         Task::sleep(seconds > 2 ? 2000 : seconds * 1000);
                         uint16_t first = 0, lines = 0;
-                        if (d->bridge().measured(first, lines).isOk())
+                        if (b != nullptr && b->measured(first, lines).isOk())
                                 ctx.printf("Bridge:   measures 0x9c-9d %u, lines a frame %u (sent %u)\n",
                                            static_cast<unsigned>(first), static_cast<unsigned>(lines),
                                            static_cast<unsigned>(fitted.vTotal()));
@@ -549,8 +557,10 @@ namespace {
                                    static_cast<unsigned>(st.underruns), static_cast<unsigned>(st.stalls),
                                    static_cast<unsigned>(st.resyncs), static_cast<unsigned>(st.fallbacks));
                 }
-                d->bridge().setSettle(0);
-                d->bridge().setDds(0);
+                if (b != nullptr) {
+                        b->setSettle(0);
+                        b->setDds(0);
+                }
                 const Error back = d->showDesktop(1000);
                 surface->~Surface();
                 Memory::free(memory);

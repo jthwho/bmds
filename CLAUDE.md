@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-**BMDS ("Bare Metal Do Stuff")** — a DOS-like operating system for the ESP32-P4, targeting the Olimex ESP32-P4-PC board. FreeRTOS (via ESP-IDF) is the kernel; BMDS provides the drivers, filesystem, consoles, shell, program loader, and a stable C userspace ABI so separately-built programs can be loaded from SD card and run. Long-term goal: self-hosting (compile programs on the device).
+**BMDS ("Bare Metal Do Stuff")** — a DOS-like operating system for the ESP32-P4, developed on the Olimex ESP32-P4-PC board and being ported to the M5Stack Tab5 (`devplan/tab5.md`). FreeRTOS (via ESP-IDF) is the kernel; BMDS provides the drivers, filesystem, consoles, shell, program loader, and a stable C userspace ABI so separately-built programs can be loaded from SD card and run. Long-term goal: self-hosting (compile programs on the device).
 
 Read before working:
 
@@ -12,7 +12,7 @@ Read before working:
 - `docs/VISION.md` — goals and non-goals.
 - `docs/ABI.md` — the userspace ABI policy.
 - `docs/ARCHITECTURE.md` — layering, components, open questions.
-- `docs/HARDWARE.md` — board facts (verify TBD items against the schematic).
+- `docs/boards/<board>.md` — board facts, one document a board (verify TBD items against the schematic).
 - `docs/platforms/esp32p4.md` — the chip's tricks and pitfalls (PIE, caches and DMA, the accelerators, ESP-IDF quirks). Read before low-level work.
 - `devplan/roadmap.md` — current phase and progress; `devplan/<subsystem>.md` for subsystem designs.
 
@@ -53,7 +53,7 @@ cmake -S tests/host -B build-host -G Ninja; cd build-host && build && ctest --ou
 
 - Write or update a `devplan/` document before implementing a non-trivial subsystem; record IDF-usage decisions and resource budgets there.
 - Keep `devplan/roadmap.md` checkboxes current as work lands.
-- When a TBD hardware fact is confirmed from the schematic, update `docs/HARDWARE.md` and the board definition together.
+- When a TBD hardware fact is confirmed from the schematic, update the board's `docs/boards/<board>.md` and its board definition together.
 - Builds must be warning-free. Host tests must pass and stay quiet.
 - When something about the platform costs a debugging session or a measurement surprises, add it to `docs/platforms/<platform>.md` (what is true, how it was found, where it is used).
 

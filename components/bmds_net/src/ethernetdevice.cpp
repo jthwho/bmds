@@ -36,6 +36,7 @@
 #include <soc/ext_mem_defs.h>
 #include <soc/interrupts.h>
 #include <bmds/board.h>
+#include <bmds/boardlines.h>
 #include <bmds/clock.h>
 #include <bmds/deadline.h>
 #include <bmds/ethernetdevice.h>
@@ -340,7 +341,7 @@ Error EthernetDevice::start() {
         // The MAC's reset needs the PHY's reference clock. A PHY that is running (with its link
         // up, across a reboot of the ESP) is kept: resetting it takes the link down, and the switch
         // then forwarded nothing for 13-20 s after the link came back (2026-10-10; likely spanning
-        // tree, docs/HARDWARE.md). Reset only when the MAC can't reset without it.
+        // tree, docs/boards/olimex-esp32p4-pc.md). Reset only when the MAC can't reset without it.
         err = startMac();
         if (err == Error::Timeout) {
                 err = resetPhy();
@@ -403,17 +404,14 @@ Error EthernetDevice::start() {
 }
 
 Error EthernetDevice::resetPhy() {
-        const GpioLine reset = board().ethernet.phyReset;
+        const BoardLine &reset = board().ethernet.phyReset;
         if (!reset.isValid()) return Error::Ok;
-        const auto    pin = static_cast<gpio_num_t>(reset.gpio);
-        gpio_config_t io = {};
-        io.pin_bit_mask = 1ull << reset.gpio;
-        io.mode = GPIO_MODE_OUTPUT;
-        (void)gpio_set_level(pin, reset.activeLow ? 0 : 1);
-        const esp_err_t err = gpio_config(&io);
-        if (err != ESP_OK) return espError(err);
+        constexpr unsigned int LineTimeoutMs = 100; // an expander's line: its bus
+        Error                  err = BoardLines::set(reset, true, LineTimeoutMs);
+        if (err.isError()) return err;
         Task::sleep(10); // IP101GR: a reset pulse of at least 10 ms
-        (void)gpio_set_level(pin, reset.activeLow ? 1 : 0);
+        err = BoardLines::set(reset, false, LineTimeoutMs);
+        if (err.isError()) return err;
         Task::sleep(10); // its clock and registers ready
         return Error::Ok;
 }

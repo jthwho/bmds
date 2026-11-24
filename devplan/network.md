@@ -33,7 +33,7 @@ AES67 itself is a later phase (`audio.md` step 10). This plan builds what it wil
 - **The hardware:**
   - An IP101GRR PHY on RMII at PHY address 1. It is 10/100 only, so the wire runs at 100 Mbit/s.
   - The PHY supplies the 50 MHz reference clock into GPIO50 and is reset through GPIO51.
-  - **No interrupt line from the PHY** (`docs/HARDWARE.md`). Link changes can only be found by
+  - **No interrupt line from the PHY** (`docs/boards/olimex-esp32p4-pc.md`). Link changes can only be found by
     reading the PHY over MDIO. That forces a slow timer (§4).
   - GPIO35 is both RMII TXD1 and the BOOT button, so the button is lost while Ethernet runs.
   - The MAC address comes from the eFuses, as the board's serial number already does.
@@ -563,7 +563,7 @@ The P4's engines (ESP-IDF's `soc_caps.h`):
 - **The PHY is kept across reboots:** if the MAC's reset gets the PHY's reference clock, the PHY
   isn't reset and a link it has is adopted (link up at 0.51 s after reset). Only a PHY that
   gives no clock is reset. The reason, found the hard way: after each reset the switch forwarded
-  nothing for 13-20 s, which looked like a dead receive path (`docs/HARDWARE.md`).
+  nothing for 13-20 s, which looked like a dead receive path (`docs/boards/olimex-esp32p4-pc.md`).
 - **The link** comes from the PHY's status and both sides' abilities; the MAC and its DMA run
   only while it is up (ESP-IDF's order).
 - **`net`:** state, the feature register decoded, counters, the 1588 clock; `net phy [REG
@@ -644,7 +644,7 @@ The P4's engines (ESP-IDF's `soc_caps.h`):
   - Live settings: static address and back to DHCP, a MAC override (seen in this host's ARP
     cache) and back, `enabled` off and on: each applied at once.
   - The link: a PHY reset makes sends fail ("Network is unreachable") while it is down, 3 s;
-    after it comes back the switch forwards nothing for 22 s (§14, `docs/HARDWARE.md`); the lease
+    after it comes back the switch forwards nothing for 22 s (§14, `docs/boards/olimex-esp32p4-pc.md`); the lease
     is confirmed after.
   - Multicast: the board answered this host's ping to 224.0.0.1 (the all-hosts group, in an exact
     filter; pass-all is off by default, so the filter passed it); "pass all multicast" follows
@@ -2276,7 +2276,7 @@ without them, and builds so the rest is a test run later.
     - A step or a set re-arms the pending edge from the clock as it is.
     - A toggle gone astray is put right before the next edge is armed.
 - **Board definition:** `BoardEthernet::ppsOut` is GPIO26: EXT1 pin 4, which isn't fitted. It
-  is the second FS PHY's D-; USB uses the UTMI PHY. `docs/HARDWARE.md` updated.
+  is the second FS PHY's D-; USB uses the UTMI PHY. `docs/boards/olimex-esp32p4-pc.md` updated.
 - **`net`** shows `PPS out on GPIO26: a timer's, rising on each second (within N ns), 100 ms
   high; P pulses, M missed`.
 - **Measured on the board** (a temporary command polling the pin; it can only see an edge some
@@ -2591,7 +2591,7 @@ grandmaster, a second board, or a PPS input.
     GPIO27 (the board stamping its own PPS: the spread is the capture's own error); then, from
     those numbers, a hardware capture (ETM to a timer, as PPS out before chip revision 3) if the
     interrupt's jitter is too much for sub-µs. Not yet checked: what the P4 can latch on an input
-    edge. Add the pin to the board definition and `docs/HARDWARE.md`.
+    edge. Add the pin to the board definition and `docs/boards/olimex-esp32p4-pc.md`.
 - **Known, open:** `clock`'s source stays `ptp` after NTP has the clock back, until NTP steps it
   (NTP slews without setting the source); `PTP_PEROUT_REQUEST` waits for AES67 (§31e).
 - **How the runs against `ptp4l` were done** (to do again): sartre (`jth@sartre`, 172.20.0.9,

@@ -42,7 +42,7 @@ without the user's `--force` (§3.3).
   device's struct (`.sdCard.d0 = 39`, `.ethernet.txd1 = 35`...). There is no per-pin table, so
   "who has GPIO 35?" means reading every struct; pins nothing in BMDS drives (the 32 kHz crystal
   on 0/1, USB-Serial/JTAG on 24/25, the free EXT1 pins, UEXT's labels) live only in
-  `docs/HARDWARE.md`.
+  `docs/boards/olimex-esp32p4-pc.md`.
 - **Board facts:** `.uart` (UART0 on UEXT 3/4) is defined and nothing opens it. `.i2c[Ext]`
   (I²C1 on UEXT 5/6) *is* opened at boot as `i2c1` by `I2cBus::init()`, with nothing on it
   (corrected while building step 1; this said otherwise at first). UEXT's SPI pins (4, 5, 53, 54)

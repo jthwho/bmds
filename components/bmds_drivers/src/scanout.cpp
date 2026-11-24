@@ -114,7 +114,8 @@ namespace {
 // linked through their cached ones (the DMA's view), as IDF's own list is.
 struct Scanout::ItemList {
                 static constexpr uint32_t ChunkItems = 64;
-                static constexpr uint32_t MaxChunks = (1080 + ChunkItems - 1) / ChunkItems; // 1080 lines at most
+                // 1280 lines at most: a 720x1280 portrait panel (devplan/tab5.md §3.4), past 1080p.
+                static constexpr uint32_t MaxChunks = (1280 + ChunkItems - 1) / ChunkItems;
 
                 dw_gdma_link_list_item_t *chunk[MaxChunks] = {}; // cached addresses
                 uint32_t                  base[MaxChunks] = {};  // the same, as the DMA reports them

@@ -14,7 +14,8 @@
  * `bmds::board()`; they never hard-code a GPIO number.
  *
  * A field set to `NoGpio` (or a count of 0) means the board doesn't have
- * that signal or device.
+ * that signal or device. Control lines (`BoardLine`) are an SoC GPIO or a pin
+ * of one of the board's IO expanders; `BoardLines` (bmds_drivers) drives both.
  */
 
 #pragma once
@@ -36,39 +37,89 @@ inline constexpr GpioNum NoGpio = -1;
 /** @brief "No LDO": the supply is not from an on-chip LDO channel. */
 inline constexpr int8_t NoLdo = -1;
 
-/** @brief A GPIO used as a digital signal with a defined active level. */
-struct GpioLine {
-                GpioNum gpio = NoGpio;     ///< GPIO number, or `NoGpio`.
-                bool    activeLow = false; ///< True if the signal is asserted by driving/reading low.
+/** @brief "No expander": a line that isn't on an IO expander. */
+inline constexpr uint8_t NoExpander = 0xff;
+
+/**
+ * @brief A digital control or sense line with a defined active level: an SoC
+ *        GPIO (`gpio`), or pin `pin` of the board's IO expander `expander`
+ *        (`Board::expanders`), never both.
+ * Driven through `BoardLines` (bmds_drivers), which knows both kinds. A
+ * driver that needs an SoC GPIO's interrupt (a card-detect switch) checks
+ * `isGpio()`: an expander pin can only be read.
+ */
+struct BoardLine {
+                GpioNum gpio = NoGpio;         ///< SoC GPIO number, or `NoGpio`.
+                uint8_t expander = NoExpander; ///< Index in `Board::expanders`, or `NoExpander`.
+                uint8_t pin = 0;               ///< The expander's pin (0-7), with `expander`.
+                bool    activeLow = false;     ///< True if the signal is asserted by driving/reading low.
+                bool    openDrain = false; ///< Not asserted: let go (an input; the board's pull sets it), not driven.
 
                 /** @brief Returns true if the signal is connected. */
-                constexpr bool isValid() const { return gpio != NoGpio; }
+                constexpr bool isValid() const { return gpio != NoGpio || expander != NoExpander; }
+
+                /** @brief Returns true if the signal is an SoC GPIO. */
+                constexpr bool isGpio() const { return gpio != NoGpio; }
+
+                /** @brief Returns true if the signal is an IO expander's pin. */
+                constexpr bool isExpanderPin() const { return gpio == NoGpio && expander != NoExpander; }
 };
+
+/** @brief A line on IO expander @p expander's pin @p pin. */
+constexpr BoardLine expanderLine(uint8_t expander, uint8_t pin, bool activeLow = false, bool openDrain = false) {
+        BoardLine l;
+        l.expander = expander;
+        l.pin = pin;
+        l.activeLow = activeLow;
+        l.openDrain = openDrain;
+        return l;
+}
 
 /** @brief How a MemSpace maps onto the ESP-IDF heap. */
 struct BoardMemSpace {
                 uint32_t heapCaps = 0; ///< `MALLOC_CAP_*` flags used to allocate from this space.
 };
 
-/** @brief An I2C bus. */
+/**
+ * @brief An I2C bus. The board's buses are numbered in the order `Board::i2c`
+ *        lists them (`i2c0`, `i2c1`, ...); devices name theirs by that number.
+ */
 struct BoardI2cBus {
-                uint8_t  port = 0;     ///< I2C controller index.
-                GpioNum  sda = NoGpio; ///< SDA GPIO.
-                GpioNum  scl = NoGpio; ///< SCL GPIO.
-                uint32_t clockHz = 0;  ///< Bus clock.
+                uint8_t     port = 0;         ///< The controller: an HP I2C's index, or with `lowPower` an LP I2C's.
+                bool        lowPower = false; ///< The controller is an LP I2C (its pins LP IOs).
+                GpioNum     sda = NoGpio;     ///< SDA GPIO.
+                GpioNum     scl = NoGpio;     ///< SCL GPIO.
+                uint32_t    clockHz = 0;      ///< Bus clock.
+                const char *purpose = "";     ///< What it is for, for people (`io`): "on-board devices".
 
                 /** @brief Returns true if the bus exists. */
                 constexpr bool isValid() const { return sda != NoGpio && scl != NoGpio; }
 };
 
-/** @brief Index of a board I2C bus in `Board::i2c`. */
-enum class BoardI2c : uint8_t {
-        Main, ///< On-board devices (codec, display bridge, HDMI DDC, camera/panel connectors).
-        Ext,  ///< Expansion connector (UEXT).
+/** @brief The most I2C buses a board can list (the chip's two HP controllers and its LP one). */
+inline constexpr size_t MaxI2cBuses = 3;
+
+/** @brief IO expander chips. */
+enum class BoardExpanderChip : uint8_t {
+        Pi4ioe5v6408, ///< Diodes PI4IOE5V6408: 8 pins, I2C, no interrupt needed.
 };
 
-/** @brief Number of `BoardI2c` buses. */
-inline constexpr size_t BoardI2cCount = 2;
+/** @brief An IO expander on one of the board's I2C buses: its pins are `BoardLine`s. */
+struct BoardExpander {
+                BoardExpanderChip chip = BoardExpanderChip::Pi4ioe5v6408; ///< The chip.
+                uint8_t           i2c = 0;                                ///< Its bus (`Board::i2c`'s index).
+                uint8_t           address = 0;                            ///< Its 7-bit address.
+};
+
+/** @brief The most IO expanders a board can list. */
+inline constexpr size_t MaxExpanders = 4;
+
+/** @brief One step of the board's power-on sequence (`Board::powerOn`). */
+struct BoardLineStep {
+                BoardLine line = {};        ///< The line.
+                bool      asserted = false; ///< Set asserted, or not.
+                uint16_t  waitMs = 0;       ///< Then wait this long.
+};
 
 /** @brief Serial console UART (in addition to the USB-Serial/JTAG console). */
 struct BoardUart {
@@ -87,37 +138,40 @@ struct BoardSdCard {
                 GpioNum  d1 = NoGpio;     ///< D1 GPIO.
                 GpioNum  d2 = NoGpio;     ///< D2 GPIO.
                 GpioNum  d3 = NoGpio;     ///< D3 GPIO.
-                GpioLine cardDetect = {}; ///< Card-detect switch (asserted = card present).
-                GpioLine powerOn = {};    ///< Card VDD switch (asserted = card powered).
+                BoardLine cardDetect = {}; ///< Card-detect switch (asserted = card present).
+                BoardLine powerOn = {};    ///< Card VDD switch (asserted = card powered).
                 int8_t   ioLdo = NoLdo;   ///< On-chip LDO channel supplying the SD IO domain.
                 uint16_t ioLdoMv = 0;     ///< IO LDO voltage in mV.
 };
 
-/** @brief MIPI-DSI to HDMI bridge chips. */
-enum class BoardDisplayBridge : uint8_t {
+/**
+ * @brief What the MIPI-DSI link drives (`DisplayLink`): an HDMI bridge chip
+ *        (modes, a monitor's EDID) or a panel (devplan/tab5.md §3.4).
+ */
+enum class BoardDisplayLink : uint8_t {
         None,    ///< No display.
         Lt8912b, ///< Lontium LT8912B MIPI-DSI to HDMI.
 };
 
 /** @brief Display output. */
 struct BoardDisplay {
-                BoardDisplayBridge bridge = BoardDisplayBridge::None; ///< Bridge chip.
-                BoardI2c           i2c = BoardI2c::Main;              ///< Bus the bridge is controlled on.
-                uint8_t            i2cAddr = 0;                       ///< Bridge 7-bit I2C address (main page).
-                uint8_t            dsiLanes = 0;                      ///< MIPI-DSI data lanes.
-                uint16_t           laneMbps = 0;                      ///< DSI lane bit rate.
-                int8_t             phyLdo = NoLdo;                    ///< On-chip LDO channel for the DSI PHY.
-                uint16_t           phyLdoMv = 0;                      ///< DSI PHY LDO voltage in mV.
-                GpioLine           reset = {};                        ///< Bridge reset (asserted = in reset).
-                bool               hasDdc = false;                    ///< HDMI DDC (EDID) reachable on `i2c`.
+                BoardDisplayLink link = BoardDisplayLink::None; ///< What the DSI link drives.
+                uint8_t          i2c = 0;        ///< Bus the link's chip is controlled on (`Board::i2c`'s index).
+                uint8_t          i2cAddr = 0;    ///< The chip's 7-bit I2C address (a bridge's main page).
+                uint8_t          dsiLanes = 0;   ///< MIPI-DSI data lanes.
+                uint16_t         laneMbps = 0;   ///< DSI lane bit rate.
+                int8_t           phyLdo = NoLdo; ///< On-chip LDO channel for the DSI PHY.
+                uint16_t         phyLdoMv = 0;   ///< DSI PHY LDO voltage in mV.
+                BoardLine        reset = {};     ///< The chip's reset (asserted = in reset).
+                bool             hasDdc = false; ///< HDMI DDC (EDID) reachable on `i2c`.
 };
 
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
 struct BoardUsbHost {
                 uint8_t  portCount = 0;  ///< User-facing ports; 0 = no USB host.
                 bool     hasHub = false; ///< Ports are behind an on-board hub.
-                GpioLine hubReset = {};  ///< Hub reset (asserted = in reset).
-                GpioLine vbusOn = {};    ///< VBUS enable, if SoC-controlled (asserted = powered).
+                BoardLine hubReset = {};  ///< Hub reset (asserted = in reset).
+                BoardLine vbusOn = {};    ///< VBUS enable, if the board switches it (asserted = powered).
 };
 
 /** @brief Ethernet PHY chips. */
@@ -130,7 +184,7 @@ enum class BoardEthPhy : uint8_t {
 struct BoardEthernet {
                 BoardEthPhy phy = BoardEthPhy::None; ///< PHY chip.
                 uint8_t     phyAddr = 0;             ///< PHY MDIO address.
-                GpioLine    phyReset = {};           ///< PHY reset (asserted = in reset).
+                BoardLine   phyReset = {};           ///< PHY reset (asserted = in reset).
                 GpioNum     mdc = NoGpio;            ///< MDC GPIO.
                 GpioNum     mdio = NoGpio;           ///< MDIO GPIO.
                 GpioNum     refClk = NoGpio;         ///< 50 MHz RMII reference clock GPIO.
@@ -153,14 +207,14 @@ enum class BoardAudioCodec : uint8_t {
 /** @brief I2S audio codec. */
 struct BoardAudio {
                 BoardAudioCodec codec = BoardAudioCodec::None; ///< Codec chip.
-                BoardI2c        i2c = BoardI2c::Main;          ///< Bus the codec is controlled on.
+                uint8_t         i2c = 0; ///< Bus the codec is controlled on (`Board::i2c`'s index).
                 uint8_t         i2cAddr = 0;                   ///< Codec 7-bit I2C address.
                 GpioNum         mclk = NoGpio;                 ///< I2S MCLK GPIO.
                 GpioNum         bclk = NoGpio;                 ///< I2S BCLK GPIO.
                 GpioNum         ws = NoGpio;                   ///< I2S WS / LRCK GPIO.
                 GpioNum         dout = NoGpio;                 ///< I2S data out of the SoC (to the DAC).
                 GpioNum         din = NoGpio;                  ///< I2S data into the SoC (from the ADC).
-                GpioLine        powerOn = {};                  ///< Codec supply enable (asserted = powered).
+                BoardLine       powerOn = {};                  ///< Codec supply enable (asserted = powered).
 };
 
 /**
@@ -222,12 +276,14 @@ struct Board {
                 uint32_t      flashBytes = 0;                ///< Flash size.
                 uint32_t      psramBytes = 0;                ///< PSRAM size (0 = none).
                 BoardMemSpace memSpaces[MemSpaceCount] = {}; ///< Indexed by `MemSpace`.
-                BoardI2cBus   i2c[BoardI2cCount] = {};       ///< Indexed by `BoardI2c`.
+                Span<const BoardI2cBus>   i2c;           ///< The I2C buses, `i2c0` first (at most `MaxI2cBuses`).
+                Span<const BoardExpander> expanders;     ///< IO expanders (at most `MaxExpanders`).
+                Span<const BoardLineStep> powerOn;       ///< Lines set at boot, in order, before any driver starts.
                 bool          usbSerialJtag = false; ///< USB-Serial/JTAG is wired to a connector (the console port).
                 bool              usbDeviceOnConsole = false; ///< The OTG FS controller can take the console port.
                 BoardUart     uart = {};             ///< Auxiliary serial UART.
-                GpioLine      statusLed = {};        ///< User LED (asserted = lit).
-                GpioLine      userButton = {};       ///< User button (asserted = pressed).
+                BoardLine         statusLed = {};        ///< User LED (asserted = lit).
+                BoardLine         userButton = {};       ///< User button (asserted = pressed).
                 BoardSdCard   sdCard = {};           ///< microSD.
                 BoardDisplay  display = {};          ///< Display output.
                 BoardUsbHost  usbHost = {};          ///< USB host.
@@ -242,9 +298,6 @@ struct Board {
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {
                         return memSpaces[static_cast<size_t>(space)];
                 }
-
-                /** @brief Returns the description of I2C bus @p bus. */
-                constexpr const BoardI2cBus &i2cBus(BoardI2c bus) const { return i2c[static_cast<size_t>(bus)]; }
 };
 
 BMDS_NAMESPACE_END
@@ -283,11 +336,11 @@ namespace Detail {
         }
 
         constexpr bool boardDevicePinsListed(const Board &b) {
+                for (const BoardI2cBus &bus : b.i2c)
+                        if (!boardHasPin(b, bus.sda) || !boardHasPin(b, bus.scl)) return false;
+                for (const BoardLineStep &step : b.powerOn)
+                        if (!boardHasPin(b, step.line.gpio)) return false;
                 const GpioNum used[] = {
-                        b.i2c[0].sda,
-                        b.i2c[0].scl,
-                        b.i2c[1].sda,
-                        b.i2c[1].scl,
                         b.uart.tx,
                         b.uart.rx,
                         b.statusLed.gpio,
@@ -333,9 +386,41 @@ namespace Detail {
                 return true;
         }
 
+        // A line names a GPIO or an expander the board lists, not both.
+        constexpr bool boardLineValid(const Board &b, const BoardLine &l) {
+                if (l.gpio != NoGpio && l.expander != NoExpander) return false;
+                if (l.expander != NoExpander && (l.expander >= b.expanders.size() || l.pin > 7)) return false;
+                return true;
+        }
+
+        constexpr bool boardLinesValid(const Board &b) {
+                const BoardLine lines[] = {
+                        b.statusLed,        b.userButton,     b.sdCard.cardDetect, b.sdCard.powerOn, b.display.reset,
+                        b.usbHost.hubReset, b.usbHost.vbusOn, b.ethernet.phyReset, b.audio.powerOn,
+                };
+                for (const BoardLine &l : lines)
+                        if (!boardLineValid(b, l)) return false;
+                for (const BoardLineStep &step : b.powerOn)
+                        if (!step.line.isValid() || !boardLineValid(b, step.line)) return false;
+                return true;
+        }
+
+        // Buses and expanders within their limits; every device's bus one the board lists.
+        constexpr bool boardBusesValid(const Board &b) {
+                if (b.i2c.size() > MaxI2cBuses || b.expanders.size() > MaxExpanders) return false;
+                for (const BoardExpander &e : b.expanders)
+                        if (e.i2c >= b.i2c.size()) return false;
+                if (b.display.link != BoardDisplayLink::None && b.display.i2c >= b.i2c.size()) return false;
+                if (b.audio.codec != BoardAudioCodec::None && b.audio.i2c >= b.i2c.size()) return false;
+                return true;
+        }
+
 } // namespace Detail
 
 static_assert(Detail::boardPinsSorted(board()), "the board's pins must be listed once each, by GPIO number");
+static_assert(Detail::boardLinesValid(board()),
+              "a board line names both a GPIO and an expander, or an expander the board hasn't");
+static_assert(Detail::boardBusesValid(board()), "too many buses or expanders, or a device on a bus the board hasn't");
 static_assert(Detail::boardDevicePinsListed(board()), "a GPIO the board's devices use is missing from its pins");
 static_assert(Detail::boardConnectorPinsListed(board()), "a connector's GPIO is missing from the board's pins");
 

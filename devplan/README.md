@@ -50,6 +50,7 @@ Design notes and implementation plans for BMDS subsystems. Write a plan here **b
 - [`games.md`](games.md) — surfaces for programs (windowed or full screen, Alt+Enter), the SDK's game library, Blocks, Doom, Solitaire.
 - [`vnc.md`](vnc.md) — remote desktop: the display's output off with the desktop running, screen capture by changed tiles, injected input, `image_encode` into memory; the VNC server in bmds-apps (planned).
 - [`io.md`](io.md) — I/O: every pin's wiring, owner, routing and level; claims by every driver; `/bin/io` and `io` for GPIO, muxing and UART/I²C/SPI ports on chosen pins; `/dev` nodes with Linux's ioctls (planned).
+- [`tab5.md`](tab5.md) — the port to the M5Stack Tab5: the board abstraction it needs (lines on IO expanders, DSI panels, rotation, `NetDevice`), the panel and its keyboard first, Wi-Fi through the C6, power, tablet support (planned).
 
 ## Plan Document Template
 

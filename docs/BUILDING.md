@@ -34,6 +34,21 @@ idf.py -p "$ESPPORT" flash monitor
 
 Exit the monitor with `Ctrl-]`.
 
+### Boards
+
+A build is for one board (`docs/boards/`), chosen when it is configured by `BMDS_BOARD`: its
+directory under `components/bmds_board/boards/`. The default is the Olimex ESP32-P4-PC
+(`olimex_esp32p4_pc`), built in `build/` as above. Configure another board in its own build
+folder, which then keeps its own `sdkconfig`:
+
+```bash
+idf.py -B build-tab5 -DBMDS_BOARD=m5stack_tab5 build
+idf.py -B build-recovery-tab5 -C recovery -DBMDS_BOARD=m5stack_tab5 build
+```
+
+The board's `sdkconfig.defaults` is layered over the repository's (then recovery's own), by
+`cmake/board.cmake`; a folder configured for one board refuses another's `BMDS_BOARD`.
+
 ## Recovery Firmware and Update Packages
 
 The recovery firmware (`recovery/`, devplan/update.md §4) is a second IDF project over the same
@@ -106,9 +121,10 @@ Programs for BMDS are built with the SDK in `sdk/` (headers, startup code, linke
 
 ## Configuration
 
-`sdkconfig.defaults` is checked in; `sdkconfig` is generated and ignored. BMDS options are under **BMDS board**, **BMDS kernel**, **BMDS storage** (and others) in `idf.py menuconfig`:
+`sdkconfig.defaults` is checked in, and so is each board's (`components/bmds_board/boards/<board>/sdkconfig.defaults`, layered over it); `sdkconfig` is generated and ignored. BMDS options are under **BMDS board**, **BMDS kernel**, **BMDS storage** (and others) in `idf.py menuconfig`:
 
-- `BMDS_BOARD` selects the board definition.
+- `BMDS_BOARD` selects the board definition (set by the board's defaults: choose the board with
+  the `BMDS_BOARD` CMake variable above, not in menuconfig).
 - `BMDS_ASSERT` and `BMDS_DEBUG_LOG` compile in asserts and `bmdsDebug()`.
 - `BMDS_LOG_LINE_MAX` sets the maximum log line length.
 - `BMDS_TIMEZONE` is the kernel time zone at boot, a POSIX `TZ` string (under **BMDS kernel**).
