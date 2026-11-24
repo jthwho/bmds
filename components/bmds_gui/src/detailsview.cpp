@@ -12,6 +12,7 @@
 #include <bmds/detailsview.h>
 #include <bmds/bitmapfont.h>
 #include <bmds/guiwindow.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -19,9 +20,9 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t IconX = 4;  // the name column's icon, from the column's left
-        constexpr uint16_t TextX = 24; // its text
-        constexpr uint16_t CellPad = 4;
+        constexpr UiScale::PxColumn IconX{4};  // the name column's icon, from the column's left
+        constexpr UiScale::PxColumn TextX{24}; // its text
+        constexpr UiScale::PxColumn CellPad{4};
         constexpr uint32_t WarningText = 0xa05a00;  // a row's emphasis: amber, readable on the face
         constexpr uint32_t CriticalText = 0xc00000; // red
 
@@ -88,7 +89,14 @@ void DetailsView::relayout() {
         if (columns != _columns) {
                 _columns = columns;
                 for (size_t c = 0; c < _columns; ++c)
-                        _widths[c] = HeaderLayout::resized(model() != nullptr ? model()->columnWidth(c) : 200, 0);
+                        _widths[c] = HeaderLayout::resized(
+                                uint16_t(UiScale::px(model() != nullptr ? model()->columnWidth(c) : 200)), 0);
+        }
+        // One column and no header (a sidebar): it is the view's width, so a wider view shows more of
+        // each name (it can't be resized by hand without a header).
+        if (_columns == 1 && topMargin() == 0) {
+                const uint16_t inside = viewport().width;
+                if (inside != 0) _widths[0] = HeaderLayout::resized(inside, 0);
         }
         setContentSize(total(), uint32_t(count()) * rowHeight());
         return;
@@ -117,7 +125,7 @@ int DetailsView::rowAt(uint32_t x, uint32_t y) const {
 DragImage::Box DetailsView::dragBox(size_t row) const {
         DragImage::Box b = rowBox(row);
         if (model() == nullptr || _columns == 0) return b;
-        const int named = TextX + int(font().textWidth(model()->text(row))) + 4;
+        const int named = TextX + int(font().textWidth(model()->text(row))) + UiScale::px(4);
         const int first = _widths[0];
         b.width = named < first ? named : first;
         return b;
@@ -143,9 +151,10 @@ Rect DetailsView::nameRect(size_t row) const {
         const Rect s = w->screenRect();
         const Rect v = viewport();
         const int  x = int(v.x) + TextX - int(scrollX()) - CellPad;
-        const int  y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + 1;
-        const int  width = _widths[0] > TextX ? _widths[0] - TextX + CellPad : 64;
-        return Rect{uint16_t(s.x + (x > 0 ? x : 0)), uint16_t(s.y + y), uint16_t(width), uint16_t(rowHeight() - 2)};
+        const int  u = UiScale::textWhole();
+        const int  y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + u;
+        const int  width = _widths[0] > TextX ? _widths[0] - TextX + CellPad : UiScale::px(64);
+        return Rect{uint16_t(s.x + (x > 0 ? x : 0)), uint16_t(s.y + y), uint16_t(width), uint16_t(rowHeight() - 2 * u)};
 }
 
 void DetailsView::paint(Painter &painter) {
@@ -172,18 +181,20 @@ void DetailsView::paintHeader(Painter &painter) {
                         drawBevel(painter, whole, style);
                         (void)painter.fill(Bevel::inside(whole, style), face);
                         if (c < _columns && model() != nullptr) {
-                                const int ty = h.y + (h.height - textHeight()) / 2 + (in ? 1 : 0);
+                                const int ty = h.y + (h.height - textHeight()) / 2 + (in ? UiScale::textWhole() : 0);
                                 // Short of the button's right bevel (and the sort arrow), so a cut title
                                 // never draws over the edge.
-                                const int room = (width - 3 * CellPad - (int(c) == _sortColumn ? 16 : 0)) &
-                                                 ~int(GuiStyle::Column - 1);
+                                const int arrow = int(c) == _sortColumn ? int(UiScale::PxText{16}) : 0;
+                                const int room = (width - 3 * CellPad - arrow) & ~int(GuiStyle::Column - 1);
                                 if (room > 0)
                                         (void)painter.text(x + 2 * CellPad, ty, model()->columnTitle(c), font(),
                                                            p.color(Role::FaceText), face, uint16_t(room));
                                 if (int(c) == _sortColumn)
                                         GuiStyle::drawArrow(painter,
-                                                            Rect{uint16_t(x + width - 16 > 0 ? x + width - 16 : 0), h.y,
-                                                                 12, h.height},
+                                                            Rect{uint16_t(x + width - UiScale::PxText{16} > 0
+                                                                                  ? x + width - UiScale::PxText{16}
+                                                                                  : 0),
+                                                                 h.y, UiScale::PxText{12}, h.height},
                                                             _descending ? GuiStyle::Arrow::Down : GuiStyle::Arrow::Up,
                                                             p.color(Role::FaceText));
                         }
@@ -215,8 +226,8 @@ void DetailsView::paintRows(Painter &painter, const Rect &viewport) {
                         const int width = _widths[c];
                         if (x + width > viewport.x && x < int(viewport.right())) {
                                 if (c == 0) {
-                                        const Icon *icon = model()->icon(row, 16);
-                                        if (icon != nullptr && icon->isValid() && icon->height <= 16)
+                                        const Icon *icon = model()->icon(row, GuiStyle::IconSize);
+                                        if (icon != nullptr && icon->isValid() && icon->height <= GuiStyle::IconSize)
                                                 (void)painter.image(x + IconX, y + (rowHeight() - icon->height) / 2,
                                                                     *icon, background);
                                         if (int(row) != editing()) {
@@ -227,7 +238,7 @@ void DetailsView::paintRows(Painter &painter, const Rect &viewport) {
                                                 const int        room =
                                                         width - TextX - CellPad > 0 ? width - TextX - CellPad : 0;
                                                 const int  shown = tw < room ? tw : room;
-                                                const int      bx = x + TextX - 2, bw = shown + 4;
+                                                const int  bx = x + TextX - UiScale::px(2), bw = shown + UiScale::px(4);
                                                 const uint32_t bg = drawLabel(painter, viewport, bx, y, bw, selected,
                                                                               focus, int(row) == current(), background);
                                                 const uint32_t fg =

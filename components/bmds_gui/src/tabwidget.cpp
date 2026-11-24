@@ -18,6 +18,7 @@
 #include <bmds/menu.h>
 #include <bmds/tabrow.h>
 #include <bmds/tabwidget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -26,8 +27,8 @@ namespace {
         using Role = WindowPalette::Role;
         using Kind = TabRow::Hit::Kind;
 
-        constexpr uint16_t Raise = 2; // the current tab above the others
-        constexpr uint16_t Start = 2; // the first tab from the left edge (the current one's 2 wider)
+        constexpr UiScale::PxText Raise{2};  // the current tab above the others (in the tabs' units)
+        constexpr UiScale::PxText Start{2};  // the first tab from the left edge (the current one's 2 wider)
         constexpr size_t   Grow = 16; // tabs added to the arrays at a time
         constexpr size_t   ListMost = MenuLayout::MaxItems;
 
@@ -335,27 +336,30 @@ void TabWidget::paintTab(Painter &painter, size_t i, int x0, bool on) {
         const uint32_t       face = p.color(Role::Face);
         const uint32_t       light = p.color(Role::FaceHighlight), shadow = p.color(Role::FaceShadow),
                        dark = p.color(Role::FaceDark);
-        // The current one wider by 2 a side, taller, its foot open into the frame.
-        const int x = on ? x0 - 2 : x0;
-        const int w = on ? t.parts.width + 4 : t.parts.width;
+        // The current one wider by 2 a side, taller, its foot open into the frame. Drawn in units of
+        // u pixels (the UI scale's text factor, devplan/uiscale.md).
+        const int u = UiScale::textWhole();
+        const int x = on ? x0 - 2 * u : x0;
+        const int w = on ? t.parts.width + 4 * u : t.parts.width;
         const int top = g.y + (on ? 0 : Raise);
-        const int h = int(g.y) + rowHeight() - top + (on ? 2 : 0);
-        if (x < 0 || w < 4) return;
-        (void)painter.fill(Rect{uint16_t(x + 1), uint16_t(top + 1), uint16_t(w - 2), uint16_t(h - 1)}, face);
-        const Rect lit[] = {{uint16_t(x), uint16_t(top + 2), 1, uint16_t(h - 2)},
-                            {uint16_t(x + 1), uint16_t(top + 1), 1, 1},
-                            {uint16_t(x + 2), uint16_t(top), uint16_t(w - 4), 1}};
+        const int h = int(g.y) + rowHeight() - top + (on ? 2 * u : 0);
+        if (x < 0 || w < 4 * u) return;
+        (void)painter.fill(Rect{uint16_t(x + u), uint16_t(top + u), uint16_t(w - 2 * u), uint16_t(h - u)}, face);
+        const Rect lit[] = {{uint16_t(x), uint16_t(top + 2 * u), uint16_t(u), uint16_t(h - 2 * u)},
+                            {uint16_t(x + u), uint16_t(top + u), uint16_t(u), uint16_t(u)},
+                            {uint16_t(x + 2 * u), uint16_t(top), uint16_t(w - 4 * u), uint16_t(u)}};
         (void)painter.fill(Span<const Rect>(lit), light);
-        const Rect darkEdge[] = {{uint16_t(x + w - 1), uint16_t(top + 2), 1, uint16_t(h - 2)},
-                                 {uint16_t(x + w - 2), uint16_t(top + 1), 1, 1}};
+        const Rect darkEdge[] = {{uint16_t(x + w - u), uint16_t(top + 2 * u), uint16_t(u), uint16_t(h - 2 * u)},
+                                 {uint16_t(x + w - 2 * u), uint16_t(top + u), uint16_t(u), uint16_t(u)}};
         (void)painter.fill(Span<const Rect>(darkEdge), dark);
-        (void)painter.fill(Rect{uint16_t(x + w - 2), uint16_t(top + 2), 1, uint16_t(h - 2)}, shadow);
+        (void)painter.fill(Rect{uint16_t(x + w - 2 * u), uint16_t(top + 2 * u), uint16_t(u), uint16_t(h - 2 * u)},
+                           shadow);
 
         // The title on a column, a pixel higher on the current tab's; in the attention's color.
         const uint32_t text = t.attention == Alert      ? p.color(Role::CloseBox)
                               : t.attention == Activity ? p.color(Role::Highlight)
                                                         : p.color(Role::FaceText);
-        const int      ty = top + (on ? 4 : 3);
+        const int      ty = top + (on ? 4 : 3) * u;
         const int      tx = (x0 + TabRow::Pad) & ~3;
         const int      end = t.parts.badge != 0   ? x0 + t.parts.badge - TabRow::BadgeGap / 2
                              : t.parts.close != 0 ? x0 + t.parts.close - TabRow::CloseGap / 2
@@ -370,14 +374,15 @@ void TabWidget::paintTab(Painter &painter, size_t i, int x0, bool on) {
                                     : t.attention == Activity ? p.color(Role::Highlight)
                                                               : shadow;
                 const uint32_t fg = t.attention == Alert ? p.color(Role::CloseMark) : p.color(Role::HighlightText);
-                const Rect pill{uint16_t(bx - TabRow::BadgePad), uint16_t(ty - 1), uint16_t(bw + 2 * TabRow::BadgePad),
-                                uint16_t(textHeight() + 2)};
+                const Rect pill{uint16_t(bx - TabRow::BadgePad), uint16_t(ty - u), uint16_t(bw + 2 * TabRow::BadgePad),
+                                uint16_t(textHeight() + 2 * u)};
                 (void)painter.fill(pill, bg);
                 // Its corners rounded off by a pixel.
-                const Rect corners[] = {{pill.x, pill.y, 1, 1},
-                                        {uint16_t(pill.right() - 1), pill.y, 1, 1},
-                                        {pill.x, uint16_t(pill.bottom() - 1), 1, 1},
-                                        {uint16_t(pill.right() - 1), uint16_t(pill.bottom() - 1), 1, 1}};
+                const uint16_t uu = uint16_t(u);
+                const Rect     corners[] = {{pill.x, pill.y, uu, uu},
+                                            {uint16_t(pill.right() - u), pill.y, uu, uu},
+                                            {pill.x, uint16_t(pill.bottom() - u), uu, uu},
+                                            {uint16_t(pill.right() - u), uint16_t(pill.bottom() - u), uu, uu}};
                 (void)painter.fill(Span<const Rect>(corners), face);
                 (void)painter.text(bx, ty, StringView(t.badge), font(), fg, bg, uint16_t(bw + TabRow::BadgePad));
         }
@@ -385,21 +390,22 @@ void TabWidget::paintTab(Painter &painter, size_t i, int x0, bool on) {
         // The close button: on the current tab and the one under the pointer; lit under the pointer.
         if (t.closable && (on || int(i) == _hoverTab)) {
                 const int  cx = x0 + t.parts.close;
-                const int  cy = int(g.y) + (rowHeight() - TabRow::CloseSize) / 2 + (on ? 0 : 1);
+                const int  cy = int(g.y) + (rowHeight() - TabRow::CloseSize) / 2 + (on ? 0 : u);
                 const bool hot = (int(i) == _hoverTab && _hoverKind == Kind::Close) || int(i) == _pressedClose;
                 if (hot)
                         (void)painter.fill(Rect{uint16_t(cx), uint16_t(cy), TabRow::CloseSize, TabRow::CloseSize},
                                            p.color(Role::CloseBox));
                 const uint32_t mark = hot ? p.color(Role::CloseMark) : p.color(Role::FaceText);
                 Rect           cross[16];
+                const uint16_t uu = uint16_t(u);
                 for (int k = 0; k < 8; ++k) {
-                        cross[2 * k] = Rect{uint16_t(cx + 2 + k), uint16_t(cy + 2 + k), 1, 1};
-                        cross[2 * k + 1] = Rect{uint16_t(cx + 9 - k), uint16_t(cy + 2 + k), 1, 1};
+                        cross[2 * k] = Rect{uint16_t(cx + (2 + k) * u), uint16_t(cy + (2 + k) * u), uu, uu};
+                        cross[2 * k + 1] = Rect{uint16_t(cx + (9 - k) * u), uint16_t(cy + (2 + k) * u), uu, uu};
                 }
                 (void)painter.fill(Span<const Rect>(cross), mark);
                 for (int k = 0; k < 8; ++k) {
-                        cross[2 * k] = Rect{uint16_t(cx + 3 + k), uint16_t(cy + 2 + k), 1, 1};
-                        cross[2 * k + 1] = Rect{uint16_t(cx + 8 - k), uint16_t(cy + 2 + k), 1, 1};
+                        cross[2 * k] = Rect{uint16_t(cx + (3 + k) * u), uint16_t(cy + (2 + k) * u), uu, uu};
+                        cross[2 * k + 1] = Rect{uint16_t(cx + (8 - k) * u), uint16_t(cy + (2 + k) * u), uu, uu};
                 }
                 (void)painter.fill(Span<const Rect>(cross), mark);
         }
@@ -448,7 +454,9 @@ void TabWidget::paint(Painter &painter) {
         } else {
                 // The tabs cut at the view's right edge, the buttons past it.
                 Rect    storage[32];
-                Painter cut(painter, Rect{g.x, g.y, uint16_t(row.x + _bar.view - g.x), uint16_t(rowHeight() + 2)},
+                Painter cut(painter,
+                            Rect{g.x, g.y, uint16_t(row.x + _bar.view - g.x),
+                                 uint16_t(rowHeight() + 2 * UiScale::textWhole())},
                             Span<Rect>(storage));
                 tabs(cut);
         }

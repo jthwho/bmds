@@ -12,6 +12,7 @@
 #include <bmds/furniture.h>
 #include <bmds/furniturelayout.h>
 #include <bmds/guiwindow.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -19,24 +20,26 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t BarMargin = 2;
+        constexpr UiScale::Px BarMargin{2};
 
         // An etched line across a tool bar: a shadow and a highlight side by side.
         class ToolSeparator final : public Widget {
                 public:
                         explicit ToolSeparator(Widget *parent) : Widget(parent) {}
 
-                        GuiSize sizeHint() const override { return GuiSize{8, 0}; }
+                        GuiSize sizeHint() const override { return GuiSize{uint16_t(UiScale::pxColumn(8)), 0}; }
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
                                 const Rect          &r = geometry();
                                 (void)painter.fill(r, p.color(Role::Face));
-                                const uint16_t x = static_cast<uint16_t>(r.x + r.width / 2 - 1);
-                                const uint16_t y = static_cast<uint16_t>(r.y + 2);
-                                const uint16_t h = static_cast<uint16_t>(r.height > 4 ? r.height - 4 : 0);
-                                (void)painter.fill(Rect{x, y, 1, h}, p.color(Role::FaceShadow));
-                                (void)painter.fill(Rect{uint16_t(x + 1), y, 1, h}, p.color(Role::FaceHighlight));
+                                const uint16_t u = GuiStyle::unit(); // each line's thickness
+                                const uint16_t in = uint16_t(UiScale::px(2));
+                                const uint16_t x = static_cast<uint16_t>(r.x + r.width / 2 - u);
+                                const uint16_t y = static_cast<uint16_t>(r.y + in);
+                                const uint16_t h = static_cast<uint16_t>(r.height > 2 * in ? r.height - 2 * in : 0);
+                                (void)painter.fill(Rect{x, y, u, h}, p.color(Role::FaceShadow));
+                                (void)painter.fill(Rect{uint16_t(x + u), y, u, h}, p.color(Role::FaceHighlight));
                                 return;
                         }
         };
@@ -49,7 +52,10 @@ namespace {
                         }
 
                         GuiSize sizeHint() const override {
-                                return _width != 0 ? GuiSize{_width, uint16_t(buttonHeight() - 2)} : GuiSize{0, 0};
+                                // Its width logical (an application's, devplan/uiscale.md).
+                                const uint16_t w = uint16_t((UiScale::px(_width) + 3) & ~3);
+                                return _width != 0 ? GuiSize{w, uint16_t(buttonHeight() - UiScale::px(2))}
+                                                   : GuiSize{0, 0};
                         }
 
                 private:
@@ -61,7 +67,7 @@ namespace {
 // ---- ToolBar
 
 ToolBar::ToolBar(Widget *parent) : BoxLayout(parent, Direction::Horizontal) {
-        setMargins(BarMargin + 2, BarMargin, BarMargin, BarMargin); // left a column
+        setMargins(UiScale::Px{uint16_t(BarMargin.logical + 2)}, BarMargin, BarMargin, BarMargin); // left a column
 }
 
 Button *ToolBar::addButton(const Icon *icon, StringView text, Button::Clicked fn, void *arg) {
@@ -255,7 +261,9 @@ ProgressBar::ProgressBar(Widget *parent) : Widget(parent) {}
 
 uint16_t ProgressBar::inner() const {
         const uint16_t w = geometry().width;
-        return static_cast<uint16_t>(w > 2 * 4 ? w - 2 * 4 : 0); // the bevel and 3 pixels each side
+        // The bevel and 3 pixels each side (devplan/uiscale.md: both at the scale).
+        const uint16_t side = uint16_t(Bevel::width(Bevel::Style::Status) + UiScale::px(3));
+        return static_cast<uint16_t>(w > 2 * side ? w - 2 * side : 0);
 }
 
 void ProgressBar::setMaximum(uint64_t maximum) {
@@ -273,7 +281,7 @@ void ProgressBar::setValue(uint64_t value) {
 }
 
 GuiSize ProgressBar::sizeHint() const {
-        return GuiSize{160, 20};
+        return GuiSize{uint16_t(UiScale::pxColumn(160)), uint16_t(UiScale::px(20))};
 }
 
 void ProgressBar::paint(Painter &painter) {
@@ -283,14 +291,15 @@ void ProgressBar::paint(Painter &painter) {
         const Rect in = Bevel::inside(r, Bevel::Style::Status);
         (void)painter.fill(in, p.color(Role::Face));
         const uint16_t n = ProgressLayout::blocks(_value, _maximum, inner());
-        if (n == 0 || in.height < 4) return;
+        const uint16_t inset = uint16_t(UiScale::px(2));
+        if (n == 0 || in.height < 2 * inset) return;
         Rect           blocks[32];
         size_t         k = 0;
         const uint16_t step = ProgressLayout::Block + ProgressLayout::Gap;
         for (uint16_t i = 0; i < n; ++i) {
                 // On columns (the bar is), 2 pixels in from the top and bottom.
-                blocks[k++] = Rect{uint16_t(in.x + 3 + i * step), uint16_t(in.y + 2), ProgressLayout::Block,
-                                   uint16_t(in.height - 4)};
+                blocks[k++] = Rect{uint16_t(in.x + UiScale::px(3) + i * step), uint16_t(in.y + inset),
+                                   ProgressLayout::Block, uint16_t(in.height - 2 * inset)};
                 if (k == 32 || i + 1 == n) {
                         (void)painter.fill(Span<const Rect>(blocks, k), p.color(Role::Highlight));
                         k = 0;

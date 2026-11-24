@@ -15,6 +15,7 @@
 #include <bmds/error.h>
 #include <bmds/list.h>
 #include <bmds/rect.h>
+#include <bmds/uiscale.h>
 #include <bmds/region.h>
 #include <bmds/result.h>
 #include <bmds/span.h>
@@ -78,13 +79,36 @@ struct WindowFrame {
                         ResizeBottomRight,
                 };
 
-                static constexpr uint16_t BorderWidth = 4;   ///< The border's thickness.
-                static constexpr uint16_t TitleHeight = 20;  ///< A 16-pixel font row and 2 pixels above and below.
-                static constexpr uint16_t ButtonSize = 16;   ///< A button's side.
-                static constexpr uint16_t ButtonGap = 4;     ///< Between buttons, and from the title bar's ends.
-                static constexpr uint16_t OutlineWidth = 4;  ///< A move's outline.
-                static constexpr uint16_t MinClient = 8;     ///< The smallest client side.
-                static constexpr uint16_t HandleCorner = 16; ///< How far a corner's handle reaches along the ring.
+                /**
+                 * @name Sizes, at the UI scale (devplan/uiscale.md): today's at 100 %, set by
+                 *       `applyScale()` (the window manager's, as the scale changes). Widths and
+                 *       gaps stay on the 4-pixel columns; the buttons' glyphs are 16-pixel bitmaps,
+                 *       so their side is 16 times the text's whole factor.
+                 */
+                ///@{
+                static inline uint16_t BorderWidth = 4;   ///< The border's thickness.
+                static inline uint16_t TitleHeight = 20;  ///< A 16-pixel font row and 2 pixels above and below.
+                static inline uint16_t ButtonSize = 16;   ///< A button's side.
+                static inline uint16_t ButtonGap = 4;     ///< Between buttons, and from the title bar's ends.
+                static inline uint16_t OutlineWidth = 4;  ///< A move's outline.
+                static inline uint16_t MinClient = 8;     ///< The smallest client side.
+                static inline uint16_t HandleCorner = 16; ///< How far a corner's handle reaches along the ring.
+                static inline uint16_t TitleInset = 2;    ///< The title text's space above and below.
+                ///@}
+
+                /** @brief Sets the sizes for the UI scale @p percent. */
+                static void applyScale(uint16_t percent) {
+                        BorderWidth = uint16_t(UiScale::pxColumn(4, percent));
+                        TitleHeight = uint16_t(UiScale::px(20, percent));
+                        ButtonSize = uint16_t(16 * UiScale::textWhole(percent));
+                        ButtonGap = uint16_t(UiScale::pxColumn(4, percent));
+                        OutlineWidth = uint16_t(UiScale::pxColumn(4, percent));
+                        MinClient = uint16_t(UiScale::px(8, percent));
+                        HandleCorner = uint16_t(UiScale::px(16, percent));
+                        TitleInset = uint16_t(UiScale::px(2, percent));
+                        if (ButtonSize + 2 > TitleHeight) TitleHeight = uint16_t(ButtonSize + 2); // the glyphs fit
+                        return;
+                }
 
                 Rect    outer;
                 uint8_t decorations = Standard;
@@ -118,25 +142,25 @@ struct WindowFrame {
                 }
 
                 /** @brief Returns the frame's width left and right of the client area. */
-                static constexpr uint16_t sideWidth(uint8_t flags) { return (flags & Border) != 0 ? BorderWidth : 0; }
+                static uint16_t sideWidth(uint8_t flags) { return (flags & Border) != 0 ? BorderWidth : 0; }
 
                 /** @brief Returns the frame's height above the client area. */
-                static constexpr uint16_t topHeight(uint8_t flags) {
+                static uint16_t topHeight(uint8_t flags) {
                         return (flags & TitleBar) != 0 ? TitleHeight : sideWidth(flags);
                 }
 
                 /** @brief Returns the outer width around a client area @p width wide. */
-                static constexpr uint16_t outerWidth(uint16_t width, uint8_t flags) {
+                static uint16_t outerWidth(uint16_t width, uint8_t flags) {
                         return uint16_t(width + 2 * sideWidth(flags));
                 }
 
                 /** @brief Returns the outer height around a client area @p height high. */
-                static constexpr uint16_t outerHeight(uint16_t height, uint8_t flags) {
+                static uint16_t outerHeight(uint16_t height, uint8_t flags) {
                         return uint16_t(height + topHeight(flags) + sideWidth(flags));
                 }
 
                 /** @brief Returns the narrowest window: its buttons and some title, or a small client area. */
-                static constexpr uint16_t minWidth(uint8_t flags) {
+                static uint16_t minWidth(uint8_t flags) {
                         uint16_t buttons = 0;
                         for (uint8_t b = MenuButton; b <= CloseButton; b = uint8_t(b << 1))
                                 if ((flags & b) != 0) buttons = uint16_t(buttons + ButtonSize + ButtonGap);
@@ -146,25 +170,25 @@ struct WindowFrame {
                 }
 
                 /** @brief Returns the shortest window. */
-                static constexpr uint16_t minHeight(uint8_t flags) { return outerHeight(MinClient, flags); }
+                static uint16_t minHeight(uint8_t flags) { return outerHeight(MinClient, flags); }
 
                 /** @brief Returns true if it has all of @p flags. */
                 constexpr bool has(uint8_t flags) const { return (decorations & flags) == flags; }
 
                 /** @brief Returns the client area: inside the border, under the title bar. */
-                constexpr Rect client() const {
+                Rect client() const {
                         const uint16_t side = sideWidth(decorations), top = topHeight(decorations);
                         return Rect{uint16_t(outer.x + side), uint16_t(outer.y + top), uint16_t(outer.width - 2 * side),
                                     uint16_t(outer.height - top - side)};
                 }
 
                 /** @brief Returns the title bar (empty without one). */
-                constexpr Rect titleBar() const {
+                Rect titleBar() const {
                         return has(TitleBar) ? Rect{outer.x, outer.y, outer.width, TitleHeight} : Rect();
                 }
 
                 /** @brief Returns a button (empty if it has none, or @p part isn't a button). */
-                constexpr Rect button(Part part) const {
+                Rect button(Part part) const {
                         const uint16_t y = uint16_t(outer.y + (TitleHeight - ButtonSize) / 2);
                         if (part == Part::Menu)
                                 return has(MenuButton) ? Rect{uint16_t(outer.x + ButtonGap), y, ButtonSize, ButtonSize}
@@ -184,7 +208,7 @@ struct WindowFrame {
                 }
 
                 /** @brief Returns where the title is written (one font row; may be empty). */
-                constexpr Rect title() const {
+                Rect title() const {
                         if (!has(TitleBar)) return Rect();
                         const Rect     menu = button(Part::Menu);
                         const uint32_t left = menu.isEmpty() ? outer.x + 2 * ButtonGap : menu.right() + ButtonGap;
@@ -193,13 +217,13 @@ struct WindowFrame {
                                 const Rect b = button(p);
                                 if (!b.isEmpty()) right = b.x - ButtonGap;
                         }
-                        return right > left ? Rect{uint16_t(left), uint16_t(outer.y + 2), uint16_t(right - left),
-                                                   uint16_t(TitleHeight - 4)}
+                        return right > left ? Rect{uint16_t(left), uint16_t(outer.y + TitleInset),
+                                                   uint16_t(right - left), uint16_t(TitleHeight - 2 * TitleInset)}
                                             : Rect();
                 }
 
                 /** @brief Writes the border's rectangles into @p out. @return How many (0 to 4). */
-                constexpr size_t edges(Rect (&out)[4]) const {
+                size_t edges(Rect (&out)[4]) const {
                         if (!has(Border)) return 0;
                         const uint16_t b = BorderWidth;
                         const uint16_t top = topHeight(decorations);
@@ -214,7 +238,7 @@ struct WindowFrame {
                 }
 
                 /** @brief Returns the part (@p x, @p y) is on: a button, then a handle, then the rest. */
-                constexpr Part partAt(uint16_t x, uint16_t y) const {
+                Part partAt(uint16_t x, uint16_t y) const {
                         const Rect at{x, y, 1, 1};
                         if (!outer.contains(at)) return Part::Outside;
                         if (titleBar().contains(at))
@@ -256,8 +280,8 @@ struct WindowFrame {
                  *        than @p decorations allow, on @p screen, x and width on
                  *        4-pixel columns (as @p start is).
                  */
-                static constexpr Rect resizedRect(const Rect &start, uint8_t edges, int dx, int dy, uint8_t decorations,
-                                                  uint16_t widthStep, uint16_t heightStep, const Rect &screen) {
+                static Rect resizedRect(const Rect &start, uint8_t edges, int dx, int dy, uint8_t decorations,
+                                        uint16_t widthStep, uint16_t heightStep, const Rect &screen) {
                         int left = start.x, top = start.y, right = int(start.right()), bottom = int(start.bottom());
                         if ((edges & LeftEdge) != 0) left += dx;
                         if ((edges & RightEdge) != 0) right += dx;
@@ -296,7 +320,7 @@ struct WindowFrame {
                 }
 
                 /** @brief Writes @p rect's outline (`OutlineWidth` thick) into @p out. */
-                static constexpr void outline(const Rect &rect, Rect (&out)[4]) {
+                static void outline(const Rect &rect, Rect (&out)[4]) {
                         const uint16_t t = OutlineWidth;
                         out[0] = Rect{rect.x, rect.y, rect.width, t};
                         out[1] = Rect{rect.x, uint16_t(rect.bottom() - t), rect.width, t};

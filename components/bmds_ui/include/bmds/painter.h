@@ -185,6 +185,14 @@ class Painter {
                 Error cells(int x, int y, Span<const TextCell> cells, const BitmapFont &font, uint16_t maxWidth);
 
                 /**
+                 * @brief As `cells()`, each glyph @p factor times as wide and tall (the UI scale's
+                 *        whole factor for a bitmap font, devplan/uiscale.md), drawn in bands the
+                 *        strip's height.
+                 */
+                Error cells(int x, int y, Span<const TextCell> cells, const BitmapFont &font, unsigned factor,
+                            uint16_t maxWidth);
+
+                /**
                  * @brief Draws @p icon with its top-left corner at (@p x, @p y) (x on a
                  *        4-pixel column), its alpha blended over @p bg (0xRRGGBB: the
                  *        face it sits on; nothing is read back from the surface).

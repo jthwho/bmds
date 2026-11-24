@@ -107,7 +107,7 @@ void FormSection::setTitle(StringView title) {
 }
 
 GuiSize FormSection::sizeHint() const {
-        return GuiSize{columnUp(font().textWidth(StringView(_title)) + 16),
+        return GuiSize{columnUp(font().textWidth(StringView(_title)) + UiScale::pxColumn(16)),
                        static_cast<uint16_t>(Above + buttonHeight())};
 }
 
@@ -123,12 +123,14 @@ void FormSection::paint(Painter &painter) {
         (void)painter.text(x, int(top), title, font(), p.color(isEnabled() ? Role::FaceText : Role::DisabledText), bg,
                            static_cast<uint16_t>(r.right() - x));
         // The etched line, from after the title to the right edge, at the text's middle.
-        const uint32_t from = x + font().textWidth(title) + 8;
-        if (from + 8 > r.right()) return;
-        const auto y = static_cast<uint16_t>(top + textHeight() / 2);
-        const auto w = static_cast<uint16_t>(r.right() - from);
-        (void)painter.fill(Rect{uint16_t(from), y, w, 1}, p.color(Role::FaceShadow));
-        (void)painter.fill(Rect{uint16_t(from), uint16_t(y + 1), w, 1}, p.color(Role::FaceHighlight));
+        const uint32_t gap = uint32_t(UiScale::px(8));
+        const uint32_t from = x + font().textWidth(title) + gap;
+        if (from + gap > r.right()) return;
+        const uint16_t u = GuiStyle::unit(); // each line's thickness
+        const auto     y = static_cast<uint16_t>(top + textHeight() / 2);
+        const auto     w = static_cast<uint16_t>(r.right() - from);
+        (void)painter.fill(Rect{uint16_t(from), y, w, u}, p.color(Role::FaceShadow));
+        (void)painter.fill(Rect{uint16_t(from), uint16_t(y + u), w, u}, p.color(Role::FaceHighlight));
         return;
 }
 

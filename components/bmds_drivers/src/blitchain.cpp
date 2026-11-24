@@ -17,6 +17,7 @@
 #include <hal/dma2d_types.h>
 #include <soc/dma2d_channel.h>
 #include <bmds/blitchain.h>
+#include <bmds/psramtraffic.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
 #include <bmds/system.h>
@@ -117,7 +118,10 @@ struct BlitChainIsr {
                 }
 
                 static bool done(dma2d_channel_handle_t, dma2d_event_data_t *, void *arg) {
-                        static_cast<BlitChain *>(arg)->_done.releaseFromIsr();
+                        auto *self = static_cast<BlitChain *>(arg);
+                        if (self->_counted.exchange(false, std::memory_order_acq_rel))
+                                PsramTraffic::drawing.fetch_sub(1, std::memory_order_relaxed);
+                        self->_done.releaseFromIsr();
                         return false;
                 }
 
@@ -328,8 +332,14 @@ Error BlitChain::submit() {
         _picked.store(false, std::memory_order_relaxed);
         _overrun.store(false, std::memory_order_relaxed);
         _submittedUs = System::uptimeUs();
+        PsramTraffic::drawing.fetch_add(1, std::memory_order_relaxed);
+        _counted.store(true, std::memory_order_release);
         const esp_err_t err = dma2d_enqueue(hw.pool, &hw.config, hw.job);
-        if (err != ESP_OK) return Error::fromEspErr(err);
+        if (err != ESP_OK) {
+                if (_counted.exchange(false, std::memory_order_acq_rel))
+                        PsramTraffic::drawing.fetch_sub(1, std::memory_order_relaxed);
+                return Error::fromEspErr(err);
+        }
         _busy = true;
         ++_jobs;
         return Error::Ok;
@@ -376,6 +386,8 @@ Error BlitChain::recover() {
         const esp_err_t err = dma2d_force_end(_hw->job, &yield);
         while (_done.tryAcquire().isOk()) {}
         _busy = false;
+        if (_counted.exchange(false, std::memory_order_acq_rel))
+                PsramTraffic::drawing.fetch_sub(1, std::memory_order_relaxed);
         if (tell) {
                 const dma2d_descriptor_t *first = _hw->rx;
                 bmdsWarn("2D-DMA: a job of %u pieces (%u rows) didn't finish in %u ms%s; ended (%s); first piece "

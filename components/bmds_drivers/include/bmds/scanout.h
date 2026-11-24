@@ -93,6 +93,12 @@ class Scanout {
                                 uint32_t swaps = 0;          ///< Double-buffer swaps made.
                                 uint32_t stalls = 0;         ///< The DMA met an invalid descriptor.
                                 uint32_t underruns = 0;      ///< The DSI bridge ran dry.
+                                /** Underruns by what else was on PSRAM then (`PsramTraffic`): 2D-DMA
+                                 *  drawing alone, PPA turning alone, both, neither. */
+                                uint32_t underrunsDrawing = 0;
+                                uint32_t underrunsTurning = 0;
+                                uint32_t underrunsBoth = 0;
+                                uint32_t underrunsNeither = 0;
                                 uint32_t resyncs = 0;        ///< Restarts of the stream.
                                 uint32_t rebuilds = 0;       ///< Rebuilds of the whole DSI path (a stuck stream's).
                                 uint32_t failures = 0;       ///< Restarts that failed.
@@ -364,6 +370,7 @@ class Scanout {
                 std::atomic<uint32_t>  _swaps{0};
                 std::atomic<uint32_t>  _stalls{0};
                 std::atomic<uint32_t>  _underruns{0};
+                uint32_t               _underrunsBy[4] = {}; // neither, drawing, turning, both (the interrupt's)
                 std::atomic<bool>      _stalled{false};
                 std::atomic<bool>      _halt{false};     // haltAtFrameEnd() asks the interrupt
                 std::atomic<bool>      _halted{false};   // and the DMA stopped where asked

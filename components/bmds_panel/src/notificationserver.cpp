@@ -26,6 +26,7 @@
 #include <bmds/string.h>
 #include <bmds/sysconf.h>
 #include <bmds/windowstack.h>
+#include <bmds/uiscale.h>
 
 #include "notificationserver.h"
 
@@ -35,15 +36,27 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t Pad = 8;
-        constexpr uint16_t BigIcon = 32;
-        constexpr uint16_t SmallIcon = 16;
-        constexpr uint16_t CloseSide = 16;
-        constexpr uint16_t Edge = 2; // a critical one's red edge
+        constexpr UiScale::PxColumn Pad{8};
+        constexpr UiScale::PxIcon   BigIcon{32};
+        constexpr UiScale::PxIcon   SmallIcon{16};
+        constexpr UiScale::PxText   CloseSide{16}; // the close glyph (icons16) at the text's factor
+        constexpr UiScale::Px       Edge{2};       // a critical one's red edge
         constexpr uint32_t CriticalColor = 0xc00000;
         constexpr uint32_t UnreadColor = 0xd02020;
         constexpr uint16_t Align = WindowStack::Align;
-        constexpr char     CloseGlyph[] = "\xee\x80\x84"; // IconGlyph::Close, U+E004
+        constexpr uint32_t          CloseGlyph = 0xe004; // IconGlyph::Close
+        constexpr UiScale::PxColumn ClearWidth{112};     // the centre's Clear All
+
+        // The close glyph at (@p x, @p y), at the UI scale's text factor (devplan/uiscale.md).
+        void drawClose(Painter &painter, uint16_t x, uint16_t y, uint32_t fg, uint32_t bg) {
+                TextCell cell;
+                cell.codepoint = CloseGlyph;
+                cell.fg = fg;
+                cell.bg = bg;
+                (void)painter.cells(x, y, Span<const TextCell>(&cell, 1), Fonts::icons16,
+                                    unsigned(UiScale::textWhole()), CloseSide);
+                return;
+        }
 
         BMDS_SYSCONF(notifySound, "notify/sound", Config::Type::Bool, "true",
                      "Normal and critical notifications play the system's notify sound", 0, 0, nullptr, nullptr)
@@ -130,7 +143,8 @@ uint16_t NotificationBalloon::setNotification(const Notification &n) {
         _changed = n.changed;
         _icon = _server.iconOf(_n, BigIcon);
         const uint16_t width = uint16_t(Width - textX() - Pad);
-        _lineCount = TextWrap::wrap(StringView(_n.body), uint16_t(width / 8), Span<StringView>(_lines, MaxLines));
+        _lineCount = TextWrap::wrap(StringView(_n.body), uint16_t(width / UiScale::px(8)),
+                                    Span<StringView>(_lines, MaxLines));
         for (Button *&b : _buttons) {
                 if (b != nullptr) b->destroy();
                 b = nullptr;
@@ -165,7 +179,8 @@ void NotificationBalloon::resized() {
                 Button *b = _buttons[i];
                 if (b == nullptr) continue;
                 const uint16_t w =
-                        uint16_t((font().textWidth(StringView(_n.actions[i])) + 24 + Align - 1) & ~uint32_t(Align - 1));
+                        uint16_t((font().textWidth(StringView(_n.actions[i])) + UiScale::pxColumn(24) + Align - 1) &
+                                 ~uint32_t(Align - 1));
                 right = uint16_t(right - w);
                 b->setGeometry(Rect{right, uint16_t(g.bottom() - Pad - buttonHeight()), w, buttonHeight()});
                 right = uint16_t(right - Align);
@@ -196,8 +211,7 @@ void NotificationBalloon::paint(Painter &painter) {
         const uint16_t room = uint16_t(close.x > x + Pad ? close.x - x - Pad : 0);
         uint16_t       y = uint16_t(g.y + Pad);
         (void)painter.text(x, y, StringView(_n.app), font(), p.color(Role::DisabledText), face, room);
-        (void)painter.text(close.x, close.y, StringView(CloseGlyph), Fonts::icons16, p.color(Role::FaceText), face,
-                           CloseSide);
+        drawClose(painter, close.x, close.y, p.color(Role::FaceText), face);
         y = uint16_t(y + textHeight());
         (void)painter.text(x, y, StringView(_n.title), font(), p.color(Role::FaceText), face, room);
         const uint16_t width = uint16_t(g.right() - Pad - x);
@@ -285,8 +299,8 @@ void NotificationCentre::resized() {
         const Rect    &g = geometry();
         const uint16_t inner = uint16_t(Bevel::width(Bevel::Style::Window) + Pad);
         if (_clear != nullptr)
-                _clear->setGeometry(Rect{uint16_t(g.right() - inner - 112),
-                                         uint16_t(g.bottom() - inner - buttonHeight()), 112, buttonHeight()});
+                _clear->setGeometry(Rect{uint16_t(g.right() - inner - ClearWidth),
+                                         uint16_t(g.bottom() - inner - buttonHeight()), ClearWidth, buttonHeight()});
         return;
 }
 
@@ -306,31 +320,33 @@ void NotificationCentre::paint(Painter &painter) {
                                    p.color(Role::DisabledText), face, uint16_t(right - left));
                 return;
         }
-        const int64_t now = Clock::now().ns;
-        const size_t  rows = visibleRows();
+        const int64_t  now = Clock::now().ns;
+        const size_t   rows = visibleRows();
+        const uint16_t u = uint16_t(UiScale::textWhole()); // a line's and a mark's pixels
         for (size_t r = 0; r < rows && _first + r < _count; ++r, y = uint16_t(y + rowHeight())) {
                 Notification n;
                 if (Notifications::get(_ids[_first + r], n).isError()) continue;
                 if (r > 0)
-                        (void)painter.fill(Rect{left, uint16_t(y - 2), uint16_t(right - left), 1},
+                        (void)painter.fill(Rect{left, uint16_t(y - UiScale::px(2)), uint16_t(right - left), u},
                                            p.color(Role::FaceShadow));
-                if (!n.read) (void)painter.fill(Rect{left, uint16_t(y + 6), 4, 4}, UnreadColor);
+                if (!n.read)
+                        (void)painter.fill(Rect{left, uint16_t(y + UiScale::px(6)), uint16_t(4 * u), uint16_t(4 * u)},
+                                           UnreadColor);
                 const Icon    *icon = _server.iconOf(n, SmallIcon);
-                const uint16_t ix = uint16_t(left + 8);
-                if (icon != nullptr) (void)painter.image(ix, uint16_t(y + 2), *icon, face);
+                const uint16_t ix = uint16_t(left + UiScale::pxColumn(8));
+                const uint16_t ty = uint16_t(y + UiScale::px(2));
+                if (icon != nullptr) (void)painter.image(ix, ty, *icon, face);
                 const uint16_t tx = uint16_t(ix + SmallIcon + Pad);
                 char           when[16];
                 ago(when, now - n.postedNs);
                 const uint16_t whenWidth = uint16_t(font().textWidth(StringView(when)));
                 const uint16_t closeX = uint16_t((right - CloseSide) & ~uint32_t(Align - 1));
                 const uint16_t whenX = uint16_t((closeX - Pad - whenWidth) & ~uint32_t(Align - 1));
-                (void)painter.text(tx, uint16_t(y + 2), StringView(n.title[0] != '\0' ? n.title : n.app), font(),
+                (void)painter.text(tx, ty, StringView(n.title[0] != '\0' ? n.title : n.app), font(),
                                    p.color(Role::FaceText), face, uint16_t(whenX > tx + Pad ? whenX - tx - Pad : 0));
-                (void)painter.text(whenX, uint16_t(y + 2), StringView(when), font(), p.color(Role::DisabledText), face,
-                                   whenWidth);
-                (void)painter.text(closeX, uint16_t(y + 2), StringView(CloseGlyph), Fonts::icons16,
-                                   p.color(Role::FaceText), face, CloseSide);
-                (void)painter.text(tx, uint16_t(y + 2 + textHeight()), firstLine(n.body), font(),
+                (void)painter.text(whenX, ty, StringView(when), font(), p.color(Role::DisabledText), face, whenWidth);
+                drawClose(painter, closeX, ty, p.color(Role::FaceText), face);
+                (void)painter.text(tx, uint16_t(ty + textHeight()), firstLine(n.body), font(),
                                    p.color(Role::DisabledText), face, uint16_t(right - tx));
         }
         return;

@@ -23,6 +23,7 @@
 #include <freertos/FreeRTOS.h>
 #include <bmds/memory.h>
 #include <bmds/ppa.h>
+#include <bmds/psramtraffic.h>
 #include <bmds/staticobject.h>
 #include <bmds/task.h>
 
@@ -263,7 +264,10 @@ struct PpaIsr {
                 }
 
                 static bool done(dma2d_channel_handle_t, dma2d_event_data_t *, void *arg) {
-                        static_cast<Ppa *>(arg)->_done.releaseFromIsr();
+                        auto *self = static_cast<Ppa *>(arg);
+                        if (self->_counted.exchange(false, std::memory_order_acq_rel))
+                                PsramTraffic::turning.fetch_sub(1, std::memory_order_relaxed);
+                        self->_done.releaseFromIsr();
                         engine->releaseFromIsr(); // the next job, anyone's
                         return false;
                 }
@@ -415,8 +419,12 @@ Error Ppa::expand(const Picture &from, const Rect &block, const Picture &to, uin
 // The job described, queued once the engine is free (another user's job ended).
 Error Ppa::enqueue(unsigned int timeoutMs) {
         if (engine->acquire(timeoutMs).isError()) return Error::Timeout;
+        PsramTraffic::turning.fetch_add(1, std::memory_order_relaxed);
+        _counted.store(true, std::memory_order_release);
         const esp_err_t err = dma2d_enqueue(_hw->pool, &_hw->config, _hw->job);
         if (err != ESP_OK) {
+                if (_counted.exchange(false, std::memory_order_acq_rel))
+                        PsramTraffic::turning.fetch_sub(1, std::memory_order_relaxed);
                 engine->release();
                 return Error::fromEspErr(err);
         }

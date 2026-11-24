@@ -100,8 +100,10 @@ void ScrollBar::paint(Painter &painter) {
                 const Bevel::Style style = in ? Bevel::Style::Sunken : Bevel::Style::Raised;
                 drawBevel(painter, r, style);
                 (void)painter.fill(Bevel::inside(r, style), face);
-                if (r.width < 10 || r.height < 10) continue; // no room for the arrow
-                const Rect at = in ? Rect{uint16_t(r.x + 1), uint16_t(r.y + 1), r.width, r.height} : r;
+                const int minRoom = UiScale::px(10); // no room for the arrow under this
+                if (r.width < minRoom || r.height < minRoom) continue;
+                const uint16_t        u = uint16_t(UiScale::textWhole()); // pressed, it shifts a unit
+                const Rect            at = in ? Rect{uint16_t(r.x + u), uint16_t(r.y + u), r.width, r.height} : r;
                 const GuiStyle::Arrow way = vertical ? (end == 0 ? GuiStyle::Arrow::Up : GuiStyle::Arrow::Down)
                                                      : (end == 0 ? GuiStyle::Arrow::Left : GuiStyle::Arrow::Right);
                 GuiStyle::drawArrow(painter, at, way, p.color(live ? Role::FaceText : Role::DisabledText));
@@ -206,7 +208,7 @@ ScrollArea::ScrollArea(Widget *parent) : Widget(parent) {
                 bar->setVisible(false);
                 bar->setChanged(barChanged, this);
         }
-        setLineSteps(16, 16);
+        setLineSteps(uint16_t(UiScale::pxColumn(16)), uint16_t(UiScale::px(16)));
 }
 
 void ScrollArea::setLineSteps(uint16_t x, uint16_t y) {

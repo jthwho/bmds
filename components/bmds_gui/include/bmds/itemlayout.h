@@ -13,6 +13,7 @@
 #include <bmds/config.h>
 #include <bmds/icongrid.h>
 #include <bmds/span.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -46,8 +47,8 @@ struct ContentRect {
  * Reentrant.
  */
 struct IconLayout {
-                static constexpr uint16_t CellWidth = 80; ///< An icon, its name in two lines, room around.
-                static constexpr uint16_t CellHeight = 76;
+                static constexpr UiScale::PxColumn CellWidth{80}; ///< An icon, its name in two lines, room around.
+                static constexpr UiScale::Px       CellHeight{76};
 
                 /** @brief Returns the columns that fit @p width (one at least). */
                 static uint16_t columnsFor(uint16_t width) {
@@ -98,8 +99,8 @@ struct IconLayout {
  * Reentrant.
  */
 struct HeaderLayout {
-                static constexpr uint16_t MinWidth = 24; ///< A column's least width.
-                static constexpr uint16_t EdgeGrab = 3;  ///< How near an edge a press resizes.
+                static constexpr UiScale::PxColumn MinWidth{24}; ///< A column's least width.
+                static constexpr UiScale::Px       EdgeGrab{3};  ///< How near an edge a press resizes.
 
                 /** @brief Returns the columns' total width. */
                 static uint32_t total(Span<const uint16_t> widths);

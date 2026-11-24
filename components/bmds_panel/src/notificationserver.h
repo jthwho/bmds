@@ -18,6 +18,7 @@
 #include <bmds/menu.h>
 #include <bmds/notifications.h>
 #include <bmds/trayicon.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -36,7 +37,7 @@ class NotificationServer;
 class NotificationBalloon final : public GuiWindow {
         public:
                 /** @brief Its width. */
-                static constexpr uint16_t Width = 320;
+                static constexpr UiScale::PxColumn Width{320};
 
                 NotificationBalloon(GuiApplication &app, NotificationServer &server);
 
@@ -107,8 +108,8 @@ class NotificationCentre final : public GuiWindow {
                 void closedByManager() override;
 
         private:
-                static constexpr uint16_t Width = 360;
-                uint16_t                  rowHeight() const { return uint16_t(2 * textHeight() + 6); }
+                static constexpr UiScale::PxColumn Width{360};
+                uint16_t rowHeight() const { return uint16_t(2 * textHeight() + UiScale::px(6)); }
 
                 static void clearClicked(void *arg, Button &button);
                 uint16_t    rowsTop() const;
@@ -178,7 +179,7 @@ class NotificationServer {
 
         private:
                 static constexpr size_t   MaxBalloons = 3;
-                static constexpr uint16_t Gap = 8;
+                static constexpr UiScale::Px Gap{8};
 
                 // The centre's menu's choices.
                 enum Choice : int {

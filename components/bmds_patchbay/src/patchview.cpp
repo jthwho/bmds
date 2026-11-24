@@ -18,6 +18,7 @@
 #include <bmds/inputevent.h>
 #include <bmds/painter.h>
 #include <bmds/windowpalette.h>
+#include <bmds/uiscale.h>
 
 #include "patchview.h"
 
@@ -27,18 +28,20 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr int16_t  Margin = 8;
+        constexpr UiScale::PxColumn Margin{8};
         // The header's and a row's height in @p w's font: its ink box and 8 or 4 (24 and 20 at least).
         int16_t headerHeight(const Widget &w) {
-                return int16_t(w.textHeight() + 8 > 24 ? w.textHeight() + 8 : 24);
+                const int h = w.textHeight() + UiScale::px(8), least = UiScale::px(24);
+                return int16_t(h > least ? h : least);
         }
         int16_t rowHeight(const Widget &w) {
-                return int16_t(w.textHeight() + 4 > 20 ? w.textHeight() + 4 : 20);
+                const int h = w.textHeight() + UiScale::px(4), least = UiScale::px(20);
+                return int16_t(h > least ? h : least);
         }
-        constexpr int16_t  RowGap = 2;
-        constexpr int16_t  Jack = 6;  // a row's square where its wires meet it
-        constexpr uint16_t Thin = 2;  // a wire
-        constexpr uint16_t Thick = 4; // the selected pair's wire
+        constexpr UiScale::Px     RowGap{2};
+        constexpr UiScale::PxText Jack{6};  // a row's square where its wires meet it
+        constexpr UiScale::PxText Thin{2};  // a wire
+        constexpr UiScale::PxText Thick{4}; // the selected pair's wire
         constexpr int      DisconnectAll = 1000;
 
         // The wires' colours, a source's each (it cycles past eight).
@@ -127,8 +130,9 @@ void PatchView::refresh() {
 
 GuiSize PatchView::sizeHint() const {
         const size_t rows = _leftCount > _rightCount ? _leftCount : _rightCount;
-        return GuiSize{560, uint16_t(headerHeight(*this) + (rows < 6 ? 6 : rows) * (rowHeight(*this) + RowGap) +
-                                     2 * Margin + 20)};
+        return GuiSize{UiScale::PxColumn{560},
+                       uint16_t(headerHeight(*this) + (rows < 6 ? 6 : rows) * (rowHeight(*this) + RowGap) + 2 * Margin +
+                                UiScale::px(20))};
 }
 
 PatchView::Layout PatchView::layout() const {
@@ -218,9 +222,10 @@ void PatchView::drawSide(Painter &painter, const Layout &l, Side side) const {
                 (void)painter.fill(Rect{uint16_t(x), uint16_t(top), l.columnWidth, uint16_t(rowHeight(*this))}, bg);
                 const int16_t tagWidth = int16_t(font().textWidth(StringView(rows[i].tag)));
                 const int16_t textY = int16_t(top + (rowHeight(*this) - textHeight()) / 2);
-                const int16_t tagX = int16_t((x + l.columnWidth - 4 - tagWidth) & ~3);
-                (void)painter.text(column(x + 4), textY, StringView(rows[i].name), font(), fg, bg,
-                                   uint16_t(tagX - column(x + 4) - 8 > 0 ? tagX - column(x + 4) - 8 : 0));
+                const int     pad = UiScale::pxColumn(4), nameX = column(x + pad), gap = UiScale::pxColumn(8);
+                const int16_t tagX = int16_t((x + l.columnWidth - pad - tagWidth) & ~3);
+                (void)painter.text(nameX, textY, StringView(rows[i].name), font(), fg, bg,
+                                   uint16_t(tagX - nameX - gap > 0 ? tagX - nameX - gap : 0));
                 (void)painter.text(tagX, textY, StringView(rows[i].tag), font(),
                                    lit ? fg : pal.color(Role::DisabledText), bg, uint16_t(tagWidth));
                 // The jack: on the band's side.
@@ -239,10 +244,10 @@ void PatchView::paint(Painter &painter) {
         (void)painter.fill(r, face);
         const Layout  l = layout();
         const int16_t headY = int16_t(r.y + Margin);
-        (void)painter.text(column(l.leftX + 4), headY, "From (plays)", font(), pal.color(Role::FaceText), face,
-                           l.columnWidth);
-        (void)painter.text(column(l.rightX + 4), headY, "To (is played)", font(), pal.color(Role::FaceText), face,
-                           l.columnWidth);
+        (void)painter.text(column(l.leftX + UiScale::pxColumn(4)), headY, "From (plays)", font(),
+                           pal.color(Role::FaceText), face, l.columnWidth);
+        (void)painter.text(column(l.rightX + UiScale::pxColumn(4)), headY, "To (is played)", font(),
+                           pal.color(Role::FaceText), face, l.columnWidth);
         drawSide(painter, l, Left);
         drawSide(painter, l, Right);
         // The wires; the selected pair's last, thick.
@@ -268,11 +273,12 @@ void PatchView::paint(Painter &painter) {
                 const int      x0 = _dragSide == Left ? l.leftX + l.columnWidth : l.rightX;
                 const int      y0 = rowY(size_t(_dragRow)) - 1;
                 const uint32_t color = pal.color(Role::FaceDark);
-                (void)painter.fill(rectOf(x0, y0, _dragX - x0, 2), color);
-                (void)painter.fill(rectOf(_dragX, y0, 2, _dragY - y0), color);
+                const int      u2 = 2 * UiScale::textWhole(); // the line being dragged, as a thin wire
+                (void)painter.fill(rectOf(x0, y0, _dragX - x0, u2), color);
+                (void)painter.fill(rectOf(_dragX, y0, u2, _dragY - y0), color);
         }
         // The status line: a refusal, or how to use it.
-        const int16_t statusY = int16_t(r.y + r.height - Margin - 16);
+        const int16_t statusY = int16_t(r.y + r.height - Margin - UiScale::px(16));
         const char   *status = _message[0] != '\0' ? _message
                                : _leftCount == 0 || _rightCount == 0
                                        ? "No MIDI ports to connect"

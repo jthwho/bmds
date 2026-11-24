@@ -200,7 +200,7 @@ void FileDialog::setPlaces() {
                 std::memcpy(p.path, path.data(), len);
                 p.path[len] = '\0';
                 p.button->setText(label);
-                p.button->setIcon(_icons.named(icon, 16));
+                p.button->setIcon(_icons.named(icon, GuiStyle::IconSize));
                 p.button->setVisible(true);
         };
         if (Vfs::stat(Home, Root).isOk()) add("Home", Home, IconId::UserHome);

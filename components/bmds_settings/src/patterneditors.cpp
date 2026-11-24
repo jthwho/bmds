@@ -32,8 +32,11 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t  SwatchTop = 4; // in its cell
-        constexpr uint16_t  NameTop = PatternChooser::SwatchHeight + 10;
+        constexpr UiScale::Px SwatchTop{4}; // in its cell
+
+        uint16_t nameTop() {
+                return uint16_t(PatternChooser::SwatchHeight + UiScale::px(10));
+        }
         constexpr size_t    MaxPalettes = 48;      // built-in and saved, offered
         constexpr uintptr_t Unsaved = UINTPTR_MAX; // the combo's item for colors no palette has
 
@@ -212,9 +215,12 @@ void PatternChooser::makeSwatch(Entry &e) const {
         if (file.read(path.view()).isError() ||
             tile.load(file.bytes(), current ? _colors.view() : StringView(), 1, _desktop).isError())
                 return;
-        const size_t bytes = size_t(SwatchWidth) * SwatchHeight * 3;
-        e.pixels = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, bytes));
-        if (e.pixels != nullptr) tile.make(0, 0, SwatchWidth, SwatchHeight, e.pixels, size_t(SwatchWidth) * 3);
+        const uint16_t w = SwatchWidth, h = SwatchHeight;
+        e.pixels = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, size_t(w) * h * 3));
+        if (e.pixels == nullptr) return;
+        e.width = w;
+        e.height = h;
+        tile.make(0, 0, w, h, e.pixels, size_t(w) * 3);
         return;
 }
 
@@ -275,7 +281,7 @@ void PatternChooser::paint(Painter &painter) {
         const Rect          &g = geometry();
         (void)painter.fill(g, p.color(Role::Face));
         if (_entries.isEmpty()) {
-                (void)painter.text((g.x + 3) & ~3, g.y + 4, "No patterns in the folders below", font(),
+                (void)painter.text((g.x + 3) & ~3, g.y + UiScale::px(4), "No patterns in the folders below", font(),
                                    p.color(Role::DisabledText), p.color(Role::Face), g.width);
                 return;
         }
@@ -284,26 +290,29 @@ void PatternChooser::paint(Painter &painter) {
         for (size_t i = 0; i < _entries.size(); ++i) {
                 const Entry &e = _entries[i];
                 const int    cx = g.x + int(i % cols) * CellWidth, cy = g.y + int(i / cols) * CellHeight;
-                const int    sx = cx + (CellWidth - SwatchWidth) / 2, sy = cy + SwatchTop;
+                const int    sw = SwatchWidth, sh = SwatchHeight, u = UiScale::textWhole(); // a ring's pixel u
+                const int    sx = cx + (CellWidth - sw) / 2, sy = cy + SwatchTop;
                 const bool   current = _current.view() == StringView(e.name);
                 if (current)
-                        ring(painter, sx - 3, sy - 3, SwatchWidth + 6, SwatchHeight + 6, 3, p.color(Role::Highlight));
+                        ring(painter, sx - 3 * u, sy - 3 * u, sw + 6 * u, sh + 6 * u, uint16_t(3 * u),
+                             p.color(Role::Highlight));
                 else
-                        ring(painter, sx - 1, sy - 1, SwatchWidth + 2, SwatchHeight + 2, 1, p.color(Role::FaceShadow));
+                        ring(painter, sx - u, sy - u, sw + 2 * u, sh + 2 * u, uint16_t(u), p.color(Role::FaceShadow));
                 if (focus && int(i) == _focus)
-                        ring(painter, sx - 5, sy - 5, SwatchWidth + 10, SwatchHeight + 10, 1, p.color(Role::FaceText));
-                if (e.pixels != nullptr)
-                        (void)painter.pixels(sx, sy, e.pixels, size_t(SwatchWidth) * 3, SwatchWidth, SwatchHeight);
+                        ring(painter, sx - 5 * u, sy - 5 * u, sw + 10 * u, sh + 10 * u, uint16_t(u),
+                             p.color(Role::FaceText));
+                if (e.pixels != nullptr && e.width == sw && e.height == sh)
+                        (void)painter.pixels(sx, sy, e.pixels, size_t(e.width) * 3, e.width, e.height);
                 else
-                        (void)painter.fill(Rect{uint16_t(sx), uint16_t(sy), SwatchWidth, SwatchHeight},
+                        (void)painter.fill(Rect{uint16_t(sx), uint16_t(sy), uint16_t(sw), uint16_t(sh)},
                                            p.color(Role::FaceShadow));
                 char             label[64];
                 const size_t     n = SettingsTable::labelOf(StringView(e.name), Span<char>(label, sizeof(label)));
                 const StringView text(label, n);
                 const uint32_t   tw = font().textWidth(text);
                 const int        tx = tw < CellWidth ? cx + int(CellWidth - tw) / 2 : cx;
-                (void)painter.text((tx + 3) & ~3, cy + NameTop, text, font(), p.color(Role::FaceText),
-                                   p.color(Role::Face), uint16_t(CellWidth - 4));
+                (void)painter.text((tx + 3) & ~3, cy + nameTop(), text, font(), p.color(Role::FaceText),
+                                   p.color(Role::Face), uint16_t(CellWidth - UiScale::pxColumn(4)));
         }
         return;
 }
@@ -371,7 +380,7 @@ Error PatternColors::build() {
         for (size_t i = 0; i < MaxShown; ++i) {
                 _swatches[i] = Widget::create<ColorSwatch>(_swatchRow);
                 if (_swatches[i] == nullptr) return Error::NoMem;
-                _swatches[i]->setHint(22, 22);
+                _swatches[i]->setHint(UiScale::Px{22}, UiScale::Px{22});
                 _swatches[i]->setData(i);
                 _swatches[i]->setClicked(swatchClicked, this);
                 _swatches[i]->setVisible(false);

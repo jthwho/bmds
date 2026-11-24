@@ -16,6 +16,7 @@
 #include <bmds/lineedit.h>
 #include <bmds/system.h>
 #include <bmds/utf8.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -23,7 +24,7 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t DefaultWidth = 160;
+        constexpr UiScale::PxColumn DefaultWidth{160};
         constexpr uint8_t  A = HidKey::A;
 
         constexpr uint8_t letter(char ch) {
@@ -167,7 +168,8 @@ void LineEdit::reveal() {
         if (width == 0) return; // no size yet: when it gets one (resized())
         if (cursor < _first) _first = cursor;
         // On, a character at a time, until the cursor (and a pixel for it) fits.
-        while (_first < cursor && textFont.textWidth(text.mid(_first, cursor - _first)) + 2 > width) {
+        while (_first < cursor &&
+               textFont.textWidth(text.mid(_first, cursor - _first)) + 2 * GuiStyle::unit() > width) {
                 size_t at = _first;
                 (void)Utf8::decode(text, at);
                 _first = at;
@@ -427,8 +429,9 @@ void LineEdit::paint(Painter &painter) {
         if (cursor >= line.start) {
                 const uint32_t cx = line.x + textFont.textWidth(text.mid(line.start, cursor - line.start));
                 const uint16_t y = top(at);
-                if (cx < area.right() + 1u && y < in.bottom())
-                        (void)painter.fill(Rect{uint16_t(cx > 0 ? cx - 1 : 0), y, 1, textHeight()}, fg);
+                const uint16_t u = GuiStyle::unit(); // the cursor's width
+                if (cx < area.right() + u && y < in.bottom())
+                        (void)painter.fill(Rect{uint16_t(cx >= u ? cx - u : 0), y, u, textHeight()}, fg);
         }
         return;
 }

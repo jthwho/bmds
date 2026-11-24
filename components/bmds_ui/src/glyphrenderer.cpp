@@ -173,6 +173,62 @@ uint16_t GlyphRenderer::drawCells(Span<const TextCell> cells, const BitmapFont &
         return width;
 }
 
+uint16_t GlyphRenderer::drawCellsScaled(Span<const TextCell> cells, const BitmapFont &font, unsigned factor,
+                                        unsigned firstRow, unsigned rows, uint8_t *out, size_t stride,
+                                        uint16_t maxWidth, size_t &used) {
+        if (factor <= 1 && firstRow == 0 && rows >= font.height())
+                return drawCells(cells, font, out, stride, maxWidth, used);
+        if (factor == 0) factor = 1;
+        const unsigned height = font.height() < MaxHeight ? font.height() : MaxHeight;
+        if (rows > MaxHeight) rows = MaxHeight;
+        uint8_t  styled[MaxHeight * 2];
+        uint8_t  column[MaxHeight];
+        uint32_t last = 0xffffffffu;
+        Glyph    glyph;
+        uint16_t width = 0;
+        used = 0;
+        if (out != nullptr) begin();
+        bool loaded = false;
+        for (const TextCell &cell : cells) {
+                if (cell.codepoint != last) {
+                        glyph = font.glyph(cell.codepoint);
+                        last = cell.codepoint;
+                }
+                const unsigned scaledWidth = glyph.width * factor;
+                if (width + scaledWidth > maxWidth) break;
+                if (out != nullptr) {
+                        if (!loaded || cell.fg != _fg || cell.bg != _bg) {
+                                setColors(cell.fg, cell.bg);
+                                loadColors();
+                                loaded = true;
+                        }
+                        const uint8_t *src = cell.flags == 0 ? glyph.rows : style(glyph, height, cell.flags, styled);
+                        const unsigned bytes = glyph.width / 8u;
+                        // Each 8-pixel column of the scaled glyph, the band's rows: pixel (x, y) is
+                        // the glyph's (x / factor, y / factor); bit 7 is the leftmost.
+                        for (unsigned c = 0; c < scaledWidth / 8u; ++c) {
+                                for (unsigned r = 0; r < rows; ++r) {
+                                        const unsigned sy = (firstRow + r) / factor;
+                                        uint8_t        b = 0;
+                                        if (sy < height) {
+                                                const uint8_t *row = src + sy * bytes;
+                                                for (unsigned i = 0; i < 8; ++i) {
+                                                        const unsigned sx = (c * 8 + i) / factor;
+                                                        if ((row[sx / 8] & (0x80u >> (sx % 8))) != 0)
+                                                                b |= uint8_t(0x80u >> i);
+                                                }
+                                        }
+                                        column[r] = b;
+                                }
+                                put(column, 1, rows, out + (size_t(width) + c * 8) * 3, stride);
+                        }
+                }
+                width = static_cast<uint16_t>(width + scaledWidth);
+                ++used;
+        }
+        return width;
+}
+
 uint16_t GlyphRenderer::drawText(StringView utf8, const BitmapFont &font, uint32_t fg, uint32_t bg, uint8_t *out,
                                  size_t stride, uint16_t maxWidth, size_t &used) {
         const unsigned height = font.height() < MaxHeight ? font.height() : MaxHeight;

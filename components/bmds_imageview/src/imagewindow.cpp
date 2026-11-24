@@ -21,6 +21,7 @@
 #include <bmds/inputevent.h>
 #include <bmds/painter.h>
 #include <bmds/system.h>
+#include <bmds/uiscale.h>
 
 #include "imagewindow.h"
 
@@ -100,7 +101,7 @@ void PictureView::dropRead(void *arg, Error err, StringView type, StringView dat
 }
 
 GuiSize PictureView::sizeHint() const {
-        return GuiSize{64, 64};
+        return GuiSize{UiScale::PxColumn{64}, UiScale::Px{64}};
 }
 
 void PictureView::resized() {
@@ -192,19 +193,19 @@ Error ImageWindow::build() {
                 {ToolTurn, IconId::ObjectRotateRight, "Turn", false},
         };
         for (const ToolSpec &t : Specs) {
-                const Icon *icon = t.hasIcon ? theme.find(t.icon, 16) : nullptr;
+                const Icon *icon = t.hasIcon ? theme.find(t.icon, GuiStyle::IconSize) : nullptr;
                 _toolButtons[t.tool] = _tools->addButton(icon, t.text, toolClicked, this);
                 if (t.separator) (void)_tools->addSeparator();
         }
         (void)_status->addField(0);   // the name
-        (void)_status->addField(120); // its size
-        (void)_status->addField(64);  // the zoom
-        (void)_status->addField(96);  // its place in the list
+        (void)_status->addField(UiScale::PxColumn{120}); // its size
+        (void)_status->addField(UiScale::PxColumn{64});  // the zoom
+        (void)_status->addField(UiScale::PxColumn{96});  // its place in the list
         (void)_openDialog.addFilter("Pictures", Patterns);
         (void)_openDialog.addFilter("All files", "");
         _openDialog.setFinished(opened, this);
-        setIcon(theme.find(IconId::ImageViewer, 16));
-        setLargeIcon(theme.find(IconId::ImageViewer, 32));
+        setIcon(theme.find(IconId::ImageViewer, GuiStyle::IconSize));
+        setLargeIcon(theme.find(IconId::ImageViewer, GuiStyle::LargeIconSize));
         Thread::Config tc;
         tc.name = "imageview";
         tc.stackBytes = StackBytes;

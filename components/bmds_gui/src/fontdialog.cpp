@@ -18,13 +18,14 @@
 #include <bmds/lineedit.h>
 #include <bmds/numberfield.h>
 #include <bmds/systemfonts.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
 namespace {
 
-        constexpr uint16_t ContentWidth = 560;
-        constexpr uint16_t ContentHeight = 360;
+        constexpr UiScale::PxColumn ContentWidth{560};
+        constexpr UiScale::Px       ContentHeight{360};
         constexpr char     DefaultSample[] = "The quick brown fox jumps over the lazy dog 0123";
 
         // The sizes a TrueType face is offered at.

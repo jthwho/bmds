@@ -20,6 +20,7 @@
 #include <bmds/inputevent.h>
 #include <bmds/memory.h>
 #include <bmds/screenwatch.h>
+#include <bmds/uiscale.h>
 #include <bmds/vfs.h>
 
 #include "notifyarea.h"
@@ -36,6 +37,26 @@ namespace {
         // Text and icons are drawn from a column (GuiStyle::Column pixels): @p x down to one.
         int column(int x) {
                 return x & ~int(GuiStyle::Column - 1);
+        }
+
+        // A tray icon's own pixels (TrayProtocol::IconSide square, the protocol's) at the UI scale:
+        // each pixel a square of the whole factor that fits the icon's side (devplan/uiscale.md), in
+        // a buffer kept for the panel's life (one paint at a time: the panel's loop).
+        constexpr size_t MaxScaledSide = 48; // UiScale::IconSides' largest
+        Icon             scaledOwn(const Icon &own) {
+                if (!own.isValid() || own.width == 0) return own;
+                const unsigned f = GuiStyle::IconSize / own.width;
+                if (f <= 1 || own.width * f > MaxScaledSide || own.height * f > MaxScaledSide) return own;
+                static uint32_t *scaled = nullptr;
+                if (scaled == nullptr)
+                        scaled = static_cast<uint32_t *>(
+                                Memory::alloc(MemSpace::Psram, MaxScaledSide * MaxScaledSide * sizeof(uint32_t)));
+                if (scaled == nullptr) return own;
+                const uint16_t w = uint16_t(own.width * f), h = uint16_t(own.height * f);
+                for (uint16_t y = 0; y < h; ++y)
+                        for (uint16_t x = 0; x < w; ++x)
+                                scaled[size_t(y) * w + x] = own.pixels[size_t(y / f) * own.width + x / f];
+                return Icon{w, h, scaled};
         }
 
 } // namespace
@@ -196,7 +217,7 @@ Rect NotifyArea::trayRect() const {
         if (n == 0) return Rect();
         const Rect     in = Bevel::inside(geometry(), Bevel::Style::Status);
         const uint16_t w = uint16_t(n * TrayRow::CellWidth);
-        const int      x = _parts == Parts::ClockTray ? int(in.right()) - Inset - (w - Gap) : in.x + Inset;
+        const int      x = _parts == Parts::ClockTray ? int(in.right()) - inset() - (w - gap()) : in.x + inset();
         return Rect{uint16_t(column(x)), in.y, w, in.height};
 }
 
@@ -216,7 +237,7 @@ int NotifyArea::clockX() const {
         const Rect in = Bevel::inside(geometry(), Bevel::Style::Status);
         const int  tw = int(font().textWidth(_time.view()));
         if (icons() == 0) return in.x + (int(in.width) - tw) / 2;
-        return _parts == Parts::TrayClock ? int(in.right()) - Inset - tw : in.x + Inset;
+        return _parts == Parts::TrayClock ? int(in.right()) - inset() - tw : in.x + inset();
 }
 
 int NotifyArea::iconAt(int x) const {
@@ -229,9 +250,9 @@ GuiSize NotifyArea::sizeHint() const {
         const size_t n = icons();
         uint32_t     w = 2u * Bevel::width(Bevel::Style::Status);
         if (n == 0 && !hasClock()) return GuiSize{uint16_t(w), buttonHeight()}; // an empty tray: its edge
-        w += 2u * Inset;
-        if (n != 0) w += n * TrayRow::CellWidth - Gap;
-        if (hasClock()) w += timeWidth() + (n != 0 ? Gap : 0);
+        w += 2u * inset();
+        if (n != 0) w += n * TrayRow::CellWidth - gap();
+        if (hasClock()) w += timeWidth() + (n != 0 ? gap() : 0);
         w = (w + GuiStyle::Column - 1) & ~uint32_t(GuiStyle::Column - 1);
         return GuiSize{uint16_t(w), buttonHeight()};
 }
@@ -380,7 +401,7 @@ void NotifyArea::paint(Painter &painter) {
                 if (e == nullptr) break;
                 const int   x = t.x + int(p * TrayRow::CellWidth);
                 const int   y = t.y + (t.height - GuiStyle::IconSize) / 2;
-                const Icon  own = e->pixels();
+                const Icon  own = scaledOwn(e->pixels());
                 const Icon *icon = own.isValid() ? &own : icons.find(TrayProtocol::view(e->icon), GuiStyle::IconSize);
                 if (icon == nullptr) icon = icons.find(IconId::ApplicationXExecutable, GuiStyle::IconSize);
                 if (icon != nullptr) (void)painter.image(x, y, *icon, face);
@@ -388,11 +409,12 @@ void NotifyArea::paint(Painter &painter) {
                 // be left off (devplan/vnc.md R9; ScreenSharing shows an icon for one that has none).
                 unsigned client = 0;
                 if (std::sscanf(e->reply, "tray.%u", &client) == 1 && ScreenWatch::isWatching(client)) {
-                        const int  dx = x + GuiStyle::IconSize - 7, dy = y + GuiStyle::IconSize - 7;
-                        const Rect ring[] = {{uint16_t(dx + 1), uint16_t(dy), 5, 7},
-                                             {uint16_t(dx), uint16_t(dy + 1), 7, 5}};
-                        const Rect dot[] = {{uint16_t(dx + 2), uint16_t(dy + 1), 3, 5},
-                                            {uint16_t(dx + 1), uint16_t(dy + 2), 5, 3}};
+                        const int  u = UiScale::textWhole(); // its pixels u × u
+                        const int  dx = x + GuiStyle::IconSize - 7 * u, dy = y + GuiStyle::IconSize - 7 * u;
+                        const Rect ring[] = {{uint16_t(dx + u), uint16_t(dy), uint16_t(5 * u), uint16_t(7 * u)},
+                                             {uint16_t(dx), uint16_t(dy + u), uint16_t(7 * u), uint16_t(5 * u)}};
+                        const Rect dot[] = {{uint16_t(dx + 2 * u), uint16_t(dy + u), uint16_t(3 * u), uint16_t(5 * u)},
+                                            {uint16_t(dx + u), uint16_t(dy + 2 * u), uint16_t(5 * u), uint16_t(3 * u)}};
                         (void)painter.fill(Span<const Rect>(ring, 2), 0xffffff);
                         (void)painter.fill(Span<const Rect>(dot, 2), WatchedColor);
                 }

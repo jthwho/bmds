@@ -966,6 +966,7 @@ class WindowManager {
                  *        `font/` setting changed (`SystemFonts::watch()`, from `start()`).
                  */
                 void fontsChanged();
+                void rescaleLocked(); // the UI scale's frames (devplan/uiscale.md)
 
                 /**
                  * @brief Shows window @p id's outline with its top-left corner at
@@ -1137,7 +1138,9 @@ class WindowManager {
 
         public:
                 /** @brief Bytes saved from under the pointer at most: its largest picture's area. */
-                static constexpr size_t UnderBytes = (24 + 2 * 4) * 27 * 3; // B, G, R: the starting pointer's
+                static constexpr unsigned MaxPointerScale = 3; // the pointer's pictures at most this many times
+                static constexpr size_t   UnderBytes = (24 * MaxPointerScale + 2 * 4) * 27 * MaxPointerScale *
+                                                     3; // B, G, R: the starting pointer's, scaled
 
         private:
                 void            deliverKeys();
@@ -1324,6 +1327,7 @@ class WindowManager {
                 Painter::Tools    _tools;
                 void             *_textScratch = nullptr; // TextDraw's memory (internal RAM)
                 Font              _titleFont;             // the title role's: window titles
+                uint16_t          _framePercent = 100;    // the UI scale the frames are at (rescaleLocked())
                 Font              _uiFont;                // the ui role's: menus, the switcher
                 GlyphRenderer     _renderer{GlyphRenderer::best()};
                 uint32_t          _updates[UpdateWords] = {}; // windows asking for an update, a bit by number

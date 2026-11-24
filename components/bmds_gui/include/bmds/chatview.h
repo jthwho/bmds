@@ -17,6 +17,7 @@
 #include <bmds/scrollarea.h>
 #include <bmds/string.h>
 #include <bmds/stringview.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -57,9 +58,9 @@ class ChatView : public ScrollArea {
                 /** @brief The most lines `setMaxLines()` takes. */
                 static constexpr size_t MostLines = 100000;
                 /** @brief The pixels between the left edge and the text. */
-                static constexpr uint16_t Margin = 4;
+                static constexpr UiScale::PxColumn Margin{4};
                 /** @brief The pixels between the widest gutter and the text. */
-                static constexpr uint16_t GutterGap = 8;
+                static constexpr UiScale::PxColumn GutterGap{8};
 
                 explicit ChatView(Widget *parent);
                 ~ChatView() override;

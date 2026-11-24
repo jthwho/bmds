@@ -12,6 +12,7 @@
 #include <bmds/guiwindow.h>
 #include <bmds/inputevent.h>
 #include <bmds/slider.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -19,8 +20,8 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t GrooveBreadth = 4;
-        constexpr uint16_t DefaultLength = 100;
+        constexpr UiScale::Px GrooveBreadth{4};
+        constexpr UiScale::Px DefaultLength{100};
 
 } // namespace
 

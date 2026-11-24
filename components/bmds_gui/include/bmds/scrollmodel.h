@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -32,7 +33,7 @@ BMDS_NAMESPACE_BEGIN
 class ScrollModel {
         public:
                 /** @brief The thumb's least length. */
-                static constexpr uint16_t MinThumb = 8;
+                static constexpr UiScale::Px MinThumb{8};
 
                 /** @brief A part of the bar. */
                 enum class Part : uint8_t {

@@ -15,6 +15,8 @@
 #include <bmds/string.h>
 #include <bmds/rect.h>
 #include <bmds/trayrow.h>
+#include <bmds/bevel.h>
+#include <bmds/uiscale.h>
 #include <bmds/widget.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -167,8 +169,10 @@ class NotifyArea final : public Widget {
                 bool        hasClock() const { return _parts != Parts::Tray; }
                 // The room inside the edge at either end (an icon's first column, the edge being one
                 // pixel), and between things: the icons' cells' own, and the icons and the clock.
-                static constexpr uint16_t Inset = GuiStyle::Column - 1;
-                static constexpr uint16_t Gap = TrayRow::CellWidth - GuiStyle::IconSize;
+                static uint16_t inset() { // a column past the edge (its bevel at the UI scale)
+                        return uint16_t(GuiStyle::Column * UiScale::textWhole() - Bevel::width(Bevel::Style::Status));
+                }
+                static uint16_t gap() { return uint16_t(TrayRow::CellWidth - GuiStyle::IconSize); } // at the UI scale
                 size_t                    icons() const { return hasTray() ? _tray.row().shownCount() : 0; }
                 Rect                      trayRect() const;    // the icons' cells (a gap after the last), in the window
                 Rect                      clockRect() const;   // the clock's part, in the window

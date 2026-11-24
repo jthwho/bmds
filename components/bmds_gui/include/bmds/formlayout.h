@@ -14,6 +14,7 @@
 #include <bmds/scrollview.h>
 #include <bmds/widget.h>
 #include <bmds/windowpalette.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -66,7 +67,7 @@ class TextBlock : public Widget {
 class FormSection : public Widget {
         public:
                 static constexpr size_t   MaxText = 63;
-                static constexpr uint16_t Above = 8; ///< Room above the title, from the rows before.
+                static constexpr UiScale::Px Above{8}; ///< Room above the title, from the rows before.
 
                 FormSection(Widget *parent, StringView title);
 
@@ -97,8 +98,8 @@ class FormSection : public Widget {
  */
 class FormRow : public Widget {
         public:
-                static constexpr uint16_t Gap = 8;     ///< The label column to the field.
-                static constexpr uint16_t HelpGap = 2; ///< The field to its help.
+                static constexpr UiScale::PxColumn Gap{8};     ///< The label column to the field.
+                static constexpr UiScale::Px       HelpGap{2}; ///< The field to its help.
 
                 FormRow(Widget *parent, StringView label, StringView help);
                 ~FormRow() override;

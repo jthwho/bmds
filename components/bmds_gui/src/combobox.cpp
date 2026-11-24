@@ -18,6 +18,7 @@
 #include <bmds/inputevent.h>
 #include <bmds/memory.h>
 #include <bmds/menu.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -26,7 +27,7 @@ namespace {
         using Role = WindowPalette::Role;
 
         constexpr uint8_t  F4 = HidKey::F1 + 3;
-        constexpr uint16_t TextPad = 4;
+        constexpr UiScale::PxColumn TextPad{4};
 
 } // namespace
 
@@ -89,14 +90,15 @@ GuiSize ComboBox::sizeHint() const {
                 if (w > widest) widest = w;
         }
         const uint32_t width = 2u * Bevel::width(Bevel::Style::Field) + TextPad + widest + TextPad + ArrowWidth;
-        return GuiSize{uint16_t(((width < 64 ? 64 : width) + 3u) & ~3u), buttonHeight()};
+        const uint32_t least = uint32_t(UiScale::pxColumn(64));
+        return GuiSize{uint16_t(((width < least ? least : width) + 3u) & ~3u), buttonHeight()};
 }
 
 void ComboBox::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
         const Rect          &g = geometry();
         (void)painter.fill(g, p.color(Role::Face));
-        if (g.width < 2 * ArrowWidth || g.height < 8) return;
+        if (g.width < 2 * ArrowWidth || g.height < UiScale::px(8)) return;
         drawBevel(painter, g, Bevel::Style::Field);
         const Rect in = Bevel::inside(g, Bevel::Style::Field);
         // The arrow's button at the right, inside the field.
@@ -111,12 +113,13 @@ void ComboBox::paint(Painter &painter) {
         const uint32_t bg = p.color(focused ? Role::Highlight : Role::FaceHighlight);
         const uint32_t fg = p.color(!isEnabled() ? Role::DisabledText : focused ? Role::HighlightText : Role::FaceText);
         (void)painter.fill(field, p.color(Role::FaceHighlight));
-        if (focused && field.width > 2 && field.height > 2)
-                (void)painter.fill(Rect{uint16_t(field.x + 1), uint16_t(field.y + 1), uint16_t(field.width - 2),
-                                        uint16_t(field.height - 2)},
+        const uint16_t u = GuiStyle::unit();
+        if (focused && field.width > 2 * u && field.height > 2 * u)
+                (void)painter.fill(Rect{uint16_t(field.x + u), uint16_t(field.y + u), uint16_t(field.width - 2 * u),
+                                        uint16_t(field.height - 2 * u)},
                                    bg);
         const int x = (field.x + TextPad + 3) & ~3;
-        const int room = int(field.right()) - x - 2;
+        const int room = int(field.right()) - x - UiScale::px(2);
         if (_current >= 0 && room > 0)
                 (void)painter.text(x, field.y + (field.height - textHeight()) / 2, StringView(_items[_current].text),
                                    font(), fg, bg, uint16_t(room));

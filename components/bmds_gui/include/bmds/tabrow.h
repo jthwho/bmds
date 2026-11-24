@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <bmds/config.h>
 #include <bmds/span.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -31,19 +32,19 @@ BMDS_NAMESPACE_BEGIN
 namespace TabRow {
 
         /** @brief A tab's text from its edges. */
-        inline constexpr uint16_t Pad = 8;
+        inline constexpr UiScale::PxColumn Pad{8};
 
         /** @brief A badge's pill (devplan/tabs.md §2): from the title, and its text from its edges. */
-        inline constexpr uint16_t BadgeGap = 4;
-        inline constexpr uint16_t BadgePad = 4;
+        inline constexpr UiScale::PxColumn BadgeGap{4};
+        inline constexpr UiScale::PxColumn BadgePad{4};
 
         /** @brief A close button: its square, from what is before it, and from the tab's right edge. */
-        inline constexpr uint16_t CloseSize = 12;
-        inline constexpr uint16_t CloseGap = 4;
-        inline constexpr uint16_t CloseMargin = 4;
+        inline constexpr UiScale::PxText   CloseSize{12};
+        inline constexpr UiScale::PxColumn CloseGap{4};
+        inline constexpr UiScale::PxColumn CloseMargin{4};
 
         /** @brief Each of a scrolling row's three buttons (back, forward, the list of tabs). */
-        inline constexpr uint16_t ButtonWidth = 16;
+        inline constexpr UiScale::PxColumn ButtonWidth{16};
 
         /** @brief A tab's parts, from its left edge: its width, and where its badge and close button go. */
         struct Parts {

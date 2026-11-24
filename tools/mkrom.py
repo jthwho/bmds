@@ -82,7 +82,7 @@ LINK_COOKIE = b"!<symlink>"
 
 ICON_HEADER = 48
 ICON_ROW = 24
-ICON_SIDES = [16, 32]
+ICON_SIDES = [16, 24, 32, 48]  # the UI scale picks among them (devplan/uiscale.md); IconPack::MaxSizes
 MAX_SIZES = 4
 MAX_ICON_NAME = 63
 

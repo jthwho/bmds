@@ -98,9 +98,10 @@ namespace {
                                                 window->setCentral(view);
                                                 window->setFocusWidget(view);
                                                 // Its own icons (built in), on its title bar and in Alt+Tab.
-                                                const Icon *icon = icons.program("/bin/patchbay", 16);
+                                                const Icon *icon = icons.program("/bin/patchbay", GuiStyle::IconSize);
                                                 if (icon != nullptr) window->setIcon(icon);
-                                                const Icon *large = icons.program("/bin/patchbay", 32);
+                                                const Icon *large =
+                                                        icons.program("/bin/patchbay", GuiStyle::LargeIconSize);
                                                 if (large != nullptr) window->setLargeIcon(large);
                                                 window->setClosed(windowClosed, app);
                                                 err = window->show();

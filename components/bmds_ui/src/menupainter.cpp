@@ -87,13 +87,14 @@ void drawMenu(Painter &painter, const MenuLayout &layout, Span<const MenuLayout:
                 if ((flags & MenuLayout::Checked) != 0) {
                         mark.codepoint = IconGlyph::Check;
                         (void)painter.cells(MenuLayout::IconX, iy, Span<const TextCell>(&mark, 1), Fonts::icons16,
-                                            MenuLayout::IconSize);
+                                            unsigned(UiScale::textWhole()), MenuLayout::IconSize);
                 }
                 if ((flags & MenuLayout::Submenu) != 0) {
                         // The arrow's picture is in its glyph's middle columns.
                         mark.codepoint = IconGlyph::Submenu;
-                        (void)painter.cells(static_cast<uint16_t>(layout.arrowX() - 4), iy,
-                                            Span<const TextCell>(&mark, 1), Fonts::icons16, MenuLayout::IconSize);
+                        const unsigned u = unsigned(UiScale::textWhole());
+                        (void)painter.cells(static_cast<uint16_t>(layout.arrowX() - 4 * u), iy,
+                                            Span<const TextCell>(&mark, 1), Fonts::icons16, u, uint16_t(16 * u));
                 }
         }
         return;

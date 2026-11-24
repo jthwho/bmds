@@ -19,6 +19,7 @@
 #include <bmds/memory.h>
 #include <bmds/menulayout.h>
 #include <bmds/vfs.h>
+#include <bmds/uiscale.h>
 
 #include "folderwindow.h"
 #include "propertiesdialog.h"
@@ -30,7 +31,7 @@ namespace {
         constexpr size_t     FillBatch = 64;    // entries read a turn (FB12)
         constexpr size_t     IdentifyBatch = 4; // files identified by their contents a turn (512 bytes each)
         constexpr size_t     MaxName = 255;     // a name's bytes (FAT's long names)
-        constexpr uint16_t   TreeWidth = 200;   // the folder tree's, unless remembered
+        constexpr UiScale::PxColumn TreeWidth{200};    // the folder tree's, unless remembered
         constexpr StringView HomePath("/home");
         constexpr StringView DesktopPath("/home/Desktop");
 
@@ -160,15 +161,15 @@ Error FolderWindow::build() {
         _tree->setChanged(treeChosen, this);
         _tree->setRowsChanged(treeRowsChanged, this);
         (void)_tree->addRoot("/");
-        _split->setLeast(80, 160);
+        _split->setLeast(UiScale::PxColumn{80}, UiScale::PxColumn{160});
         _split->setPosition(TreeWidth);
         _split->setWidgets(_tree, right);
 
         _status = Widget::create<StatusBar>(column);
         if (_status == nullptr) return Error::NoMem;
         (void)_status->addField(0);
-        (void)_status->addField(220);
-        (void)_status->addField(140);
+        (void)_status->addField(UiScale::PxColumn{220});
+        (void)_status->addField(UiScale::PxColumn{140});
         setIcons();
         column->relayout();
         _tree->expand(0);
@@ -181,7 +182,7 @@ void FolderWindow::markNetworkMounts() {
         _tree->clearPathIcons();
         Vfs::MountInfo mounts[Vfs::MaxMounts];
         const size_t   n = Vfs::listMounts(Span<Vfs::MountInfo>(mounts));
-        const Icon    *remote = _host.fileIcons().named(IconId::FolderRemote, 16);
+        const Icon    *remote = _host.fileIcons().named(IconId::FolderRemote, GuiStyle::IconSize);
         for (size_t i = 0; i < n && remote != nullptr; ++i)
                 if (mounts[i].network) (void)_tree->setPathIcon(StringView(mounts[i].path), remote);
         return;
@@ -190,17 +191,21 @@ void FolderWindow::markNetworkMounts() {
 // The window's and the tree's icons (again after a new theme: the old ones are gone).
 void FolderWindow::setIcons() {
         FileIcons  &icons = _host.fileIcons();
-        const Icon *folder = icons.named(IconId::Folder, 16);
-        _tree->setIcons(icons.named(IconId::DriveHarddisk, 16), folder, icons.named(IconId::FolderOpen, 16));
+        const Icon *folder = icons.named(IconId::Folder, GuiStyle::IconSize);
+        _tree->setIcons(icons.named(IconId::DriveHarddisk, GuiStyle::IconSize), folder,
+                        icons.named(IconId::FolderOpen, GuiStyle::IconSize));
         // The trash's own (full or empty), else a folder; the tree's /trash too.
         const IconId trash = icons.isTrashFull() ? IconId::UserTrashFull : IconId::UserTrash;
-        _tree->setChildIcon(Vfs::TrashPath.mid(1), icons.named(trash, 16));
+        _tree->setChildIcon(Vfs::TrashPath.mid(1), icons.named(trash, GuiStyle::IconSize));
         markNetworkMounts();
         const IconId own = isTrash() ? trash : IconId::Folder;
-        setIcon(icons.named(own, 16) != nullptr ? icons.named(own, 16) : folder);
-        setLargeIcon(icons.named(own, 32) != nullptr ? icons.named(own, 32) : icons.named(IconId::Folder, 32));
+        setIcon(icons.named(own, GuiStyle::IconSize) != nullptr ? icons.named(own, GuiStyle::IconSize) : folder);
+        setLargeIcon(icons.named(own, GuiStyle::LargeIconSize) != nullptr
+                             ? icons.named(own, GuiStyle::LargeIconSize)
+                             : icons.named(IconId::Folder, GuiStyle::LargeIconSize));
         for (size_t i = 0; i < sizeof(_toolButtons) / sizeof(_toolButtons[0]); ++i)
-                if (_toolButtons[i] != nullptr) _toolButtons[i]->setIcon(icons.named(_toolIcons[i], 16));
+                if (_toolButtons[i] != nullptr)
+                        _toolButtons[i]->setIcon(icons.named(_toolIcons[i], GuiStyle::IconSize));
         return;
 }
 
@@ -1279,7 +1284,7 @@ void FolderMenus::fill(Menu &menu, FolderWindow &w) {
         };
         // Items' icons, the theme's (made again at each showing: a new theme drops the old ones').
         const auto icon = [this](IconId id) {
-                return _app.icons().find(id, 16);
+                return _app.icons().find(id, GuiStyle::IconSize);
         };
         // The submenus first: they show as they are.
         _new.clear();

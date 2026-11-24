@@ -21,6 +21,7 @@
 #include <bmds/sampleformat.h>
 #include <bmds/vfs.h>
 #include <bmds/windowstack.h>
+#include <bmds/uiscale.h>
 
 #include "m3u.h"
 
@@ -314,7 +315,7 @@ Error PlayerWindow::build() {
         _list->setActivated(activated, this);
         _list->setChanged(selectionChanged, this);
         (void)_status->addField(0);
-        (void)_status->addField(200);
+        (void)_status->addField(UiScale::PxColumn{200});
 
         for (FileDialog *d : {&_openDialog, &_addDialog}) {
                 (void)d->addFilter("Media files", MediaPatterns);
@@ -336,11 +337,11 @@ Error PlayerWindow::build() {
         _saveDialog.setFinished(saveChosen, this);
 
         IconTheme &theme = application().icons();
-        _playIcon = theme.find(IconId::MediaPlaybackStart, 16);
-        _pauseIcon = theme.find(IconId::MediaPlaybackPause, 16);
-        _errorIcon = theme.find(IconId::DialogError, 16);
-        setIcon(theme.find(IconId::MultimediaPlayer, 16));
-        setLargeIcon(theme.find(IconId::MultimediaPlayer, 32));
+        _playIcon = theme.find(IconId::MediaPlaybackStart, GuiStyle::IconSize);
+        _pauseIcon = theme.find(IconId::MediaPlaybackPause, GuiStyle::IconSize);
+        _errorIcon = theme.find(IconId::DialogError, GuiStyle::IconSize);
+        setIcon(theme.find(IconId::MultimediaPlayer, GuiStyle::IconSize));
+        setLargeIcon(theme.find(IconId::MultimediaPlayer, GuiStyle::LargeIconSize));
 
         // In the tray while it runs (devplan/mediaplayer.md §6i).
         _tray.setIcon("multimedia-player");
@@ -360,46 +361,53 @@ Error PlayerWindow::build() {
 
 Error PlayerWindow::buildMenus() {
         IconTheme &theme = application().icons();
-        Error      err = _fileMenu.addItem("&Open...", ChooseOpen, 0, "Ctrl+O", theme.find(IconId::DocumentOpen, 16));
+        Error      err = _fileMenu.addItem("&Open...", ChooseOpen, 0, "Ctrl+O",
+                                           theme.find(IconId::DocumentOpen, GuiStyle::IconSize));
         if (err.isOk())
                 err = _fileMenu.addItem("&Add Files...", ChooseAddFiles, 0, StringView(),
-                                        theme.find(IconId::ListAdd, 16));
+                                        theme.find(IconId::ListAdd, GuiStyle::IconSize));
         if (err.isOk())
                 err = _fileMenu.addItem("Add &Folder...", ChooseAddFolder, 0, StringView(),
-                                        theme.find(IconId::FolderMusic, 16));
+                                        theme.find(IconId::FolderMusic, GuiStyle::IconSize));
         if (err.isOk()) err = _fileMenu.addSeparator();
         if (err.isOk()) err = _fileMenu.addItem("Open &Playlist...", ChooseOpenPlaylist);
         if (err.isOk())
                 err = _fileMenu.addItem("&Save Playlist As...", ChooseSavePlaylist, 0, StringView(),
-                                        theme.find(IconId::DocumentSaveAs, 16));
+                                        theme.find(IconId::DocumentSaveAs, GuiStyle::IconSize));
         if (err.isOk()) err = _fileMenu.addSeparator();
         if (err.isOk())
-                err = _fileMenu.addItem("&Close", ChooseClose, 0, "Ctrl+W", theme.find(IconId::WindowClose, 16));
-        if (err.isOk()) err = _fileMenu.addItem("&Quit", ChooseQuit, 0, "Ctrl+Q", theme.find(IconId::SystemLogOut, 16));
+                err = _fileMenu.addItem("&Close", ChooseClose, 0, "Ctrl+W",
+                                        theme.find(IconId::WindowClose, GuiStyle::IconSize));
+        if (err.isOk())
+                err = _fileMenu.addItem("&Quit", ChooseQuit, 0, "Ctrl+Q",
+                                        theme.find(IconId::SystemLogOut, GuiStyle::IconSize));
         if (err.isOk()) err = _repeatMenu.addItem("&Off", ChooseRepeatOff, MenuLayout::Checked);
         if (err.isOk()) err = _repeatMenu.addItem("&All", ChooseRepeatAll);
         if (err.isOk()) err = _repeatMenu.addItem("&One", ChooseRepeatOne);
         if (err.isOk()) err = fillPlaybackMenu();
         if (err.isOk())
-                err = _helpMenu.addItem("&About", ChooseAbout, 0, StringView(), theme.find(IconId::HelpAbout, 16));
+                err = _helpMenu.addItem("&About", ChooseAbout, 0, StringView(),
+                                        theme.find(IconId::HelpAbout, GuiStyle::IconSize));
         // The tray icon's.
         if (err.isOk())
                 err = _trayMenu.addItem("&Play/Pause", ChoosePlayPause, 0, StringView(),
-                                        theme.find(IconId::MediaPlaybackStart, 16));
+                                        theme.find(IconId::MediaPlaybackStart, GuiStyle::IconSize));
         if (err.isOk())
                 err = _trayMenu.addItem("&Stop", ChooseStop, 0, StringView(),
-                                        theme.find(IconId::MediaPlaybackStop, 16));
+                                        theme.find(IconId::MediaPlaybackStop, GuiStyle::IconSize));
         if (err.isOk())
                 err = _trayMenu.addItem("Pre&vious", ChoosePrevious, 0, StringView(),
-                                        theme.find(IconId::MediaSkipBackward, 16));
+                                        theme.find(IconId::MediaSkipBackward, GuiStyle::IconSize));
         if (err.isOk())
-                err = _trayMenu.addItem("&Next", ChooseNext, 0, StringView(), theme.find(IconId::MediaSkipForward, 16));
+                err = _trayMenu.addItem("&Next", ChooseNext, 0, StringView(),
+                                        theme.find(IconId::MediaSkipForward, GuiStyle::IconSize));
         if (err.isOk()) err = _trayMenu.addSeparator();
         if (err.isOk())
                 err = _trayMenu.addItem("Show P&layer", ChooseShow, 0, StringView(),
-                                        theme.find(IconId::MultimediaPlayer, 16));
+                                        theme.find(IconId::MultimediaPlayer, GuiStyle::IconSize));
         if (err.isOk())
-                err = _trayMenu.addItem("&Quit", ChooseQuit, 0, StringView(), theme.find(IconId::SystemLogOut, 16));
+                err = _trayMenu.addItem("&Quit", ChooseQuit, 0, StringView(),
+                                        theme.find(IconId::SystemLogOut, GuiStyle::IconSize));
         for (Menu *m : {&_fileMenu, &_playbackMenu, &_repeatMenu, &_helpMenu, &_trayMenu})
                 m->setTriggered(chosen, this);
         return err;
@@ -409,26 +417,27 @@ Error PlayerWindow::buildMenus() {
 Error PlayerWindow::fillPlaybackMenu() {
         IconTheme &theme = application().icons();
         Error      err = _playbackMenu.addItem("&Play/Pause", ChoosePlayPause, 0, "Space",
-                                               theme.find(IconId::MediaPlaybackStart, 16));
+                                               theme.find(IconId::MediaPlaybackStart, GuiStyle::IconSize));
         if (err.isOk())
                 err = _playbackMenu.addItem("&Stop", ChooseStop, 0, StringView(),
-                                            theme.find(IconId::MediaPlaybackStop, 16));
+                                            theme.find(IconId::MediaPlaybackStop, GuiStyle::IconSize));
         if (err.isOk())
                 err = _playbackMenu.addItem("Pre&vious", ChoosePrevious, 0, "Ctrl+Left",
-                                            theme.find(IconId::MediaSkipBackward, 16));
+                                            theme.find(IconId::MediaSkipBackward, GuiStyle::IconSize));
         if (err.isOk())
                 err = _playbackMenu.addItem("&Next", ChooseNext, 0, "Ctrl+Right",
-                                            theme.find(IconId::MediaSkipForward, 16));
+                                            theme.find(IconId::MediaSkipForward, GuiStyle::IconSize));
         if (err.isOk()) err = _playbackMenu.addSeparator();
         if (err.isOk())
                 err = _playbackMenu.addItem("&Back 5 s", ChooseBack, 0, "Left",
-                                            theme.find(IconId::MediaSeekBackward, 16));
+                                            theme.find(IconId::MediaSeekBackward, GuiStyle::IconSize));
         if (err.isOk())
                 err = _playbackMenu.addItem("&Forward 5 s", ChooseForward, 0, "Right",
-                                            theme.find(IconId::MediaSeekForward, 16));
+                                            theme.find(IconId::MediaSeekForward, GuiStyle::IconSize));
         if (err.isOk()) err = _playbackMenu.addSeparator();
         if (err.isOk())
-                err = _playbackMenu.addSubmenu("&Repeat", _repeatMenu, theme.find(IconId::MediaPlaylistRepeat, 16));
+                err = _playbackMenu.addSubmenu("&Repeat", _repeatMenu,
+                                               theme.find(IconId::MediaPlaylistRepeat, GuiStyle::IconSize));
         if (err.isOk())
                 err = _playbackMenu.addItem("S&huffle", ChooseShuffle,
                                             _playlist.isShuffled() ? MenuLayout::Checked : 0);
@@ -485,7 +494,7 @@ Error PlayerWindow::buildControls(BoxLayout *column) {
                 }
                 auto *button = Widget::create<IconButton>(transport, b.tip);
                 if (button == nullptr) return Error::NoMem;
-                button->setIcon(theme.find(b.icon, 16));
+                button->setIcon(theme.find(b.icon, GuiStyle::IconSize));
                 button->setData(b.which);
                 button->setClicked(transportClicked, this);
                 if (b.which == TransportPlay) _playButton = button;
@@ -790,8 +799,9 @@ void PlayerWindow::showRepeat() {
         (void)_repeatMenu.addItem("&All", ChooseRepeatAll, repeat == Playlist::Repeat::All ? MenuLayout::Checked : 0);
         (void)_repeatMenu.addItem("&One", ChooseRepeatOne, repeat == Playlist::Repeat::One ? MenuLayout::Checked : 0);
         IconTheme &theme = application().icons();
-        _repeatButton->setIcon(theme.find(
-                repeat == Playlist::Repeat::One ? IconId::MediaPlaylistRepeatSong : IconId::MediaPlaylistRepeat, 16));
+        _repeatButton->setIcon(theme.find(repeat == Playlist::Repeat::One ? IconId::MediaPlaylistRepeatSong
+                                                                          : IconId::MediaPlaylistRepeat,
+                                          GuiStyle::IconSize));
         _repeatButton->setChecked(repeat != Playlist::Repeat::Off);
         return;
 }
@@ -1003,7 +1013,7 @@ void PlayerWindow::showVolume() {
                            : db <= LowDb  ? IconId::AudioVolumeLow
                            : db <= HighDb ? IconId::AudioVolumeMedium
                                           : IconId::AudioVolumeHigh;
-        _muteButton->setIcon(application().icons().find(id, 16));
+        _muteButton->setIcon(application().icons().find(id, GuiStyle::IconSize));
         _muteButton->setChecked(_muted);
         static_cast<VolumeSlider *>(_volume)->setTip(db, _muted);
         application().toolTipChanged(_volume);
@@ -1318,8 +1328,8 @@ void PlayerWindow::showTrack(const TrackText *t) {
 
 void PlayerWindow::showMode() {
         IconTheme &theme = application().icons();
-        _playButton->setIcon(
-                theme.find(_mode == Mode::Playing ? IconId::MediaPlaybackPause : IconId::MediaPlaybackStart, 16));
+        _playButton->setIcon(theme.find(
+                _mode == Mode::Playing ? IconId::MediaPlaybackPause : IconId::MediaPlaybackStart, GuiStyle::IconSize));
         if (_messageTimer < 0)
                 _status->setText(0, _mode == Mode::Playing  ? StringView("Playing")
                                     : _mode == Mode::Paused ? StringView("Paused")

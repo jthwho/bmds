@@ -150,9 +150,9 @@ namespace {
         // The timings: 80 MHz from the 240 MHz PLL (M5Stack's: 70 for the ST712x in esp-bsp, 80 in
         // its later drivers and M5GFX), the porches the vendors'. Portrait, as the glass is.
         constexpr VideoTiming timing(uint16_t hSync, uint16_t hBack, uint16_t hFront, uint16_t vSync, uint16_t vBack,
-                                     uint16_t vFront) {
+                                     uint16_t vFront, uint32_t pixelKhz = 80'000) {
                 VideoTiming t;
-                t.pixelKhz = 80'000;
+                t.pixelKhz = pixelKhz;
                 t.hActive = 720;
                 t.hSync = hSync;
                 t.hBack = hBack;
@@ -164,10 +164,14 @@ namespace {
                 return t;
         }
 
+        // The Tab5's three are 5-inch 16:9 glass: ~62 × 111 mm active (from the diagonal; their data
+        // sheets would say exactly), ~294 pixels an inch.
         constexpr DsiPanelModel Models[] = {
-                {"ILI9881C", timing(40, 144, 40, 4, 20, 108), Ili9881cInit, sizeof(Ili9881cInit), 0, false},
-                {"ST7123", timing(2, 40, 40, 2, 8, 220), St7123Init, sizeof(St7123Init), 0, false},
-                {"ST7121", timing(2, 40, 40, 20, 24, 220), St7121Init, sizeof(St7121Init), 5, true},
+                {"ILI9881C", timing(40, 144, 40, 4, 20, 108), Ili9881cInit, sizeof(Ili9881cInit), 0, false, 62, 111},
+                {"ST7123", timing(2, 40, 40, 2, 8, 220), St7123Init, sizeof(St7123Init), 0, false, 62, 111},
+                // ST7121 at 80 MHz, 64.6 Hz. Tried 60 MHz (48.5 Hz, a quarter less PSRAM for the scan,
+                // against tab5.md step 18's underruns): the panel flickered (2026-11-24).
+                {"ST7121", timing(2, 40, 40, 20, 24, 220), St7121Init, sizeof(St7121Init), 5, true, 62, 111},
         };
         static_assert(sizeof(Models) / sizeof(Models[0]) == size_t(BoardPanel::St7121) + 1, "a model a panel");
 

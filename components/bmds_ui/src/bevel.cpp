@@ -7,6 +7,7 @@
  */
 
 #include <bmds/bevel.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -54,7 +55,8 @@ namespace {
 } // namespace
 
 uint16_t Bevel::width(Style style) {
-        return static_cast<uint16_t>(lookOf(style).count);
+        // Each ring as thick as the UI scale's text factor (devplan/uiscale.md): 1 at 100 %.
+        return static_cast<uint16_t>(lookOf(style).count * unsigned(UiScale::textWhole()));
 }
 
 Rect Bevel::inside(const Rect &rect, Style style) {
@@ -65,21 +67,26 @@ Rect Bevel::inside(const Rect &rect, Style style) {
 }
 
 size_t Bevel::edges(const Rect &rect, Style style, Edge (&out)[MaxEdges]) {
-        const Look look = lookOf(style);
-        size_t     n = 0;
-        Rect       r = rect;
+        const Look     look = lookOf(style);
+        const uint16_t t = uint16_t(UiScale::textWhole()); // a ring's thickness (devplan/uiscale.md)
+        size_t         n = 0;
+        Rect           r = rect;
         for (size_t i = 0; i < look.count && !r.isEmpty(); ++i) {
                 const Ring &ring = look.rings[i];
-                const auto  right = static_cast<uint16_t>(r.right() - 1);
-                const auto  bottom = static_cast<uint16_t>(r.bottom() - 1);
-                // The shaded side owns the corners it meets: bottom row whole, right column above it.
-                out[n++] = Edge{Rect{r.x, bottom, r.width, 1}, ring.shaded};
-                if (r.height > 1) out[n++] = Edge{Rect{right, r.y, 1, uint16_t(r.height - 1)}, ring.shaded};
-                if (r.width > 1 && r.height > 1) out[n++] = Edge{Rect{r.x, r.y, uint16_t(r.width - 1), 1}, ring.lit};
-                if (r.width > 1 && r.height > 2)
-                        out[n++] = Edge{Rect{r.x, uint16_t(r.y + 1), 1, uint16_t(r.height - 2)}, ring.lit};
-                if (r.width <= 2 || r.height <= 2) break;
-                r = Rect{uint16_t(r.x + 1), uint16_t(r.y + 1), uint16_t(r.width - 2), uint16_t(r.height - 2)};
+                if (r.width <= t || r.height <= t) { // too small for a ring this thick: filled
+                        out[n++] = Edge{r, ring.shaded};
+                        break;
+                }
+                const auto right = static_cast<uint16_t>(r.right() - t);
+                const auto bottom = static_cast<uint16_t>(r.bottom() - t);
+                // The shaded side owns the corners it meets: bottom rows whole, right columns above them.
+                out[n++] = Edge{Rect{r.x, bottom, r.width, t}, ring.shaded};
+                out[n++] = Edge{Rect{right, r.y, t, uint16_t(r.height - t)}, ring.shaded};
+                out[n++] = Edge{Rect{r.x, r.y, uint16_t(r.width - t), t}, ring.lit};
+                if (r.height > 2 * t)
+                        out[n++] = Edge{Rect{r.x, uint16_t(r.y + t), t, uint16_t(r.height - 2 * t)}, ring.lit};
+                if (r.width <= 2 * t || r.height <= 2 * t) break;
+                r = Rect{uint16_t(r.x + t), uint16_t(r.y + t), uint16_t(r.width - 2 * t), uint16_t(r.height - 2 * t)};
         }
         return n;
 }

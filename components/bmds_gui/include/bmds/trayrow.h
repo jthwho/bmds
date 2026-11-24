@@ -16,6 +16,7 @@
 #include <bmds/list.h>
 #include <bmds/stringview.h>
 #include <bmds/trayprotocol.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -34,7 +35,7 @@ class TrayRow {
                 static constexpr size_t MaxIcons = 16;
 
                 /** @brief A cell's width: a 16-pixel icon and the 4 pixels to the next. */
-                static constexpr uint16_t CellWidth = 20;
+                static constexpr UiScale::PxColumn CellWidth{20};
 
                 /** @brief An icon. */
                 struct Entry {

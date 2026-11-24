@@ -16,6 +16,7 @@
 #include <bmds/string.h>
 #include <bmds/sysconf.h>
 #include <bmds/systemfonts.h>
+#include <bmds/uiscale.h>
 #include <bmds/vfs.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -142,6 +143,27 @@ namespace {
                 return Error::Ok;
         }
 
+        // @p name at the UI scale (devplan/uiscale.md): a settings' size is logical pixels. A bitmap
+        // family's (unscii) at the whole factor nearest the scale, its own height for none given; a
+        // TrueType one's rounded.
+        FontName scaled(const FontLibrary &lib, FontName name) {
+                const uint16_t percent = UiScale::percent();
+                if (percent == UiScale::MinPercent) return name;
+                uint16_t bitmap = 0;
+                for (size_t i = 0; i < lib.faceCount() && bitmap == 0; ++i) {
+                        const FontLibrary::FaceInfo f = lib.face(i);
+                        if (f.bitmapSize != 0 && f.family.equalsIgnoreCase(name.familyName())) bitmap = f.bitmapSize;
+                }
+                int size = 0;
+                if (bitmap != 0) {
+                        size = (name.size != 0 ? name.size : bitmap) * UiScale::textWhole(percent);
+                } else {
+                        size = UiScale::px(name.size != 0 ? name.size : FontLibrary::DefaultSize, percent);
+                }
+                name.size = uint16_t(size > FontName::MaxSize ? FontName::MaxSize : size);
+                return name;
+        }
+
         // The roles, the fallback faces, smoothing and the budget, as the settings say.
         void apply() {
                 FontLibrary &lib = *fontLibrary;
@@ -157,7 +179,8 @@ namespace {
                         value.clear();
                         if (SysConf::get(r.key, value).isError()) continue;
                         auto [name, err] = FontName::parse(value.view());
-                        if (err.isOk() && name.role == FontName::Role::None) (void)lib.setRole(r.role, name);
+                        if (err.isOk() && name.role == FontName::Role::None)
+                                (void)lib.setRole(r.role, scaled(lib, name));
                 }
                 value.clear();
                 if (SysConf::get("font/fallback", value).isOk()) lib.setFallback(value.view());
@@ -207,6 +230,19 @@ namespace {
                 return;
         }
 
+        // The UI scale changed: the roles again at it, and the watchers told (they re-lay out).
+        void scaleChanged(void *, uint16_t) {
+                if (!ready.load(std::memory_order_acquire)) return;
+                {
+                        Mutex::Locker lock(initLock(), WaitForever);
+                        apply();
+                }
+                Mutex::Locker lock(watchLock(), WaitForever);
+                for (const Watcher &w : watchers)
+                        if (w.notify != nullptr) w.notify(w.arg);
+                return;
+        }
+
         void ensure() {
                 if (ready.load(std::memory_order_acquire)) return;
                 Mutex::Locker lock(initLock(), WaitForever);
@@ -223,6 +259,8 @@ namespace {
                 watcher.create();
                 if (Error err = watcher->start("font", changed, nullptr); err.isError())
                         bmdsWarn("fonts: settings not followed: %s", err.desc());
+                if (Error err = UiScale::addListener(scaleChanged, nullptr); err.isError())
+                        bmdsWarn("fonts: the UI scale not followed: %s", err.desc());
                 ready.store(true, std::memory_order_release);
                 return;
         }

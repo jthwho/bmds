@@ -462,7 +462,10 @@ class Surface {
                 bool           isQuarterTurned() const { return _turn == Turn::Cw90 || _turn == Turn::Ccw90; }
                 uint16_t       scanWidth() const { return isQuarterTurned() ? shownHeight() : _width; }
                 uint16_t       scanHeight() const { return isQuarterTurned() ? _width : shownHeight(); }
-                size_t         scanStride() const { return size_t(scanWidth()) * BytesPerPixel; }
+                // Turned, the scan buffers are RGB565 (devplan/tab5.md step 18: a third less for the scan
+                // to read and the PPA to write), and the link carries them so to the panel.
+                size_t scanBytesPerPixel() const { return _turn != Turn::None ? 2 : BytesPerPixel; }
+                size_t scanStride() const { return size_t(scanWidth()) * scanBytesPerPixel(); }
                 // A present waits to be swapped in, and no hold keeps it waiting.
                 [[gnu::always_inline]] bool swapDueFromIsr() const {
                         return _asked.load(std::memory_order_acquire) &&

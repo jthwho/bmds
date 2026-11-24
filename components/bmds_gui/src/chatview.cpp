@@ -149,7 +149,7 @@ void ChatView::openFonts() {
         _baseline = static_cast<uint16_t>(ascent);
         _rowHeight = static_cast<uint16_t>(ascent + below > 0 ? ascent + below : 16);
         for (size_t i = 0; i < 8; ++i) _fontTop[i] = static_cast<int16_t>(ascent - _fonts[i].metrics().ascent);
-        setLineSteps(16, _rowHeight);
+        setLineSteps(uint16_t(UiScale::px(16)), _rowHeight);
         return;
 }
 
@@ -263,7 +263,7 @@ void ChatView::resized() {
 }
 
 GuiSize ChatView::sizeHint() const {
-        return GuiSize{400, static_cast<uint16_t>(_rowHeight * 10)};
+        return GuiSize{uint16_t(UiScale::pxColumn(400)), static_cast<uint16_t>(_rowHeight * 10)};
 }
 
 // ---- The lines

@@ -14,6 +14,7 @@
 #include <bmds/lineeditmodel.h>
 #include <bmds/stringview.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -61,7 +62,7 @@ class LineEdit : public Widget {
                 static constexpr size_t MaxLines = 16;
 
                 /** @brief Inside its edges, beside the text. */
-                static constexpr uint16_t Pad = 4;
+                static constexpr UiScale::PxColumn Pad{4};
 
                 explicit LineEdit(Widget *parent);
                 ~LineEdit() override;

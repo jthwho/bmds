@@ -24,8 +24,8 @@ BMDS_NAMESPACE_BEGIN
 namespace {
 
         constexpr const char *ButtonText[] = {"Add", "Edit", "Remove", "Up", "Down"};
-        constexpr uint16_t    ButtonGap = 4;
-        constexpr uint16_t    ListGap = 8; // the list to the buttons
+        constexpr UiScale::Px       ButtonGap{4};
+        constexpr UiScale::PxColumn ListGap{8}; // the list to the buttons
 
 } // namespace
 
@@ -250,10 +250,12 @@ GuiSize ListEditor::sizeHint() const {
         uint16_t buttons = 0;
         for (const Button *b : _buttons)
                 if (b != nullptr && b->sizeHint().width > buttons) buttons = b->sizeHint().width;
-        // The list's header and rows in its font (as DetailsView's: its ink box and 4, and 2).
-        const uint32_t listHigh = uint32_t(textHeight() + 4) + ShownRows * uint32_t(textHeight() + 2) + 4;
+        // The list's header and rows in its font, and its frame (as DetailsView's).
+        const uint32_t edges = 2u * Bevel::width(Bevel::Style::Sunken);
+        const uint32_t listHigh = uint32_t(_view != nullptr ? _view->headerHeight() : textHeight() + edges) +
+                                  ShownRows * uint32_t(textHeight() + 2 * GuiStyle::unit()) + edges;
         const uint32_t buttonsHigh = ActionCount * buttonHeight() + (ActionCount - 1) * ButtonGap;
-        return GuiSize{static_cast<uint16_t>(200 + ListGap + buttons),
+        return GuiSize{static_cast<uint16_t>(UiScale::pxColumn(200) + ListGap + buttons),
                        static_cast<uint16_t>(listHigh > buttonsHigh ? listHigh : buttonsHigh)};
 }
 
@@ -268,7 +270,9 @@ void ListEditor::resized() {
                 _view->setGeometry(Rect{r.x, r.y, listWidth, r.height});
                 // The one column across the list, less its bar and edges.
                 const uint16_t inner =
-                        listWidth > ScrollBar::Breadth + 8 ? uint16_t(listWidth - ScrollBar::Breadth - 8) : 0;
+                        listWidth > ScrollBar::Breadth + 2 * Bevel::width(Bevel::Style::Sunken)
+                                ? uint16_t(listWidth - ScrollBar::Breadth - 2 * Bevel::width(Bevel::Style::Sunken))
+                                : 0;
                 _view->setColumnWidth(0, inner);
         }
         uint32_t y = r.y;

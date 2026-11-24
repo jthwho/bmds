@@ -600,6 +600,32 @@ Error Painter::cells(int x, int y, Span<const TextCell> cells, const BitmapFont 
         });
 }
 
+Error Painter::cells(int x, int y, Span<const TextCell> cells, const BitmapFont &font, unsigned factor,
+                     uint16_t maxWidth) {
+        if (factor <= 1) return this->cells(x, y, cells, font, maxWidth);
+        const unsigned tall = font.height() * factor;
+        const unsigned band = _tools.height;
+        if (band == 0) {
+                note(Error::Invalid);
+                return _error;
+        }
+        for (unsigned top = 0; top < tall; top += band) {
+                const unsigned rows = tall - top < band ? tall - top : band;
+                size_t         at = 0;
+                (void)run(x, y + int(top), maxWidth, uint16_t(rows),
+                          [&](uint8_t *strip, size_t stride, uint16_t room, bool &more) {
+                                  size_t         used = 0;
+                                  const uint16_t w = _tools.renderer->drawCellsScaled(
+                                          Span<const TextCell>(cells.data() + at, cells.size() - at), font, factor, top,
+                                          rows, strip, stride, room, used);
+                                  at += used;
+                                  more = at < cells.size();
+                                  return w;
+                          });
+        }
+        return _error;
+}
+
 Region Painter::scroll(const Rect &area, int dy) {
         Region exposed;
         if (area.isEmpty()) return exposed;

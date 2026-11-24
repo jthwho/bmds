@@ -33,6 +33,7 @@ set(BMDS_CORE_SRCS
         src/pngdecoder.cpp
         src/randompool.cpp
         src/romimage.cpp
+        src/uiscale.cpp
         src/rommanifest.cpp
         src/romspace.cpp
         src/romeditor.cpp

@@ -38,6 +38,8 @@ struct DsiPanelModel {
                 size_t         initBytes = 0;  ///< Its length.
                 uint8_t        gapMs = 0;      ///< A pause after every command (the vendor's).
                 bool           tested = false; ///< Seen working on a board.
+                uint16_t       widthMm = 0;    ///< Its active area's width, as `timing` stands (0: unknown).
+                uint16_t       heightMm = 0;   ///< And height: with the pixels, the density (`devplan/uiscale.md`).
 
                 /** @brief Returns the model of @p panel. */
                 static const DsiPanelModel &of(BoardPanel panel);

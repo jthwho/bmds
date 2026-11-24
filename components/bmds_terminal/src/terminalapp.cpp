@@ -67,6 +67,8 @@
 #include <bmds/system.h>
 #include <bmds/terminalkeys.h>
 #include <bmds/terminalscreen.h>
+#include <bmds/uiscale.h>
+#include <bmds/widget.h>
 #include <bmds/terminalselection.h>
 #include <bmds/terminalview.h>
 #include <bmds/thread.h>
@@ -80,8 +82,10 @@ BMDS_NAMESPACE_BEGIN
 
 namespace {
 
-        constexpr uint16_t CellWidth = 8;
-        constexpr uint16_t CellHeight = 16;
+        // unscii-16's cell; drawn at the UI scale's whole factor for text (devplan/uiscale.md),
+        // taken as the window opens.
+        constexpr uint16_t BaseCellWidth = 8;
+        constexpr uint16_t BaseCellHeight = 16;
         constexpr uint16_t MaxColumns = 240; // the widest row drawn (1920 pixels)
         constexpr uint16_t HistoryLines = 1000;
         constexpr int      WheelLines = 3; // a notch of the wheel
@@ -235,6 +239,9 @@ namespace {
                         uint32_t                       _added = 0;       // the history's lines added, as drawn
                         std::atomic<bool>              _all{false};      // every row to redraw
                         uint32_t                       _cursorRows[(TerminalScreen::MaxSide + 31) / 32] = {};
+                        const uint8_t                  _factor = uint8_t(UiScale::textWhole()); // the cells' scale
+                        const uint16_t                 _cellWidth = uint16_t(BaseCellWidth * _factor);
+                        const uint16_t                 _cellHeight = uint16_t(BaseCellHeight * _factor);
                         Thread                         _shell; // runs the shell, until it ends
                         IconTheme                      _icons; // its own icon, for its window
                         const Icon                    *_menuIcons[3] = {}; // the ROM's: Copy, Paste, Select All
@@ -276,8 +283,8 @@ namespace {
 
         int TerminalApp::run() {
                 // A window where asked: terminal [X Y].
-                Rect rect{32, 32, WindowFrame::outerWidth(Columns * CellWidth, WindowFrame::Standard),
-                          WindowFrame::outerHeight(Rows * CellHeight, WindowFrame::Standard)};
+                Rect       rect{32, 32, WindowFrame::outerWidth(Columns * _cellWidth, WindowFrame::Standard),
+                          WindowFrame::outerHeight(Rows * _cellHeight, WindowFrame::Standard)};
                 StringView position[2];
                 size_t     positional = 0;
                 bool       usage = false, sawE = false;
@@ -317,6 +324,19 @@ namespace {
                         return 1;
                 }
                 _wm = wm;
+                // Scaled cells (devplan/uiscale.md): a new window no bigger than the work area, in
+                // whole cells, so the default 100×30 fits a small or scaled desktop.
+                if (const Rect work = wm->workArea(); !work.isEmpty()) {
+                        const uint16_t frameW = uint16_t(WindowFrame::outerWidth(0, WindowFrame::Standard));
+                        const uint16_t frameH = uint16_t(WindowFrame::outerHeight(0, WindowFrame::Standard));
+                        const uint16_t maxW = uint16_t(work.width > frameW ? work.width - frameW : 0);
+                        const uint16_t maxH = uint16_t(work.height > frameH ? work.height - frameH : 0);
+                        if (rect.width > work.width) rect.width = uint16_t(maxW / _cellWidth * _cellWidth + frameW);
+                        if (rect.height > work.height)
+                                rect.height = uint16_t(maxH / _cellHeight * _cellHeight + frameH);
+                        if (rect.x + rect.width > work.right()) rect.x = work.x;
+                        if (rect.y + rect.height > work.bottom()) rect.y = work.y;
+                }
                 findSettings();
                 readColors();
                 settingsChanged(this); // the clipboard switches
@@ -344,8 +364,8 @@ namespace {
                         config.closed = closed;
                         config.key = keyTyped;
                         config.resized = resized;
-                        config.widthStep = CellWidth; // sized by hand in whole cells
-                        config.heightStep = CellHeight;
+                        config.widthStep = _cellWidth; // sized by hand in whole cells
+                        config.heightStep = _cellHeight;
                         config.pointer = WindowManager::Pointer::Text;
                         config.hidePointerWhileTyping = true;
                         config.wheel = wheeled;
@@ -367,14 +387,14 @@ namespace {
                         char path[48];
                         std::snprintf(path, sizeof(path), "/bin/%.*s", int(_context.program.size()),
                                       _context.program.data());
-                        const Icon *icon = _icons.program(StringView(path), 16);
+                        const Icon *icon = _icons.program(StringView(path), GuiStyle::IconSize);
                         if (icon != nullptr) (void)_wm->setIcon(id, icon);
-                        const Icon *large = _icons.program(StringView(path), 32); // Alt+Tab's
+                        const Icon *large = _icons.program(StringView(path), GuiStyle::LargeIconSize); // Alt+Tab's
                         if (large != nullptr) (void)_wm->setLargeIcon(id, large);
                         // Its menu's icons, found here: the menu shows on another task.
-                        _menuIcons[0] = _icons.find(IconId::EditCopy, 16);
-                        _menuIcons[1] = _icons.find(IconId::EditPaste, 16);
-                        _menuIcons[2] = _icons.find(IconId::EditSelectAll, 16);
+                        _menuIcons[0] = _icons.find(IconId::EditCopy, GuiStyle::IconSize);
+                        _menuIcons[1] = _icons.find(IconId::EditPaste, GuiStyle::IconSize);
+                        _menuIcons[2] = _icons.find(IconId::EditSelectAll, GuiStyle::IconSize);
                         // Placed smaller than asked (the screen's edge): the size it got.
                         auto [placed, cerr] = _wm->clientRect(id);
                         if (cerr.isOk()) resized(this, placed.width, placed.height);
@@ -686,9 +706,9 @@ namespace {
         // The client area's new size: the screen to the cells that fit, the program told (SIGWINCH).
         void TerminalApp::resized(void *arg, uint16_t width, uint16_t height) {
                 auto          *self = static_cast<TerminalApp *>(arg);
-                const uint16_t columns =
-                        static_cast<uint16_t>(width / CellWidth < MaxColumns ? width / CellWidth : MaxColumns);
-                const uint16_t rows = static_cast<uint16_t>(height / CellHeight);
+                const uint16_t columns = static_cast<uint16_t>(
+                        width / self->_cellWidth < MaxColumns ? width / self->_cellWidth : MaxColumns);
+                const uint16_t rows = static_cast<uint16_t>(height / self->_cellHeight);
                 if (columns == 0 || rows == 0) return;
                 {
                         Mutex::Locker lock(self->_lock, WaitForever);
@@ -739,11 +759,11 @@ namespace {
                         _added = added;
                 }
                 uint32_t   damaged[(TerminalScreen::MaxSide + 31) / 32] = {};
-                const Rect cellsArea{0, 0, uint16_t(columns * CellWidth), uint16_t(rows * CellHeight)};
+                const Rect cellsArea{0, 0, uint16_t(columns * _cellWidth), uint16_t(rows * _cellHeight)};
                 for (size_t i = 0; i < painter.damageCount(); ++i) {
                         const Rect d = painter.damageAt(i).intersected(cellsArea);
                         if (d.isEmpty()) continue;
-                        for (uint32_t r = d.y / CellHeight; r <= (d.bottom() - 1u) / CellHeight; ++r)
+                        for (uint32_t r = d.y / _cellHeight; r <= (d.bottom() - 1u) / _cellHeight; ++r)
                                 damaged[r / 32] |= 1u << (r % 32);
                 }
                 for (uint16_t r = 0; r < rows; ++r) {
@@ -771,8 +791,8 @@ namespace {
                         } else {
                                 _cursorRows[r / 32] &= ~bit;
                         }
-                        (void)painter.cells(0, static_cast<uint16_t>(r * CellHeight), Span<const TextCell>(_cells, n),
-                                            font, cellsArea.width);
+                        (void)painter.cells(0, static_cast<uint16_t>(r * _cellHeight), Span<const TextCell>(_cells, n),
+                                            font, _factor, cellsArea.width);
                 }
                 // The margins right of and below the cells, where damaged.
                 const uint32_t back = colors.background;
@@ -799,9 +819,9 @@ namespace {
         // Where (@p x, @p y) of the client area is: a cell, or the boundary nearest (characters).
         TerminalSelection::Point TerminalApp::pointAt(int x, int y, bool cell) {
                 const int rows = _screen.rows(), columns = _screen.columns();
-                int       r = y < 0 ? 0 : y / CellHeight;
+                int       r = y < 0 ? 0 : y / _cellHeight;
                 if (r >= rows) r = rows - 1;
-                int c = cell ? x / CellWidth : (x + CellWidth / 2) / CellWidth;
+                int c = cell ? x / _cellWidth : (x + _cellWidth / 2) / _cellWidth;
                 if (c < 0) c = 0;
                 if (c > (cell ? columns - 1 : columns)) c = cell ? columns - 1 : columns;
                 const size_t offset = _offset.load(std::memory_order_relaxed);
@@ -864,7 +884,7 @@ namespace {
                                 rows = self->_screen.rows();
                         }
                         if (event.y < 0) self->scrollBy(1);
-                        if (event.y >= rows * CellHeight) self->scrollBy(-1);
+                        if (event.y >= rows * self->_cellHeight) self->scrollBy(-1);
                         {
                                 Mutex::Locker lock(self->_lock, WaitForever);
                                 const bool    chars = self->_selection.unit() == TerminalSelection::Unit::Character;
@@ -1356,7 +1376,7 @@ namespace {
                 Mutex::Locker         lock(self->_lock, WaitForever);
                 const TerminalScreen &screen = self->_screen;
                 const size_t          offset = self->_offset.load(std::memory_order_relaxed);
-                for (uint16_t r = 0; r < screen.rows() && size_t(r + 1) * CellHeight <= height; ++r) {
+                for (uint16_t r = 0; r < screen.rows() && size_t(r + 1) * self->_cellHeight <= height; ++r) {
                         const int cursor =
                                 TerminalView::viewCursorRow(screen, offset) == r ? screen.cursorColumn() : -1;
                         uint16_t            length = 0;
@@ -1366,9 +1386,12 @@ namespace {
                         const size_t cells = TerminalView::cells(line, length, screen.columns(), self->_colors, cursor,
                                                                  self->_cells, MaxColumns, from, to);
                         size_t              used = 0;
-                        (void)renderer.drawCells(Span<const TextCell>(self->_cells, cells), Fonts::unscii16,
-                                                 pixels + size_t(r) * CellHeight * stride, stride,
-                                                 uint16_t(screen.columns() * CellWidth), used);
+                        uint8_t            *rowOut = pixels + size_t(r) * self->_cellHeight * stride;
+                        for (unsigned top = 0; top < self->_cellHeight; top += 16) // in bands, as the window's painter
+                                (void)renderer.drawCellsScaled(Span<const TextCell>(self->_cells, cells),
+                                                               Fonts::unscii16, self->_factor, top, 16,
+                                                               rowOut + size_t(top) * stride, stride,
+                                                               uint16_t(screen.columns() * self->_cellWidth), used);
                 }
                 return;
         }

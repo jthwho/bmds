@@ -27,6 +27,7 @@
 #include <bmds/rect.h>
 #include <bmds/stringview.h>
 #include <bmds/windowmanager.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -34,14 +35,50 @@ class GuiApplication;
 
 class GuiWindow;
 
+/**
+ * @brief A size a program or an application gives the toolkit (a layout's spacing and margins, a
+ *        widget's least or greatest width): logical pixels, scaled where it is used
+ *        (devplan/uiscale.md §6: the user's decision), or device pixels made by `pixels()` (a
+ *        width measured on the screen). A `UiScale::Px` constant gives its logical value.
+ */
+struct GuiLength {
+                uint16_t value = 0;
+                bool     device = false;
+
+                constexpr GuiLength() = default;
+                constexpr GuiLength(int logical) : value(uint16_t(logical)) {}
+                constexpr GuiLength(UiScale::Px p) : value(p.logical) {}
+                constexpr GuiLength(UiScale::PxColumn p) : value(p.logical) {}
+
+                /** @brief A size in device pixels, used as it is. */
+                static constexpr GuiLength pixels(uint16_t v) {
+                        GuiLength l;
+                        l.value = v;
+                        l.device = true;
+                        return l;
+                }
+
+                /** @brief Returns it in device pixels at the UI scale. */
+                uint16_t toPixels() const {
+                        return device || value == UINT16_MAX ? value : uint16_t(UiScale::px(value));
+                }
+
+                /** @brief As `toPixels()`, across: a multiple of 4 stays on the 4-pixel columns. */
+                uint16_t toPixelsAcross() const {
+                        if (device || value == UINT16_MAX) return value;
+                        return uint16_t(value % 4 == 0 ? UiScale::pxColumn(value) : UiScale::px(value));
+                }
+};
+
 /** @brief The toolkit's sizes (`devplan/gui.md` §4b, §4e). */
 namespace GuiStyle {
-        constexpr uint16_t ButtonPad = 8;        ///< A button's text from its left edge.
-        constexpr uint16_t MinButtonHeight = 22; ///< A button's height at least (a panel's row).
-        constexpr uint16_t ButtonInk = 6;        ///< A button's height past its font's ink box.
+        constexpr UiScale::PxColumn ButtonPad{8};         ///< A button's text from its left edge.
+        constexpr UiScale::Px       MinButtonHeight{22};  ///< A button's height at least (a panel's row).
+        constexpr UiScale::Px       ButtonInk{6};         ///< A button's height past its font's ink box.
         constexpr uint16_t Column = 4;           ///< Text starts on a multiple of this.
-        constexpr uint16_t IconSize = 16;     ///< A button's or a menu item's icon.
-        constexpr uint16_t IconGap = 4;       ///< Between an icon and its text.
+        constexpr UiScale::PxIcon   IconSize{16};         ///< A button's or a menu item's icon (at the UI scale).
+        constexpr UiScale::PxIcon   LargeIconSize{32};    ///< A window's large icon, the desktop's.
+        constexpr UiScale::PxColumn IconGap{4};           ///< Between an icon and its text.
 
         /**
          * @brief Returns role @p role's font as the settings last said (`font/ui`...,
@@ -84,11 +121,26 @@ namespace GuiStyle {
                 return h > MinButtonHeight ? h : MinButtonHeight;
         }
 
-        /** @brief Returns the top of a row of @p font's text centred in @p r (@p down: a pixel lower, pressed in). */
+        /** @brief Returns a line's (a focus ring's, a mark's) thickness at the UI scale: 1 at 100 %. */
+        inline uint16_t unit() {
+                return uint16_t(UiScale::textWhole());
+        }
+
+        /** @brief Writes the ring @p thickness pixels deep inside @p r into @p out (4 disjoint rectangles). */
+        inline void ring(const Rect &r, uint16_t thickness, Rect (&out)[4]) {
+                const uint16_t t = thickness < r.height / 2 && thickness < r.width / 2 ? thickness : 1;
+                out[0] = Rect{r.x, r.y, r.width, t};
+                out[1] = Rect{r.x, uint16_t(r.bottom() - t), r.width, t};
+                out[2] = Rect{r.x, uint16_t(r.y + t), t, uint16_t(r.height - 2 * t)};
+                out[3] = Rect{uint16_t(r.right() - t), uint16_t(r.y + t), t, uint16_t(r.height - 2 * t)};
+                return;
+        }
+
+        /** @brief Returns the top of a row of @p font's text centred in @p r (@p down: a unit lower, pressed in). */
         inline uint16_t textTop(const Rect &r, const Font &font, bool down = false) {
                 const uint16_t h = textHeight(font);
                 const uint32_t y = r.y + (r.height > h ? (r.height - h) / 2 : 0);
-                return static_cast<uint16_t>(y + (down ? 1 : 0));
+                return static_cast<uint16_t>(y + (down ? unit() : 0));
         }
 
         /** @brief Which way `drawArrow()` points. */
@@ -263,11 +315,11 @@ class Widget {
                 /** @brief Sets its stretch factor in a layout. */
                 void setStretch(uint8_t stretch) { _stretch = stretch; }
 
-                /** @brief Returns the widest a layout makes it. */
-                uint16_t maximumWidth() const { return _maxWidth; }
+                /** @brief Returns the widest a layout makes it (device pixels). */
+                uint16_t maximumWidth() const { return _maxWidth.toPixelsAcross(); }
 
-                /** @brief Sets the widest a layout makes it. */
-                void setMaximumWidth(uint16_t width) { _maxWidth = width; }
+                /** @brief Sets the widest a layout makes it (`GuiLength`: logical unless said). */
+                void setMaximumWidth(GuiLength width) { _maxWidth = width; }
 
                 /**
                  * @brief Returns the deepest visible child at (@p x, @p y) (window
@@ -503,7 +555,7 @@ class Widget {
                 Widget    *_next = nullptr;
                 GuiWindow *_window = nullptr; // the root's; the others ask their parent
                 Rect       _rect;
-                uint16_t   _maxWidth = UINT16_MAX;
+                GuiLength  _maxWidth = GuiLength::pixels(UINT16_MAX);
                 uint8_t    _stretch = 0;
                 bool       _visible = true;
                 bool       _enabled = true;
@@ -564,7 +616,7 @@ class Label : public Widget {
                 void setBuddy(Widget *buddy);
 
                 /** @brief Makes it at least @p width wide in a layout (labels before a column of fields). */
-                void setMinimumWidth(uint16_t width) { _minWidth = width; }
+                void setMinimumWidth(GuiLength width) { _minWidth = width; }
 
                 /** @brief Draws its text on the highlight's color, or not (a setting a search found). */
                 void setHighlighted(bool highlighted);
@@ -595,7 +647,7 @@ class Label : public Widget {
                 Widget      *_buddy = nullptr;
                 Clicked      _clicked = nullptr;
                 void        *_clickedArg = nullptr;
-                uint16_t     _minWidth = 0;
+                GuiLength    _minWidth;
                 Align        _align = Align::Left;
                 Bevel::Style _frame = Bevel::Style::Raised;
                 bool         _framed = false;
@@ -742,7 +794,7 @@ class CheckBox : public Widget {
                 using Toggled = void (*)(void *arg, CheckBox &box);
 
                 static constexpr size_t   MaxText = 63;
-                static constexpr uint16_t BoxSide = 13; ///< The box, its bevel included.
+                static constexpr UiScale::PxText BoxSide{13}; ///< The box, its bevel included.
 
                 CheckBox(Widget *parent, StringView text = StringView());
 
@@ -815,13 +867,13 @@ class BoxLayout : public Widget {
                 Direction direction() const { return _direction; }
 
                 /** @brief Sets the gap between children (a multiple of 4 across). */
-                void setSpacing(uint16_t spacing);
+                void setSpacing(GuiLength spacing);
 
                 /**
                  * @brief Sets the room kept inside its edges (left and right
                  *        multiples of 4 in a row), where a frame is drawn.
                  */
-                void setMargins(uint16_t left, uint16_t top, uint16_t right, uint16_t bottom);
+                void setMargins(GuiLength left, GuiLength top, GuiLength right, GuiLength bottom);
 
                 /** @brief Draws a bevel around it, in its margins (a panel: `Bevel::Style::Window`). */
                 void setFrame(Bevel::Style style);
@@ -837,8 +889,10 @@ class BoxLayout : public Widget {
 
         private:
                 Direction    _direction;
-                uint16_t     _spacing = 0;
-                uint16_t     _margins[4] = {}; // left, top, right, bottom
+                GuiLength    _spacing;
+                GuiLength    _margins[4] = {};       // left, top, right, bottom
+                uint16_t     margin(size_t i) const; // in device pixels (left and right on the columns)
+                uint16_t     spacingPixels() const;  // the same, across or down
                 Bevel::Style _frame = Bevel::Style::Raised;
                 bool         _framed = false;
 };

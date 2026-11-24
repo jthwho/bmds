@@ -31,7 +31,7 @@ namespace {
 
         namespace Conf = ::bmds::Config; // GuiWindow has a Config of its own
 
-        constexpr uint16_t SidebarWidth = 224;
+        constexpr UiScale::PxColumn SidebarWidth{224};
         constexpr int      ConfirmSeconds = 15;
         constexpr size_t   MaxHits = 100;
 
@@ -88,7 +88,7 @@ Error SettingsWindow::build() {
         auto *side = Widget::create<BoxLayout>(split, BoxLayout::Direction::Vertical);
         _host = Widget::create<BoxLayout>(split, BoxLayout::Direction::Vertical);
         if (side == nullptr || _host == nullptr) return Error::NoMem;
-        side->setMargins(4, 4, 4, 4);
+        side->setMargins(4, 4, 4, 4); // logical (GuiLength): the toolkit scales them
         side->setSpacing(4);
         _search = Widget::create<LineEdit>(side);
         _sidebar = Widget::create<DetailsView>(side);
@@ -101,7 +101,7 @@ Error SettingsWindow::build() {
         _sidebar->setSingleSelection(true);
         _sidebar->setChanged(sidebarChanged, this);
         _sidebar->setActivated(sidebarActivated, this);
-        split->setLeast(160, 320);
+        split->setLeast(UiScale::PxColumn{160}, UiScale::PxColumn{320});
         split->setPosition(SidebarWidth);
         split->setWidgets(side, _host);
 
@@ -109,20 +109,20 @@ Error SettingsWindow::build() {
         IconTheme                            &theme = application().icons();
         const Span<const SettingsTable::Page> pages = SettingsTable::pages();
         const StringView                      none[1] = {StringView()};
-        const uint16_t                        widths[1] = {SidebarWidth - 32};
+        const uint16_t widths[1] = {uint16_t(SidebarWidth.logical - 32)}; // logical: the view scales it
         const ItemModel::Align                aligns[1] = {ItemModel::Align::Left};
         for (ListItemModel *m : {&_groups, &_results})
                 m->setColumns(Span<const StringView>(none), Span<const uint16_t>(widths),
                               Span<const ItemModel::Align>(aligns));
         for (size_t i = 0; i < pages.size() && i < sizeof(_icons) / sizeof(_icons[0]); ++i) {
-                _icons[i].take(theme.find(StringView(pages[i].icon), 16));
+                _icons[i].take(theme.find(StringView(pages[i].icon), GuiStyle::IconSize));
                 const Icon *icon = _icons[i].pixels != nullptr ? &_icons[i].icon : nullptr;
                 if (Error e = _groups.add(StringView(pages[i].title), icon, icon); e.isError()) return e;
         }
 
         // Its own icon: General's (the theme's preferences-system), and a large one for Alt+Tab.
         if (_icons[0].pixels != nullptr) setIcon(&_icons[0].icon);
-        _largeIcon.take(theme.find(StringView(pages[0].icon), 32));
+        _largeIcon.take(theme.find(StringView(pages[0].icon), GuiStyle::LargeIconSize));
         if (_largeIcon.pixels != nullptr) setLargeIcon(&_largeIcon.icon);
 
         // The Keep dialog.

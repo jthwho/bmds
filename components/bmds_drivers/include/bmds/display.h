@@ -167,6 +167,22 @@ class Display {
                 /** @brief Returns the turn `display/rotation` asks of a panel (the board's for `auto`). */
                 static Surface::Turn rotation();
 
+                /**
+                 * @brief Returns the display's density in pixels an inch, as the desktop's pixels lie
+                 *        on its glass (a panel's size from its model, a monitor's from its EDID at
+                 *        `start()`), or 0 if its size isn't known.
+                 */
+                uint16_t ppi() const;
+
+                /** @brief Returns true for a display held in the hand (a panel), false for a monitor. */
+                bool isHandheld() const { return _link.kind() == DisplayLink::Kind::Panel; }
+
+                /**
+                 * @brief Sets the UI scale (`UiScale`, devplan/uiscale.md) from `display/scale`:
+                 *        `auto` from the density (`UiScale::automatic()`), else the percent asked.
+                 */
+                void applyScale();
+
                 /** @brief Returns surface 0. */
                 Surface &surface() { return _surface; }
 
@@ -209,6 +225,8 @@ class Display {
                 Surface     _surface;
                 VideoTiming       _timing; // as sent
                 VideoTiming       _view;   // as the desktop sees it (timing())
+                uint16_t          _widthMm = 0; // the picture's size on the glass, as the view stands
+                uint16_t          _heightMm = 0;
                 const char *_owner = nullptr;
                 uint8_t     _number;
                 bool        _attached = false;

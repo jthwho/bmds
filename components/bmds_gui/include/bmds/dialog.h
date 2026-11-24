@@ -15,6 +15,7 @@
 #include <bmds/guiwindow.h>
 #include <bmds/stringview.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -41,7 +42,7 @@ class Dialog : public GuiWindow {
                 using Finished = void (*)(void *arg, Dialog &dialog, int result);
 
                 static constexpr size_t   MaxButtons = 4;
-                static constexpr uint16_t Margin = 12;
+                static constexpr UiScale::PxColumn Margin{12};
 
                 /**
                  * @brief A dialog titled @p title whose content area is @p width wide and at
@@ -50,7 +51,7 @@ class Dialog : public GuiWindow {
                  *        measured are never cut off), up to the work area. Text that wraps
                  *        (a `TextBlock`) is laid out at its hint's height unless it stretches.
                  */
-                Dialog(GuiApplication &app, StringView title, uint16_t width, uint16_t height);
+                Dialog(GuiApplication &app, StringView title, GuiLength width, GuiLength height);
 
                 /** @brief Returns the content area's column, to fill. */
                 BoxLayout *content() const { return _content; }

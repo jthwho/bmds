@@ -25,9 +25,12 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t W = IconLayout::CellWidth;
-        constexpr uint16_t H = IconLayout::CellHeight;
-        constexpr uint16_t TextTop = IconView::Pad + IconView::IconSide + 4;
+        // The cell's sizes, at the UI scale as they are read (devplan/uiscale.md).
+        constexpr const UiScale::PxColumn &W = IconLayout::CellWidth;
+        constexpr const UiScale::Px       &H = IconLayout::CellHeight;
+        uint16_t                           textTop() {
+                return uint16_t(IconView::Pad + IconView::IconSide + UiScale::px(4));
+        }
 
         void copyLine(char (&out)[IconView::LineBytes], const char *text, size_t n) {
                 if (n >= sizeof(out)) n = sizeof(out) - 1;
@@ -258,7 +261,7 @@ ContentRect IconView::rowRect(size_t row) const {
 
 ContentRect IconView::hitRect(size_t row, uint8_t lineCount) const {
         const ContentRect c = rowRect(row);
-        return ContentRect{c.x + Pad, c.y + Pad, W - 2u * Pad, uint32_t(TextTop - Pad) + lineCount * lineStep()};
+        return ContentRect{c.x + Pad, c.y + Pad, W - 2u * Pad, uint32_t(textTop() - Pad) + lineCount * lineStep()};
 }
 
 int IconView::rowAt(uint32_t x, uint32_t y) const {
@@ -279,7 +282,7 @@ bool IconView::onName(size_t row, uint32_t x, uint32_t y) const {
         (void)x;
         Lines l;
         lines(row, l);
-        const uint32_t top = rowRect(row).y + TextTop;
+        const uint32_t top = rowRect(row).y + textTop();
         return y >= top && y < top + l.count * lineStep();
 }
 
@@ -385,7 +388,7 @@ Rect IconView::nameRect(size_t row) const {
         const ContentRect c = rowRect(row);
         const Rect        v = viewport();
         const int         x = int(v.x) + int(c.x) - int(scrollX()), y = int(v.y) + int(c.y) - int(scrollY());
-        return Rect{uint16_t(s.x + x), uint16_t(s.y + y + TextTop), W, lineStep()};
+        return Rect{uint16_t(s.x + x), uint16_t(s.y + y + textTop()), W, lineStep()};
 }
 
 bool IconView::moveSelected(int dx, int dy) {
@@ -457,7 +460,7 @@ void IconView::drawDragRow(DragPicture &picture, size_t row, const WindowPalette
         lines(row, l);
         for (uint8_t i = 0; i < l.count; ++i) {
                 const int tw = int(font().textWidth(StringView(l.text[i])));
-                const int ly = b.y + TextTop + i * lineStep();
+                const int ly = b.y + textTop() + i * lineStep();
                 picture.fill(b.x + l.x[i] - Pad, ly, tw + 2 * Pad, lineStep(), palette.color(Role::Highlight));
                 picture.text(b.x + l.x[i], ly, StringView(l.text[i]), font(), palette.color(Role::HighlightText),
                              LineWidth);
@@ -507,17 +510,18 @@ void IconView::drawRow(Canvas &canvas, size_t row, int offsetX, int offsetY) con
         const uint32_t bg = filled ? p.color(Role::Highlight) : background;
         for (uint8_t i = 0; i < l.count; ++i) {
                 const int tw = int(font().textWidth(StringView(l.text[i])));
-                const int lx = x + l.x[i] - Pad, ly = y + TextTop + i * lineStep(), lw = tw + 2 * Pad;
+                const int lx = x + l.x[i] - Pad, ly = y + textTop() + i * lineStep(), lw = tw + 2 * Pad;
                 if (filled || _backdrop != nullptr) canvas.fill(lx, ly, lw, lineStep(), bg); // a box over a backdrop
                 canvas.text(x + l.x[i], ly, StringView(l.text[i]), fg, bg, LineWidth);
                 if (outlined) {
                         // After the text (its rows would cover the top and bottom): an inactive selection
                         // in the highlight, the focus alone in the names' colour.
                         const uint32_t edge = p.color(selected ? Role::Highlight : _text);
-                        canvas.fill(lx, ly, lw, 1, edge);
-                        canvas.fill(lx, ly + lineStep() - 1, lw, 1, edge);
-                        canvas.fill(lx, ly + 1, 1, lineStep() - 2, edge);
-                        canvas.fill(lx + lw - 1, ly + 1, 1, lineStep() - 2, edge);
+                        const int      u = GuiStyle::unit(); // its lines' thickness
+                        canvas.fill(lx, ly, lw, u, edge);
+                        canvas.fill(lx, ly + lineStep() - u, lw, u, edge);
+                        canvas.fill(lx, ly + u, u, lineStep() - 2 * u, edge);
+                        canvas.fill(lx + lw - u, ly + u, u, lineStep() - 2 * u, edge);
                 }
         }
         return;

@@ -12,6 +12,7 @@
 #include <bmds/config.h>
 #include <bmds/slidermodel.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -41,10 +42,10 @@ class Slider : public Widget {
                 };
 
                 /** @brief Its thickness. */
-                static constexpr uint16_t Breadth = 22;
+                static constexpr UiScale::Px Breadth{22};
 
                 /** @brief The handle's length along it. */
-                static constexpr uint16_t HandleLength = 11;
+                static constexpr UiScale::Px HandleLength{11};
 
                 Slider(Widget *parent, Orientation orientation);
 

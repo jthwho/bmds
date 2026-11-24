@@ -14,6 +14,7 @@
 #include <bmds/furniturelayout.h>
 #include <bmds/guiwindow.h>
 #include <bmds/menubar.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -55,7 +56,8 @@ class MenuTitle final : public Widget {
                                 drawBevel(painter, r, Bevel::Style::Thin);
                         }
                         const uint16_t x = static_cast<uint16_t>(r.x + MenuBarLayout::Pad);
-                        const uint16_t y = static_cast<uint16_t>(r.y + (r.height - textHeight()) / 2 + (open ? 1 : 0));
+                        const uint16_t y = static_cast<uint16_t>(r.y + (r.height - textHeight()) / 2 +
+                                                                 (open ? UiScale::textWhole() : 0));
                         const uint32_t fg = p.color(isEnabled() ? Role::FaceText : Role::DisabledText);
                         (void)painter.text(x, y, StringView(_text), font(), fg, face, textWidth());
                         Mnemonic::draw(painter, x, y, StringView(_text), _underline, fg, x + textWidth(), font());

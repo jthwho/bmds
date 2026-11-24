@@ -52,6 +52,7 @@
 #include <bmds/sysconf.h>
 #include <bmds/vfs.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 #include "desktopwindow.h"
 #include "folderactions.h"
@@ -153,21 +154,21 @@ namespace {
         constexpr size_t      MaxPlacesBytes = 4096;
         constexpr size_t      MaxFoldersBytes = 64 * 1024; // folders.conf read at most
         constexpr uint32_t    FoldersSaveMs = 1000;        // a change written after
-        constexpr uint16_t    FolderWidth = 640;           // a folder window's
-        constexpr uint16_t    FolderHeight = 440;
-        constexpr uint16_t    FolderStep = 24;   // each window this much below and right of the last
+        constexpr UiScale::PxColumn FolderWidth{640};            // a folder window's (at the UI scale)
+        constexpr UiScale::Px       FolderHeight{440};
+        constexpr UiScale::PxColumn FolderStep{24};    // each window this much below and right of the last
         constexpr uint32_t    SaveDelayMs = 500; // after a drop: drawn first, then written
         constexpr size_t      MaxEntries = 48;
         constexpr uint32_t    WatchDelayMs = 200; // changes from elsewhere, taken together after
         constexpr size_t      MaxItems = 8;
         // A row of buttons in a raised bar: the bevel, a pixel, the buttons, a pixel, the bevel.
-        constexpr uint16_t MarginX = 4; // the sides: a 4-pixel column
-        constexpr uint16_t MarginY = 3;
+        constexpr UiScale::PxColumn MarginX{4}; // the sides: a 4-pixel column
+        constexpr UiScale::Px       MarginY{3};
         // Its height: a button's in the ui font and the margins.
         uint16_t panelHeight() {
                 return uint16_t(GuiStyle::buttonHeight(GuiStyle::font()) + 2 * MarginY);
         }
-        constexpr uint16_t Spacing = 4;
+        constexpr UiScale::PxColumn Spacing{4};
 
         // The main categories (freedesktop.org's), in the launcher's order, which is also the
         // choice for an entry with several (Settings;System; is System's); the rest are Other. A
@@ -295,7 +296,7 @@ namespace {
                         explicit WindowButton(Widget *parent) : Button(parent) { setAcceptsDrops(true); }
                         ~WindowButton() override { stopRaise(); }
 
-                        GuiSize sizeHint() const override { return GuiSize{32, buttonHeight()}; }
+                        GuiSize sizeHint() const override { return GuiSize{UiScale::PxColumn{32}, buttonHeight()}; }
 
                         void dragEntered(GuiDropEvent &event) override {
                                 event.ignore();
@@ -313,9 +314,9 @@ namespace {
 
                         // Window @p id's icon, copied (the window's owner keeps its own); none if it has none.
                         void takeIcon(WindowManager &wm, uint8_t id) {
-                                uint32_t pixels[Side * Side];
+                                uint32_t pixels[MaxSide * MaxSide];
                                 auto [icon, err] = wm.copyIcon(id, Span<uint32_t>(pixels));
-                                const bool   has = err.isOk() && icon.width <= Side && icon.height <= Side;
+                                const bool   has = err.isOk() && icon.width <= MaxSide && icon.height <= MaxSide;
                                 const size_t n = has ? size_t(icon.width) * icon.height : 0;
                                 if (has == _icon.isValid() &&
                                     (!has || (icon.width == _icon.width && icon.height == _icon.height &&
@@ -348,9 +349,9 @@ namespace {
                                 return;
                         }
 
-                        static constexpr uint16_t Side = GuiStyle::IconSize;
+                        static constexpr uint16_t MaxSide = 48; // the largest icon (UiScale::IconSides)
                         Icon                      _icon;
-                        uint32_t                  _pixels[Side * Side] = {};
+                        uint32_t                  _pixels[MaxSide * MaxSide] = {};
                         int                       _raiseTimer = -1;
         };
 
@@ -594,7 +595,7 @@ namespace {
                                 if (button == nullptr) continue;
                                 button->setData(info.id);
                                 button->setStretch(1);
-                                button->setMaximumWidth(_maxWidth);
+                                button->setMaximumWidth(_maxWidth); // a setting: logical, scaled
                                 button->setClicked(clicked, &_panel);
                                 button->setPressed(pressed, &_panel);
                         }
@@ -1696,7 +1697,7 @@ namespace {
                                 s->setMenuAsked(panelMenu, this);
                                 const int32_t w = intSetting(bmdsConf_panelSpacerWidth);
                                 if (w > 0) {
-                                        s->setMaximumWidth(static_cast<uint16_t>(w));
+                                        s->setMaximumWidth(int(w)); // a setting: logical, scaled
                                         s->setStretch(1); // up to its width
                                 } else {
                                         s->setStretch(1);
@@ -2203,7 +2204,10 @@ namespace {
                 String     name(MemSpace::Psram), colors(MemSpace::Psram), path(MemSpace::Psram);
                 const bool copied = name.assign(setting(bmdsConf_panelDesktopPattern)).isOk() &&
                                     colors.assign(setting(bmdsConf_panelDesktopPatternColors)).isOk();
-                const int32_t       scale = intSetting(bmdsConf_panelDesktopPatternScale);
+                // A pattern's pixels are logical too (devplan/uiscale.md): the setting's scale times
+                // the UI scale's whole factor, as far as the pattern goes.
+                int32_t scale = intSetting(bmdsConf_panelDesktopPatternScale) * UiScale::textWhole();
+                if (scale > int32_t(TiledPattern::MaxScale)) scale = int32_t(TiledPattern::MaxScale);
                 PatternFiles::Bytes file;
                 Error               err = copied ? PatternFiles::load(name.view(), file, &path) : Error(Error::NoMem);
                 if (err.isOk()) err = _desktop->setPattern(file.bytes(), colors.view(), unsigned(scale));

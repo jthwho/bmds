@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Renders an icon set's SVGs into the PNG sizes BMDS uses (devplan/gui.md §4h):
-# ICONS/svg/NAME.svg -> ICONS/png/16x16/NAME.png and ICONS/png/32x32/NAME.png.
+# ICONS/svg/NAME.svg -> ICONS/png/SIDExSIDE/NAME.png at 16, 24, 32 and 48.
 #
 #   tools/render-icons [ICONS]     (default: thirdparty/flat-color-icons)
 #
@@ -11,7 +11,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 icons="${1:-$root/thirdparty/flat-color-icons}"
-sizes=(16 32)
+sizes=(16 24 32 48) # 24 and 48 for the UI scale (devplan/uiscale.md)
 
 command -v rsvg-convert > /dev/null || { echo "render-icons: needs rsvg-convert (librsvg)" >&2; exit 1; }
 [ -d "$icons/svg" ] || { echo "render-icons: no $icons/svg" >&2; exit 1; }

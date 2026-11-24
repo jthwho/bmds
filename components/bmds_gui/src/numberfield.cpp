@@ -118,8 +118,9 @@ GuiSize NumberField::sizeHint() const {
                                                                                                     : _model.maximum();
         const int      n = std::snprintf(wide, sizeof(wide), "%lld", static_cast<long long>(most));
         const uint32_t text = font().textWidth(StringView(wide, n > 0 ? size_t(n) : 0));
-        uint32_t       width = text + 2 * LineEdit::Pad + 2 * Bevel::width(Bevel::Style::Field) + ArrowWidth + 8;
-        if (width < 48) width = 48;
+        uint32_t       width = text + 2 * LineEdit::Pad + 2 * Bevel::width(Bevel::Style::Field) + ArrowWidth +
+                         uint32_t(UiScale::pxColumn(8));
+        if (width < uint32_t(UiScale::pxColumn(48))) width = uint32_t(UiScale::pxColumn(48));
         return GuiSize{static_cast<uint16_t>((width + GuiStyle::Column - 1) & ~uint32_t(GuiStyle::Column - 1)),
                        buttonHeight()};
 }
@@ -146,8 +147,8 @@ void NumberField::paint(Painter &painter) {
                 (void)painter.fill(in, p.color(Role::Face));
                 Rect mark = in;
                 if (down) {
-                        mark.x = static_cast<uint16_t>(mark.x + 1);
-                        mark.y = static_cast<uint16_t>(mark.y + 1);
+                        mark.x = static_cast<uint16_t>(mark.x + UiScale::textWhole()); // pressed: a unit in
+                        mark.y = static_cast<uint16_t>(mark.y + UiScale::textWhole());
                 }
                 GuiStyle::drawArrow(painter, mark, i == 0 ? GuiStyle::Arrow::Up : GuiStyle::Arrow::Down,
                                     p.color(isEnabled() ? Role::FaceText : Role::DisabledText));

@@ -9,6 +9,7 @@
  */
 
 #include <bmds/textedit.h>
+#include <bmds/uiscale.h>
 
 #include <new>
 #include <bmds/bitmapfont.h>
@@ -27,8 +28,17 @@ namespace {
         using Role = WindowPalette::Role;
         using Kind = TextDocument::EditKind;
 
-        constexpr uint16_t CellWidth = 8; // unscii-16's
-        constexpr uint16_t LineHeight = 16; // unscii-16's: the editors draw in its cells
+        // unscii-16's cell (the editors draw in its cells), at the UI scale's text factor
+        // (devplan/uiscale.md).
+        uint16_t cellFactor() {
+                return uint16_t(UiScale::textWhole());
+        }
+        uint16_t scaledCellWidth() {
+                return uint16_t(8 * cellFactor());
+        }
+        uint16_t scaledLineHeight() {
+                return uint16_t(16 * cellFactor());
+        }
         constexpr uint16_t DefaultColumns = 80;
         constexpr uint16_t DefaultRows = 25;
         constexpr uint32_t EdgeMs = 50;     // a drag past an edge scrolls this often
@@ -60,7 +70,7 @@ TextEdit::TextEdit(Widget *parent) : ScrollArea(parent) {
         (void)_document->addObserver(observe, this);
         setFocusable(true);
         setAcceptsDrops(true);
-        setLineSteps(CellWidth, LineHeight);
+        setLineSteps(scaledCellWidth(), scaledLineHeight());
         measureAll();
 }
 
@@ -149,20 +159,21 @@ void TextEdit::measureAll() {
 
 void TextEdit::updateContentSize() {
         // The gutter is outside the scrolled part: its width is added so the text's end shows.
-        const uint32_t width = gutterWidth() + Margin + (_widest + 2) * CellWidth;
-        const uint32_t height = _document->lineCount() * uint32_t(LineHeight);
+        const uint32_t width = gutterWidth() + Margin + (_widest + 2) * scaledCellWidth();
+        const uint32_t height = _document->lineCount() * uint32_t(scaledLineHeight());
         if (width != contentWidth() || height != contentHeight()) setContentSize(width, height);
         return;
 }
 
 TextPosition TextEdit::positionAt(int x, int y) const {
         const Rect v = viewport();
-        int64_t    row = (int64_t(y) - v.y + int64_t(scrollY())) / LineHeight;
-        if (int64_t(y) < v.y) row = (int64_t(y) - v.y + int64_t(scrollY()) - (LineHeight - 1)) / LineHeight;
+        int64_t    row = (int64_t(y) - v.y + int64_t(scrollY())) / scaledLineHeight();
+        if (int64_t(y) < v.y)
+                row = (int64_t(y) - v.y + int64_t(scrollY()) - (scaledLineHeight() - 1)) / scaledLineHeight();
         if (row < 0) return TextPosition{};
         if (row >= int64_t(_document->lineCount())) return _document->end();
         const int      dx = x - textLeft();
-        const uint32_t column = dx <= 0 ? 0 : uint32_t((dx + CellWidth / 2) / CellWidth);
+        const uint32_t column = dx <= 0 ? 0 : uint32_t((dx + scaledCellWidth() / 2) / scaledCellWidth());
         const auto     line = static_cast<uint32_t>(row);
         // byteAtColumn rounds to the nearer edge of the character the column is in; the column
         // here is already a boundary, so the character starting there (or ending) is right.
@@ -170,8 +181,8 @@ TextPosition TextEdit::positionAt(int x, int y) const {
 }
 
 GuiSize TextEdit::sizeHint() const {
-        return GuiSize{static_cast<uint16_t>(DefaultColumns * CellWidth + 2 * Margin + 16),
-                       static_cast<uint16_t>(DefaultRows * LineHeight)};
+        return GuiSize{static_cast<uint16_t>(DefaultColumns * scaledCellWidth() + 2 * Margin + ScrollBar::Breadth),
+                       static_cast<uint16_t>(DefaultRows * scaledLineHeight())};
 }
 
 void TextEdit::resized() {
@@ -195,10 +206,10 @@ void TextEdit::updateLine(uint32_t line) {
         GuiWindow *w = window();
         if (w == nullptr) return;
         const Rect v = viewport();
-        const int  y = windowY(line * uint32_t(LineHeight));
-        if (y + LineHeight <= v.y || y >= v.bottom()) return;
+        const int  y = windowY(line * uint32_t(scaledLineHeight()));
+        if (y + scaledLineHeight() <= v.y || y >= v.bottom()) return;
         const int top = y < v.y ? v.y : y;
-        const int bottom = y + LineHeight > v.bottom() ? v.bottom() : y + LineHeight;
+        const int bottom = y + scaledLineHeight() > v.bottom() ? v.bottom() : y + scaledLineHeight();
         w->invalidate(Rect{v.x, uint16_t(top), v.width, uint16_t(bottom - top)});
         return;
 }
@@ -210,11 +221,15 @@ void TextEdit::relayoutContent() {
 }
 
 int TextEdit::columnX(uint32_t column) const {
-        return textLeft() + int(column * CellWidth);
+        return textLeft() + int(column * scaledCellWidth());
 }
 
 uint16_t TextEdit::cellWidth() {
-        return CellWidth;
+        return scaledCellWidth();
+}
+
+uint16_t TextEdit::lineHeight() {
+        return scaledLineHeight();
 }
 
 void TextEdit::updateGutter() {
@@ -239,8 +254,8 @@ void TextEdit::goToLine(uint32_t line) {
         _document->breakMerge();
         // Near the middle, unless it shows already.
         const Rect     v = viewport();
-        const uint32_t y = line * uint32_t(LineHeight);
-        if (y < scrollY() || y + LineHeight > scrollY() + v.height)
+        const uint32_t y = line * uint32_t(scaledLineHeight());
+        if (y < scrollY() || y + scaledLineHeight() > scrollY() + v.height)
                 scrollTo(scrollX(), int64_t(y) - int64_t(v.height / 2));
         cursorChanged();
         return;
@@ -253,16 +268,19 @@ Error TextEdit::selectedText(String &out) const {
 void TextEdit::revealCursor() {
         const TextPosition p = _cursor.position();
         const uint32_t     column = _document->columnOf(p.line, p.byte, tabWidth());
-        const uint32_t     x = column * CellWidth;
+        const uint32_t     x = column * scaledCellWidth();
         const Rect         area = textArea();
         uint32_t           sx = scrollX();
-        if (x < sx) sx = x > CellWidth * 4 ? x - CellWidth * 4 : 0;
-        if (x + CellWidth + Margin * 2 > sx + area.width)
-                sx = x + CellWidth * 4 + Margin * 2 > area.width ? x + CellWidth * 4 + Margin * 2 - area.width : 0;
-        const uint32_t y = p.line * uint32_t(LineHeight);
+        if (x < sx) sx = x > scaledCellWidth() * 4 ? x - scaledCellWidth() * 4 : 0;
+        if (x + scaledCellWidth() + Margin * 2 > sx + area.width)
+                sx = x + scaledCellWidth() * 4 + Margin * 2 > area.width
+                             ? x + scaledCellWidth() * 4 + Margin * 2 - area.width
+                             : 0;
+        const uint32_t y = p.line * uint32_t(scaledLineHeight());
         uint32_t       sy = scrollY();
         if (y < sy) sy = y;
-        if (y + LineHeight > sy + area.height) sy = y + LineHeight > area.height ? y + LineHeight - area.height : 0;
+        if (y + scaledLineHeight() > sy + area.height)
+                sy = y + scaledLineHeight() > area.height ? y + scaledLineHeight() - area.height : 0;
         if (sx != scrollX() || sy != scrollY()) scrollTo(sx, sy);
         return;
 }
@@ -270,8 +288,8 @@ void TextEdit::revealCursor() {
 Rect TextEdit::cursorRect() const {
         const TextPosition p = _cursor.position();
         const int          x = columnX(_document->columnOf(p.line, p.byte, tabWidth()));
-        const int          y = windowY(p.line * uint32_t(LineHeight));
-        return Rect{uint16_t(x < 0 ? 0 : x), uint16_t(y < 0 ? 0 : y), CellWidth, LineHeight};
+        const int          y = windowY(p.line * uint32_t(scaledLineHeight()));
+        return Rect{uint16_t(x < 0 ? 0 : x), uint16_t(y < 0 ? 0 : y), scaledCellWidth(), scaledLineHeight()};
 }
 
 void TextEdit::cursorChanged() {
@@ -579,21 +597,22 @@ bool TextEdit::keyPressed(const KeyEvent &event) {
         const bool ctrl = event.hasCtrl() && !event.hasAlt();
         const bool alt = event.hasAlt();
         const Rect area = textArea();
-        const auto page = static_cast<uint32_t>(area.height / LineHeight > 1 ? area.height / LineHeight - 1 : 1);
+        const auto page =
+                static_cast<uint32_t>(area.height / scaledLineHeight() > 1 ? area.height / scaledLineHeight() - 1 : 1);
         bool       moved = true;
         switch (event.usage) {
                 case HidKey::Left: ctrl ? _cursor.moveWordLeft(shift) : _cursor.moveLeft(shift); break;
                 case HidKey::Right: ctrl ? _cursor.moveWordRight(shift) : _cursor.moveRight(shift); break;
                 case HidKey::Up:
                         if (ctrl) {
-                                scrollTo(scrollX(), int64_t(scrollY()) - LineHeight);
+                                scrollTo(scrollX(), int64_t(scrollY()) - scaledLineHeight());
                                 return true;
                         }
                         _cursor.moveUp(shift);
                         break;
                 case HidKey::Down:
                         if (ctrl) {
-                                scrollTo(scrollX(), int64_t(scrollY()) + LineHeight);
+                                scrollTo(scrollX(), int64_t(scrollY()) + scaledLineHeight());
                                 return true;
                         }
                         _cursor.moveDown(shift);
@@ -602,11 +621,11 @@ bool TextEdit::keyPressed(const KeyEvent &event) {
                 case HidKey::End: ctrl ? _cursor.moveDocumentEnd(shift) : _cursor.moveLineEnd(shift); break;
                 case HidKey::PageUp:
                         _cursor.moveUp(shift, page);
-                        scrollTo(scrollX(), int64_t(scrollY()) - int64_t(page) * LineHeight);
+                        scrollTo(scrollX(), int64_t(scrollY()) - int64_t(page) * scaledLineHeight());
                         break;
                 case HidKey::PageDown:
                         _cursor.moveDown(shift, page);
-                        scrollTo(scrollX(), int64_t(scrollY()) + int64_t(page) * LineHeight);
+                        scrollTo(scrollX(), int64_t(scrollY()) + int64_t(page) * scaledLineHeight());
                         break;
                 default: moved = false; break;
         }
@@ -896,7 +915,7 @@ void TextEdit::paintContent(Painter &painter, const Rect &viewport) {
                 _colors.currentLine = _colors.background;
         }
         // A row's cells: as many as the widest window could show, made once.
-        const size_t need = viewport.width / CellWidth + 4;
+        const size_t need = viewport.width / scaledCellWidth() + 4;
         if (_cellCount < need) {
                 Memory::free(_cells);
                 _cells = static_cast<TextCell *>(Memory::alloc(MemSpace::Internal, sizeof(TextCell) * need));
@@ -905,10 +924,10 @@ void TextEdit::paintContent(Painter &painter, const Rect &viewport) {
                 _cellCount = _cells != nullptr ? need : 0;
         }
         const Rect     area = textArea();
-        const uint32_t first = scrollY() / LineHeight;
-        const uint32_t last = (scrollY() + viewport.height + LineHeight - 1) / LineHeight;
+        const uint32_t first = scrollY() / scaledLineHeight();
+        const uint32_t last = (scrollY() + viewport.height + scaledLineHeight() - 1) / scaledLineHeight();
         for (uint32_t line = first; line <= last; ++line) {
-                const int y = windowY(line * uint32_t(LineHeight));
+                const int y = windowY(line * uint32_t(scaledLineHeight()));
                 if (y >= int(viewport.bottom())) break;
                 if (line >= _document->lineCount()) {
                         // Below the text: the background.
@@ -922,11 +941,11 @@ void TextEdit::paintContent(Painter &painter, const Rect &viewport) {
         // The gutter over what scrolled under it.
         if (gutterWidth() != 0) {
                 for (uint32_t line = first; line <= last && line < _document->lineCount(); ++line) {
-                        const int y = windowY(line * uint32_t(LineHeight));
+                        const int y = windowY(line * uint32_t(scaledLineHeight()));
                         if (y >= int(viewport.bottom())) break;
-                        paintGutter(painter, line, Rect{viewport.x, uint16_t(y), gutterWidth(), LineHeight});
+                        paintGutter(painter, line, Rect{viewport.x, uint16_t(y), gutterWidth(), scaledLineHeight()});
                 }
-                const uint32_t below = _document->lineCount() * uint32_t(LineHeight);
+                const uint32_t below = _document->lineCount() * uint32_t(scaledLineHeight());
                 const int      y = windowY(below);
                 if (y < int(viewport.bottom()))
                         paintGutter(painter, UINT32_MAX,
@@ -941,7 +960,7 @@ void TextEdit::paintLine(Painter &painter, uint32_t line, int y, const Rect &are
         const uint32_t   lineBg = lineBackground(line);
         // The margin, to column 0.
         const int base = textLeft() + int(scrollX());
-        (void)painter.fill(Rect{area.x, uint16_t(y), uint16_t(base - area.x), LineHeight}, lineBg);
+        (void)painter.fill(Rect{area.x, uint16_t(y), uint16_t(base - area.x), scaledLineHeight()}, lineBg);
         StyleRun     runs[MaxRuns];
         const size_t runCount = styleLine(line, text, runs, MaxRuns);
         // The selection on this line: bytes [selFrom, selTo), and its newline if it goes past.
@@ -954,7 +973,7 @@ void TextEdit::paintLine(Painter &painter, uint32_t line, int y, const Rect &are
                 selNewline = sel.end.line > line;
         }
         // The cells from the first column that shows.
-        const uint32_t firstColumn = scrollX() / CellWidth;
+        const uint32_t firstColumn = scrollX() / scaledCellWidth();
         const uint32_t maxCells = _cellCount;
         size_t         n = 0, run = 0;
         uint32_t       column = 0;
@@ -987,7 +1006,7 @@ void TextEdit::paintLine(Painter &painter, uint32_t line, int y, const Rect &are
                 }
                 if (!started && column + width > firstColumn) {
                         started = true;
-                        x0 = textLeft() + int(column * CellWidth);
+                        x0 = textLeft() + int(column * scaledCellWidth());
                 }
                 if (started) {
                         // A tab: its width in spaces; a wide character: one cell twice as wide.
@@ -1002,34 +1021,38 @@ void TextEdit::paintLine(Painter &painter, uint32_t line, int y, const Rect &are
                 }
                 column += width;
         }
-        if (!started) x0 = textLeft() + int(column * CellWidth);
+        if (!started) x0 = textLeft() + int(column * scaledCellWidth());
         const int right = int(area.right());
         if (n != 0 && x0 < right) {
                 // Cells may start left of the text area (scrolled by part of a character): the
                 // painter clips them, and the gutter is drawn over.
-                (void)painter.cells(x0, y, Span<const TextCell>(_cells, n), Fonts::unscii16, uint16_t(right - x0));
+                (void)painter.cells(x0, y, Span<const TextCell>(_cells, n), Fonts::unscii16, cellFactor(),
+                                    uint16_t(right - x0));
         }
         // What is past the text: a selected newline's cell, then the line's background.
-        int end = textLeft() + int(column * CellWidth);
+        int end = textLeft() + int(column * scaledCellWidth());
         if (end < base) end = base;
         if (selNewline && end < right) {
-                (void)painter.fill(Rect{uint16_t(end), uint16_t(y), CellWidth, LineHeight},
+                (void)painter.fill(Rect{uint16_t(end), uint16_t(y), scaledCellWidth(), scaledLineHeight()},
                                    _colors.selectionBackground);
-                end += CellWidth;
+                end += scaledCellWidth();
         }
         if (end < right)
-                (void)painter.fill(Rect{uint16_t(end), uint16_t(y), uint16_t(right - end), LineHeight}, lineBg);
+                (void)painter.fill(Rect{uint16_t(end), uint16_t(y), uint16_t(right - end), scaledLineHeight()}, lineBg);
         paintOver(painter, line, y, area);
         // The cursor: a bar before the character it is at (a block in overwrite), while it has the keys.
         const GuiWindow *w = window();
         if (line != _cursor.position().line || !_cursorOn || !hasFocus() || w == nullptr || !w->isActive()) return;
         const uint32_t cc = _document->columnOf(line, _cursor.position().byte, tab);
-        const int      cx = textLeft() + int(cc * CellWidth);
+        const int      cx = textLeft() + int(cc * scaledCellWidth());
         if (cx < int(area.x) || cx >= right) return;
         if (_overwrite)
-                (void)painter.fill(Rect{uint16_t(cx), uint16_t(y + LineHeight - 3), CellWidth, 3}, _colors.cursor);
+                (void)painter.fill(Rect{uint16_t(cx), uint16_t(y + scaledLineHeight() - 3 * cellFactor()),
+                                        scaledCellWidth(), uint16_t(3 * cellFactor())},
+                                   _colors.cursor);
         else
-                (void)painter.fill(Rect{uint16_t(cx > int(area.x) ? cx - 1 : cx), uint16_t(y), 2, LineHeight},
+                (void)painter.fill(Rect{uint16_t(cx > int(area.x) ? cx - cellFactor() : cx), uint16_t(y),
+                                        uint16_t(2 * cellFactor()), scaledLineHeight()},
                                    _colors.cursor);
         return;
 }

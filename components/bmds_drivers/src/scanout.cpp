@@ -35,6 +35,7 @@
 #include <bmds/log.h>
 #include <bmds/memory.h>
 #include <bmds/placement.h>
+#include <bmds/psramtraffic.h>
 #include <bmds/scanout.h>
 #include <bmds/videomodes.h>
 
@@ -387,6 +388,11 @@ struct ScanoutIsr {
                                 // Lines were dropped: what follows lands lower on the screen
                                 // until the stream restarts at a frame's top.
                                 s->_underruns.fetch_add(1, std::memory_order_relaxed);
+                                // What else was on PSRAM (tab5.md step 18): 1 drawing, 2 turning.
+                                const unsigned by =
+                                        (PsramTraffic::drawing.load(std::memory_order_relaxed) > 0 ? 1u : 0u) |
+                                        (PsramTraffic::turning.load(std::memory_order_relaxed) > 0 ? 2u : 0u);
+                                ++s->_underrunsBy[by];
                                 s->_underran.store(true, std::memory_order_release);
                                 s->_wake.releaseFromIsr();
                         }
@@ -407,6 +413,7 @@ Error Scanout::start(const Config &config, Surface &surface) {
         _swaps.store(0);
         _stalls.store(0);
         _underruns.store(0);
+        for (uint32_t &n : _underrunsBy) n = 0;
         _linkErrorFrames = 0;
         _linkErrors0 = 0;
         _linkErrors1 = 0;
@@ -861,7 +868,11 @@ Error Scanout::startDpi() {
         if (err.isError()) return err;
         dsi_host_dev_t *host = hw.hal.host;
         mipi_dsi_host_ll_dpi_set_vcid(host, 0);
-        mipi_dsi_host_ll_dpi_set_color_coding(host, LCD_COLOR_FMT_RGB888, 0);
+        // The link carries the scan buffer's pixels as they are: RGB565 for a turned surface's
+        // (tab5.md step 18; the ST7121 goes by the video packets' type). This chip revision's
+        // bridge can't widen 565 to 888: its input and output format are one field (raw_type).
+        mipi_dsi_host_ll_dpi_set_color_coding(
+                host, _surface->scanBytesPerPixel() == 2 ? LCD_COLOR_FMT_RGB565 : LCD_COLOR_FMT_RGB888, 0);
         mipi_dsi_host_ll_dpi_set_timing_polarity(host, false, false, false, false, false);
         // High speed all the time: no low-power transitions in the blanking.
         mipi_dsi_host_ll_dpi_enable_lp_horizontal_timing(host, false, false);
@@ -917,10 +928,13 @@ void Scanout::configureBridge() {
         dsi_brg_dev_t     *bridge = _hw->hal.bridge;
         mipi_dsi_brg_ll_set_horizontal_timing(bridge, t.hSync, t.hBack, t.hActive, t.hFront);
         mipi_dsi_brg_ll_set_vertical_timing(bridge, t.vSync, t.vBack, t.vActive, t.vFront);
-        mipi_dsi_brg_ll_set_num_pixel_bits(bridge, uint32_t(t.hActive) * t.vActive * Surface::BytesPerPixel * 8);
+        mipi_dsi_brg_ll_set_num_pixel_bits(bridge, uint32_t(t.hActive) * t.vActive * _surface->scanBytesPerPixel() * 8);
         mipi_dsi_brg_ll_set_underrun_discard_count(bridge, t.hActive);
-        mipi_dsi_brg_ll_set_input_color_format(bridge, LCD_COLOR_FMT_RGB888);
-        mipi_dsi_brg_ll_set_output_color_format(bridge, LCD_COLOR_FMT_RGB888, 0);
+        // The scan buffer's pixels, in and out alike (a turned surface's are RGB565: tab5.md step 18).
+        const lcd_color_format_t format =
+                _surface->scanBytesPerPixel() == 2 ? LCD_COLOR_FMT_RGB565 : LCD_COLOR_FMT_RGB888;
+        mipi_dsi_brg_ll_set_input_color_format(bridge, format);
+        mipi_dsi_brg_ll_set_output_color_format(bridge, format, 0);
         mipi_dsi_brg_ll_set_flow_controller(bridge, MIPI_DSI_LL_FLOW_CONTROLLER_DMA);
         mipi_dsi_brg_ll_set_multi_block_number(bridge, 1);
         mipi_dsi_brg_ll_set_burst_len(bridge, 256);
@@ -1122,7 +1136,7 @@ void Scanout::startStream() {
         for (uint32_t k = 0; k < _items; ++k) ScanoutIsr::validate(*this, k);
         const VideoTiming &t = _config.timing;
         mipi_dsi_brg_ll_clear_interrupt_status(bridge, MIPI_DSI_BRG_LL_EVENT_UNDERRUN);
-        mipi_dsi_brg_ll_set_num_pixel_bits(bridge, uint32_t(t.hActive) * t.vActive * Surface::BytesPerPixel * 8);
+        mipi_dsi_brg_ll_set_num_pixel_bits(bridge, uint32_t(t.hActive) * t.vActive * _surface->scanBytesPerPixel() * 8);
         useList();
         (void)dw_gdma_channel_enable_ctrl(hw.dma, true);
         for (int i = 0; i < 20 && mipi_dsi_brg_ll_get_fifo_depth(bridge) < StartFifoWords; ++i) esp_rom_delay_us(50);
@@ -1404,6 +1418,10 @@ Scanout::Stats Scanout::stats() const {
         s.swaps = _swaps.load(std::memory_order_relaxed);
         s.stalls = _stalls.load(std::memory_order_relaxed);
         s.underruns = _underruns.load(std::memory_order_relaxed);
+        s.underrunsNeither = _underrunsBy[0];
+        s.underrunsDrawing = _underrunsBy[1];
+        s.underrunsTurning = _underrunsBy[2];
+        s.underrunsBoth = _underrunsBy[3];
         s.resyncs = _resyncs;
         s.rebuilds = _rebuilds;
         s.switches = _switches;

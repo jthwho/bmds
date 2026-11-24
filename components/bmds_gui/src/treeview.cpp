@@ -13,6 +13,7 @@
 #include <bmds/bitmapfont.h>
 #include <bmds/guiwindow.h>
 #include <bmds/treeview.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -22,7 +23,7 @@ namespace {
 
         constexpr uint8_t  KeypadMinus = 0x56;
         constexpr uint8_t  KeypadPlus = 0x57;
-        constexpr uint16_t BoxSide = 9;
+        constexpr UiScale::PxText BoxSide{9};
 
         Rect cut(int x, int y, int w, int h, const Rect &clip) {
                 const int l = x > clip.x ? x : clip.x, t = y > clip.y ? y : clip.y;
@@ -36,7 +37,7 @@ namespace {
 
 TreeView::TreeView(Widget *parent) : ItemView(parent) {
         setSingleSelection(true);
-        setLineSteps(16, rowHeight());
+        setLineSteps(uint16_t(UiScale::pxColumn(16)), rowHeight());
         setModel(&_model);
 }
 
@@ -210,7 +211,7 @@ int TreeView::selectPath(StringView path) {
 }
 
 void TreeView::styleChanged() {
-        setLineSteps(16, rowHeight());
+        setLineSteps(uint16_t(UiScale::pxColumn(16)), rowHeight());
         ItemView::styleChanged();
         return;
 }
@@ -218,7 +219,8 @@ void TreeView::styleChanged() {
 void TreeView::relayout() {
         uint32_t width = 0;
         for (size_t r = 0; r < _rows.count(); ++r) {
-                const uint32_t right = textX(_rows.row(r).depth) + font().textWidth(_rows.name(r)) + 4;
+                const uint32_t right =
+                        textX(_rows.row(r).depth) + font().textWidth(_rows.name(r)) + UiScale::pxColumn(4);
                 if (right > width) width = right;
         }
         setContentSize(width, uint32_t(_rows.count()) * rowHeight());
@@ -316,9 +318,11 @@ Rect TreeView::nameRect(size_t row) const {
         if (row >= _rows.count() || w == nullptr) return Rect();
         const Rect s = w->screenRect();
         const Rect v = viewport();
-        const int  x = int(v.x) + int(textX(_rows.row(row).depth)) - int(scrollX()) - 4;
-        const int  y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + 1;
-        return Rect{uint16_t(s.x + (x > 0 ? x : 0)), uint16_t(s.y + y), 160, uint16_t(rowHeight() - 2)};
+        const int  u = UiScale::textWhole();
+        const int  x = int(v.x) + int(textX(_rows.row(row).depth)) - int(scrollX()) - UiScale::pxColumn(4);
+        const int  y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + u;
+        return Rect{uint16_t(s.x + (x > 0 ? x : 0)), uint16_t(s.y + y), uint16_t(UiScale::pxColumn(160)),
+                    uint16_t(rowHeight() - 2 * u)};
 }
 
 void TreeView::paintRows(Painter &painter, const Rect &viewport) {
@@ -349,15 +353,17 @@ void TreeView::paintRows(Painter &painter, const Rect &viewport) {
                         // The box: an outline, a minus, and a plus's upright while closed.
                         const int      bx = x + (Indent - BoxSide) / 2, by = y + (rowHeight() - BoxSide) / 2;
                         const uint32_t edge = p.color(Role::FaceShadow), mark = p.color(Role::FaceText);
-                        const Rect     parts[] = {cut(bx, by, BoxSide, 1, viewport),
-                                                  cut(bx, by + BoxSide - 1, BoxSide, 1, viewport),
-                                                  cut(bx, by + 1, 1, BoxSide - 2, viewport),
-                                                  cut(bx + BoxSide - 1, by + 1, 1, BoxSide - 2, viewport)};
+                        const int      u = UiScale::textWhole(); // its lines u thick
+                        const int      side = BoxSide;
+                        const Rect parts[] = {cut(bx, by, side, u, viewport), cut(bx, by + side - u, side, u, viewport),
+                                              cut(bx, by + u, u, side - 2 * u, viewport),
+                                              cut(bx + side - u, by + u, u, side - 2 * u, viewport)};
                         for (const Rect &e : parts)
                                 if (!e.isEmpty()) (void)painter.fill(e, edge);
-                        const Rect minus = cut(bx + 2, by + BoxSide / 2, BoxSide - 4, 1, viewport);
+                        const int  mid = (side - u) / 2;
+                        const Rect minus = cut(bx + 2 * u, by + mid, side - 4 * u, u, viewport);
                         if (!minus.isEmpty()) (void)painter.fill(minus, mark);
-                        const Rect upright = cut(bx + BoxSide / 2, by + 2, 1, BoxSide - 4, viewport);
+                        const Rect upright = cut(bx + mid, by + 2 * u, u, side - 4 * u, viewport);
                         if (!open && !upright.isEmpty()) (void)painter.fill(upright, mark);
                 }
                 const Icon *icon = r.depth == 0 && _rootIcon != nullptr ? _rootIcon
@@ -367,7 +373,7 @@ void TreeView::paintRows(Painter &painter, const Rect &viewport) {
                         icon = _childIcon;
                 for (size_t k = 0; k < MaxPathIcons; ++k)
                         if (pathRows[k] == int(row)) icon = _pathIcons[k].icon;
-                if (icon != nullptr && icon->isValid() && icon->height <= 16)
+                if (icon != nullptr && icon->isValid() && icon->height <= GuiStyle::IconSize)
                         (void)painter.image(x + Indent, y + (rowHeight() - icon->height) / 2, *icon, background);
                 if (int(row) == editing()) continue;
                 const StringView name = _rows.name(row);
@@ -375,8 +381,8 @@ void TreeView::paintRows(Painter &painter, const Rect &viewport) {
                 const int        tw = int(font().textWidth(name));
                 const bool       selected = selection().isSelected(row);
                 const bool       current = int(row) == this->current();
-                const uint32_t   bg =
-                        drawLabel(painter, viewport, tx - 2, y, tw + 4, selected, focus, current, background);
+                const uint32_t   bg = drawLabel(painter, viewport, tx - 2 * UiScale::textWhole(), y,
+                                                tw + 4 * UiScale::textWhole(), selected, focus, current, background);
                 const Mark    *m = row - first < VisibleMarks && marks[row - first] >= 0
                                            ? &_marks[size_t(marks[row - first])]
                                            : nullptr;
@@ -391,18 +397,20 @@ void TreeView::paintRows(Painter &painter, const Rect &viewport) {
                         // The badge in a pill after the name, its text on a column (as a tab's).
                         const StringView badge(m->badge);
                         const int        bw = int(font().textWidth(badge));
-                        const int        bx = (tx + tw + 2 + 6 + 3) & ~3;
+                        const int        bx = (tx + tw + UiScale::px(8) + 3) & ~3;
                         const uint32_t   pill = level == 2   ? p.color(Role::CloseBox)
                                                 : level == 1 ? p.color(Role::Highlight)
                                                              : p.color(Role::FaceShadow);
                         const uint32_t   ink = level == 2 ? p.color(Role::CloseMark) : p.color(Role::HighlightText);
-                        const Rect       box = cut(bx - 4, y, bw + 8, rowHeight(), viewport);
+                        const Rect       box =
+                                cut(bx - UiScale::pxColumn(4), y, bw + UiScale::pxColumn(8), rowHeight(), viewport);
                         if (!box.isEmpty()) {
                                 (void)painter.fill(box, pill);
                                 (void)painter.text(bx, ty, badge, font(), ink, pill, uint16_t(bw > 0 ? bw : 1));
                         }
                 }
-                if (!selected && focus && current) focusRect(painter, viewport, tx - 2, y, tw + 4);
+                if (!selected && focus && current)
+                        focusRect(painter, viewport, tx - 2 * UiScale::textWhole(), y, tw + 4 * UiScale::textWhole());
         }
         return;
 }

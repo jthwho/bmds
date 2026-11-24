@@ -23,9 +23,9 @@ namespace {
 
         using Kind = TextDocument::EditKind;
 
-        constexpr uint16_t LineHeight = 16;     // unscii-16's: the editors draw in its cells
-        constexpr uint16_t MarkWidth = 8;       // the diagnostic mark's column, left of the numbers
-        constexpr uint16_t BreakMarkWidth = 16; // with breakpoints: their dot, the arrow, then the mark
+        // The marks' columns at the UI scale's text factor, as the editors' unscii cells are (devplan/uiscale.md).
+        constexpr UiScale::PxText MarkWidth{8};       // the diagnostic mark's column, left of the numbers
+        constexpr UiScale::PxText BreakMarkWidth{16}; // with breakpoints: their dot, the arrow, then the mark
         constexpr uint32_t MatchLines = 2000; // how far a bracket's match is looked for
         constexpr uint8_t  SlashKey = 0x38;   // HID's `/`
 
@@ -674,7 +674,8 @@ uint16_t CodeEdit::markWidth() const {
 }
 
 uint16_t CodeEdit::gutterWidth() const {
-        if (!_lineNumbers) return _diagnostics.isEmpty() && !_breakpointsEnabled ? 0 : markWidth() + 4;
+        if (!_lineNumbers)
+                return _diagnostics.isEmpty() && !_breakpointsEnabled ? 0 : markWidth() + 4 * GuiStyle::unit();
         // The mark's column, the digits, a space; a multiple of 4 so the text stays on its column.
         return uint16_t(((markWidth() + (_digits + 1) * cellWidth()) + 3) & ~3u);
 }
@@ -694,30 +695,34 @@ void CodeEdit::paintGutter(Painter &painter, uint32_t line, const Rect &row) {
         (void)painter.fill(row, _scheme.gutterBackground);
         if (line == UINT32_MAX) return;
         const int cy = row.y + row.height / 2; // the marks' middle
+        const int u = GuiStyle::unit();        // their pixels u × u
         if (hasBreakpoint(line)) {
                 // A dot, 10 pixels across, as spans.
                 static constexpr uint8_t Half[] = {2, 3, 4, 5, 5, 5, 5, 4, 3, 2};
                 Rect                     spans[sizeof(Half)];
                 for (size_t i = 0; i < sizeof(Half); ++i)
-                        spans[i] = Rect{uint16_t(row.x + 7 - Half[i]), uint16_t(cy - 5 + int(i)), uint16_t(Half[i] * 2),
-                                        1};
+                        spans[i] = Rect{uint16_t(row.x + (7 - Half[i]) * u), uint16_t(cy + (int(i) - 5) * u),
+                                        uint16_t(Half[i] * 2 * u), uint16_t(u)};
                 (void)painter.fill(Span<const Rect>(spans, sizeof(Half)), _scheme.breakpoint);
         }
         if (line == _executionLine) {
                 // An arrow: a shaft, then a head narrowing to the right.
                 Rect spans[12];
-                spans[0] = Rect{uint16_t(row.x + 2), uint16_t(cy - 2), 5, 4};
+                spans[0] = Rect{uint16_t(row.x + 2 * u), uint16_t(cy - 2 * u), uint16_t(5 * u), uint16_t(4 * u)};
                 for (int i = 0; i < 11; ++i) {
                         const int d = i - 5;
-                        spans[i + 1] = Rect{uint16_t(row.x + 7), uint16_t(cy + d), uint16_t(6 - (d < 0 ? -d : d)), 1};
+                        spans[i + 1] = Rect{uint16_t(row.x + 7 * u), uint16_t(cy + d * u),
+                                            uint16_t((6 - (d < 0 ? -d : d)) * u), uint16_t(u)};
                 }
                 (void)painter.fill(Span<const Rect>(spans, 12), _scheme.executionMark);
         }
         Severity worst;
         if (hasDiagnostic(line, worst)) {
                 const uint32_t color = worst == Severity::Error ? _scheme.error : _scheme.warning;
-                const uint16_t x = uint16_t(row.x + (_breakpointsEnabled ? BreakMarkWidth - 3 : 2));
-                (void)painter.fill(Rect{x, uint16_t(row.y + 4), uint16_t(_breakpointsEnabled ? 3 : 4), 8}, color);
+                const uint16_t x = uint16_t(row.x + (_breakpointsEnabled ? BreakMarkWidth - 3 * u : 2 * u));
+                (void)painter.fill(
+                        Rect{x, uint16_t(row.y + 4 * u), uint16_t((_breakpointsEnabled ? 3 : 4) * u), uint16_t(8 * u)},
+                        color);
         }
         if (!_lineNumbers) return;
         char           text[16];
@@ -727,9 +732,14 @@ void CodeEdit::paintGutter(Painter &painter, uint32_t line, const Rect &row) {
         int            x = int(right) - width;
         x &= ~3;
         const bool current = line == selection().cursor.line;
-        (void)painter.text(x, row.y, StringView(text, size_t(n)), Fonts::unscii16,
-                           current ? _scheme.gutterCurrent : _scheme.gutterText, _scheme.gutterBackground,
-                           uint16_t(row.x + row.width - x));
+        TextCell   cells[16];
+        for (int i = 0; i < n; ++i) {
+                cells[i].codepoint = uint8_t(text[i]);
+                cells[i].fg = current ? _scheme.gutterCurrent : _scheme.gutterText;
+                cells[i].bg = _scheme.gutterBackground;
+        }
+        (void)painter.cells(x, row.y, Span<const TextCell>(cells, size_t(n)), Fonts::unscii16, unsigned(u),
+                            uint16_t(row.x + row.width - x));
         return;
 }
 
@@ -875,9 +885,12 @@ void CodeEdit::paintOver(Painter &painter, uint32_t line, int y, const Rect &are
                 const int x0 = columnX(doc.columnOf(line, d.start, tabWidth()));
                 const int x1 = columnX(doc.columnOf(line, end, tabWidth())) + (end > text.size() ? cellWidth() : 0);
                 const uint32_t color = d.severity == Severity::Error ? _scheme.error : _scheme.warning;
-                for (int x = x0 < int(area.x) ? int(area.x) : x0; x < x1 && x < int(area.right()); x += 2) {
-                        const int up = ((x - x0) / 2) % 2;
-                        (void)painter.fill(Rect{uint16_t(x), uint16_t(y + LineHeight - 2 - up), 2, 1}, color);
+                const int      u = GuiStyle::unit(); // the wave's pixels u × u
+                for (int x = x0 < int(area.x) ? int(area.x) : x0; x < x1 && x < int(area.right()); x += 2 * u) {
+                        const int up = ((x - x0) / (2 * u)) % 2;
+                        (void)painter.fill(Rect{uint16_t(x), uint16_t(y + lineHeight() - (2 + up) * u), uint16_t(2 * u),
+                                                uint16_t(u)},
+                                           color);
                 }
         }
         return;
@@ -891,7 +904,7 @@ void CodeEdit::mouseMoved(const WindowManager::MouseEvent &event) {
         // Where the pointer is, without moving anything (TextEdit's own mapping).
         const Rect v = viewport();
         if (event.y < int(v.y) || event.y >= int(v.bottom())) return;
-        const uint32_t     line = uint32_t((event.y - v.y + int(scrollY())) / LineHeight);
+        const uint32_t     line = uint32_t((event.y - v.y + int(scrollY())) / lineHeight());
         const int          dx = event.x - columnX(0);
         const uint32_t     column = dx < 0 ? 0 : uint32_t(dx / cellWidth());
         const TextPosition at{line, document().byteAtColumn(line, column, tabWidth())};

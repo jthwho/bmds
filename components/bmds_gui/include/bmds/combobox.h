@@ -14,6 +14,7 @@
 #include <bmds/error.h>
 #include <bmds/stringview.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -38,7 +39,7 @@ class ComboBox : public Widget {
 
                 static constexpr size_t   MaxItems = 32;
                 static constexpr size_t   MaxText = 47;
-                static constexpr uint16_t ArrowWidth = 16; ///< The arrow's button.
+                static constexpr UiScale::PxColumn ArrowWidth{16}; ///< The arrow's button.
 
                 explicit ComboBox(Widget *parent);
                 ~ComboBox() override;

@@ -12,6 +12,7 @@
 #include <bmds/bitmapfont.h>
 #include <bmds/furniturelayout.h>
 #include <bmds/guiapplication.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -19,9 +20,9 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t Gap = 12; // the content from the buttons
+        constexpr UiScale::Px Gap{12}; // the content from the buttons
         constexpr uint8_t  Decorations = WindowFrame::Border | WindowFrame::TitleBar | WindowFrame::CloseButton;
-        constexpr uint16_t Spacing = 8; // between the content's rows
+        constexpr UiScale::Px Spacing{8}; // between the content's rows
 
         GuiWindow::Config configFor() {
                 GuiWindow::Config c;
@@ -37,8 +38,10 @@ namespace {
 
 } // namespace
 
-Dialog::Dialog(GuiApplication &app, StringView title, uint16_t width, uint16_t height)
-    : GuiWindow(app, configFor()), _width(static_cast<uint16_t>((width + 3u) & ~3u)), _height(height) {
+// The content's size as asked: logical pixels unless said (GuiLength, devplan/uiscale.md).
+Dialog::Dialog(GuiApplication &app, StringView title, GuiLength width, GuiLength height)
+    : GuiWindow(app, configFor()), _width(static_cast<uint16_t>((width.toPixelsAcross() + 3u) & ~3u)),
+      _height(height.toPixels()) {
         size_t n = title.size() < WindowManager::MaxTitle ? title.size() : WindowManager::MaxTitle;
         while (n > 0 && n < title.size() && (uint8_t(title[n]) & 0xc0) == 0x80) --n;
         setTitle(title.left(n)); // the window's: setTitle() changes it, open or not

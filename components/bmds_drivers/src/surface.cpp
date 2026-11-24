@@ -79,7 +79,8 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
         }
         if (turn != Turn::None) {
                 for (uint8_t *&scan : _scan) {
-                        scan = static_cast<uint8_t *>(Memory::alloc(MemSpace::PsramDma, stride() * shownHeight, o));
+                        scan = static_cast<uint8_t *>(
+                                Memory::alloc(MemSpace::PsramDma, scanStride() * scanHeight(), o));
                         if (scan == nullptr) {
                                 stop();
                                 return Error::NoMem;
@@ -135,22 +136,19 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
         // Black, by the DMA: the back buffer, then (double) the other too.
         err = fill(bounds(), 0x000000, WaitForever);
         if (err.isOk() && turn != Turn::None) {
-                // Black: the scan buffers (the bands a scaled picture leaves too), by the 2D-DMA's
-                // fill as if each were the surface's, then the picture turned into them.
-                const uint16_t w = _width, h = _height;
-                uint8_t       *drawn = _buffers[0];
-                _width = scanWidth();
-                _height = scanHeight();
-                _buffering = Buffering::Single; // no damage marked: the tiles are the picture's, not these
-                const bool bands = Ppa::scaled(h, uint16_t(uint32_t(_shownHeight) * 16 / h)) != _shownHeight;
+                // Black (RGB565 0): the bands a scaled picture leaves, cleared by the CPU and written
+                // out of its cache for the scan's DMA; then the picture turned into both buffers.
+                const bool bands =
+                        Ppa::scaled(_height, uint16_t(uint32_t(_shownHeight) * 16 / _height)) != _shownHeight;
+                const size_t scanBytes = scanStride() * scanHeight();
                 for (uint8_t *scan : _scan) {
-                        _buffers[0] = scan;
-                        if (err.isOk() && bands) err = fill(bounds(), 0x000000, WaitForever);
+                        if (!bands) break;
+                        std::memset(scan, 0, scanBytes);
+                        for (size_t off = 0; off < scanBytes; off += WriteBackChunk)
+                                (void)esp_cache_msync(
+                                        scan + off, scanBytes - off < WriteBackChunk ? scanBytes - off : WriteBackChunk,
+                                        ESP_CACHE_MSYNC_FLAG_DIR_C2M);
                 }
-                _buffering = Buffering::Double;
-                _buffers[0] = drawn;
-                _width = w;
-                _height = h;
                 const Deadline forever(WaitForever);
                 if (err.isOk()) err = turnAll(_scan[0], forever);
                 if (err.isOk()) err = turnAll(_scan[1], forever);
@@ -1268,7 +1266,7 @@ Result<uint32_t> Surface::presentTurned(const Deadline &deadline) {
 Error Surface::turnTiles(const uint32_t *tiles, uint8_t *to, const Deadline &deadline) {
         const int64_t      started = esp_timer_get_time();
         const Ppa::Picture from{_buffers[0], _width, _height, Ppa::Format::Rgb888};
-        const Ppa::Picture scan{to, scanWidth(), scanHeight(), Ppa::Format::Rgb888};
+        const Ppa::Picture scan{to, scanWidth(), scanHeight(), Ppa::Format::Rgb565}; // the panel takes it as it is
         Ppa::Rotation      rotation = Ppa::Rotation::None;
         switch (_turn) {
                 case Turn::Cw90: rotation = Ppa::Rotation::Cw90; break;

@@ -40,7 +40,7 @@ Rect SwitcherLayout::cellRect(size_t i) const {
 Rect SwitcherLayout::iconRect(size_t i) const {
         const Rect c = cellRect(i);
         if (c.isEmpty()) return c;
-        constexpr uint16_t Inset = (Cell - IconSide) / 2;
+        const uint16_t Inset = uint16_t((Cell - IconSide) / 2);
         return Rect{static_cast<uint16_t>(c.x + Inset), static_cast<uint16_t>(c.y + Inset), IconSide, IconSide};
 }
 

@@ -176,9 +176,22 @@ const IconPack *IconTheme::pack() {
 const Icon *IconTheme::packIcon(uint32_t id, uint16_t side) {
         const IconPack *p = pack();
         if (p == nullptr || id >= p->count()) return nullptr;
-        size_t s = 0;
-        while (s < IconPack::MaxSizes && p->side(s) != side) ++s;
+        // That side, else the largest the icon has under it, else its smallest (a pack of other
+        // sides: icons are drawn as they come, devplan/uiscale.md).
+        size_t s = IconPack::MaxSizes;
+        for (size_t i = 0; i < IconPack::MaxSizes; ++i) {
+                const uint16_t at = p->side(i);
+                if (at == 0 || p->pixels(id, at) == nullptr) continue;
+                if (at == side) {
+                        s = i;
+                        break;
+                }
+                const uint16_t best = s < IconPack::MaxSizes ? p->side(s) : 0;
+                if (s == IconPack::MaxSizes || (at < side && (best > side || at > best)) || (best > side && at < best))
+                        s = i;
+        }
         if (s == IconPack::MaxSizes) return nullptr;
+        side = p->side(s);
         if (_packIcons == nullptr) {
                 const size_t n = size_t(p->count()) * IconPack::MaxSizes;
                 _packIcons = static_cast<Icon *>(Memory::alloc(MemSpace::Psram, n * sizeof(Icon)));

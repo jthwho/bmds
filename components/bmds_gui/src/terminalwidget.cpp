@@ -9,6 +9,7 @@
  */
 
 #include <bmds/terminalwidget.h>
+#include <bmds/uiscale.h>
 
 #include <cstdio>
 #include <bmds/fdtable.h>
@@ -27,8 +28,16 @@ BMDS_NAMESPACE_BEGIN
 
 namespace {
 
-        constexpr uint16_t CellWidth = 8;
-        constexpr uint16_t CellHeight = 16;
+        // unscii-16's cell at the UI scale's whole factor for text (devplan/uiscale.md).
+        uint16_t cellFactor() {
+                return uint16_t(UiScale::textWhole());
+        }
+        uint16_t cellWidthNow() {
+                return uint16_t(8 * cellFactor());
+        }
+        uint16_t cellHeightNow() {
+                return uint16_t(16 * cellFactor());
+        }
         constexpr uint16_t DefaultColumns = 80;
         constexpr uint16_t DefaultRows = 8;
         constexpr int      WheelLines = 3;
@@ -101,7 +110,8 @@ void TerminalWidget::readColors() {
 }
 
 GuiSize TerminalWidget::sizeHint() const {
-        return GuiSize{uint16_t(DefaultColumns * CellWidth + 8), uint16_t(DefaultRows * CellHeight)};
+        return GuiSize{uint16_t(DefaultColumns * cellWidthNow() + UiScale::pxColumn(8)),
+                       uint16_t(DefaultRows * cellHeightNow())};
 }
 
 // ---- Running
@@ -309,10 +319,11 @@ void TerminalWidget::show(StringView text) {
 
 void TerminalWidget::fit() {
         const Rect     g = geometry();
-        const uint16_t usable = g.width > 4 ? uint16_t(g.width - 4) : 0;
-        uint16_t       columns = uint16_t(usable / CellWidth);
+        const uint16_t edge = uint16_t(UiScale::pxColumn(4));
+        const uint16_t usable = g.width > edge ? uint16_t(g.width - edge) : 0;
+        uint16_t       columns = uint16_t(usable / cellWidthNow());
         if (columns > MaxColumns) columns = MaxColumns;
-        const uint16_t rows = uint16_t(g.height / CellHeight);
+        const uint16_t rows = uint16_t(g.height / cellHeightNow());
         if (columns == 0 || rows == 0) return;
         {
                 Mutex::Locker lock(_lock, WaitForever);
@@ -356,8 +367,8 @@ void TerminalWidget::paint(Painter &painter) {
         _added = added;
         const int cursorRow = focused && isRunning() ? TerminalView::viewCursorRow(_screen, _offset) : -1;
         for (uint16_t r = 0; r < rows; ++r) {
-                const int y = int(g.y) + r * CellHeight;
-                if (y + CellHeight > int(g.bottom())) break;
+                const int y = int(g.y) + r * cellHeightNow();
+                if (y + cellHeightNow() > int(g.bottom())) break;
                 uint16_t            length = 0;
                 const TerminalCell *line = TerminalView::viewRow(_screen, _offset, r, length);
                 uint16_t            from = 0, to = 0;
@@ -365,7 +376,7 @@ void TerminalWidget::paint(Painter &painter) {
                 const size_t n =
                         TerminalView::cells(line, length, columns, _colors,
                                             cursorRow == r ? _screen.cursorColumn() : -1, _cells, MaxColumns, from, to);
-                (void)painter.cells(x, y, Span<const TextCell>(_cells, n), Fonts::unscii16,
+                (void)painter.cells(x, y, Span<const TextCell>(_cells, n), Fonts::unscii16, cellFactor(),
                                     uint16_t(g.right() > x ? g.right() - x : 0));
                 _screen.clearRowDamage(r);
         }
@@ -464,10 +475,10 @@ void TerminalWidget::pasted(void *arg, Error err, StringView type, StringView da
 TerminalSelection::Point TerminalWidget::pointAt(int x, int y, bool cell) {
         const Rect g = geometry();
         const int  rows = _screen.rows(), columns = _screen.columns();
-        int        r = y < int(g.y) ? 0 : (y - int(g.y)) / CellHeight;
+        int        r = y < int(g.y) ? 0 : (y - int(g.y)) / cellHeightNow();
         if (r >= rows) r = rows - 1;
         const int left = int((g.x + 3) & ~3u);
-        int       c = cell ? (x - left) / CellWidth : (x - left + CellWidth / 2) / CellWidth;
+        int       c = cell ? (x - left) / cellWidthNow() : (x - left + cellWidthNow() / 2) / cellWidthNow();
         if (c < 0) c = 0;
         if (c > (cell ? columns - 1 : columns)) c = cell ? columns - 1 : columns;
         return TerminalSelection::Point{TerminalView::lineOfViewRow(_screen, _offset, uint16_t(r)), uint16_t(c)};

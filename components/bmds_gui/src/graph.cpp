@@ -12,6 +12,7 @@
 #include <bmds/bevel.h>
 #include <bmds/bitmapfont.h>
 #include <bmds/graph.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -22,7 +23,7 @@ namespace {
         constexpr uint32_t CaptionColor = 0xe0e0e0;
         constexpr uint32_t WarnColor = 0xffb000;
         constexpr uint32_t CritColor = 0xff2020;
-        constexpr uint16_t Border = 2; // the health's, inside the bevel
+        constexpr UiScale::Px Border{2}; // the health's, inside the bevel
         constexpr size_t   BatchRects = 32;
 
         // Fills rectangles of one colour, a batch at a time.
@@ -154,7 +155,8 @@ void Graph::paint(Painter &painter) {
         const int64_t top = scale();
         {
                 Fills grid(painter, GridColor);
-                for (int q = 1; q < 4; ++q) grid.add(Rect{in.x, uint16_t(in.y + in.height * q / 4), in.width, 1});
+                for (int q = 1; q < 4; ++q)
+                        grid.add(Rect{in.x, uint16_t(in.y + in.height * q / 4), in.width, GuiStyle::unit()});
         }
         for (size_t s = 0; s < _series; ++s) {
                 Fills bars(painter, _colors[s]);
@@ -168,14 +170,16 @@ void Graph::paint(Painter &painter) {
         const auto level = [&](int64_t value, uint32_t color) {
                 if (value == NoLevel || value <= 0 || value > top) return;
                 const uint16_t h = GraphLayout::barHeight(value, top, in.height);
-                (void)painter.fill(Rect{in.x, uint16_t(in.y + in.height - (h > 0 ? h : 1)), in.width, 1}, color);
+                const uint16_t u = GuiStyle::unit();
+                (void)painter.fill(Rect{in.x, uint16_t(in.y + in.height - (h > u ? h : u)), in.width, u}, color);
         };
         level(_warn, WarnColor);
         level(_crit, CritColor);
-        if (_caption[0] != '\0' && in.height >= textHeight() + 4) {
-                const uint16_t x = uint16_t((in.x + 2 + GuiStyle::Column - 1) & ~(GuiStyle::Column - 1));
+        const uint16_t pad = uint16_t(UiScale::px(2));
+        if (_caption[0] != '\0' && in.height >= textHeight() + 2 * pad) {
+                const uint16_t x = uint16_t((in.x + pad + GuiStyle::Column - 1) & ~(GuiStyle::Column - 1));
                 const uint16_t room = uint16_t(in.right() > x ? in.right() - x : 0);
-                (void)painter.text(x, in.y + 2, StringView(_caption), font(), CaptionColor, FieldColor, room);
+                (void)painter.text(x, in.y + pad, StringView(_caption), font(), CaptionColor, FieldColor, room);
         }
         return;
 }

@@ -20,6 +20,7 @@
 #include <bmds/memory.h>
 #include <bmds/trash.h>
 #include <bmds/vfs.h>
+#include <bmds/uiscale.h>
 
 #include "filejobs.h"
 #include "propertiesdialog.h"
@@ -28,14 +29,14 @@ BMDS_NAMESPACE_BEGIN
 
 namespace {
 
-        constexpr uint16_t Width = 380;                         // the content's
-        constexpr uint16_t LabelWidth = 160;                    // the label column ("Original location:")
+        constexpr UiScale::PxColumn Width{380};                          // the content's
+        constexpr UiScale::PxColumn LabelWidth{160};                     // the label column ("Original location:")
         uint16_t           lineHeight() {                       // a label's
                 return GuiStyle::buttonHeight(GuiStyle::font());
         }
-        constexpr uint16_t IconSide = 32;
-        constexpr uint16_t TopHeight = IconSide; // the icon and the name
-        constexpr uint16_t RuleHeight = 9;
+        constexpr UiScale::PxIcon        IconSide{32};
+        constexpr const UiScale::PxIcon &TopHeight = IconSide; // the icon and the name
+        constexpr UiScale::Px            RuleHeight{9};
         constexpr size_t   MaxLines = 12;
         constexpr size_t   MaxValue = Label::MaxText;
         constexpr int      ResultOk = 1, ResultCancel = 2;
@@ -56,7 +57,8 @@ namespace {
                                 const Rect          &r = geometry();
                                 (void)painter.fill(r, p.color(WindowPalette::Role::Face));
                                 const uint16_t y = uint16_t(r.y + r.height / 2 - 1);
-                                (void)painter.fill(Rect{r.x, y, r.width, 1}, p.color(WindowPalette::Role::FaceShadow));
+                                (void)painter.fill(Rect{r.x, y, r.width, uint16_t(UiScale::textWhole())},
+                                                   p.color(WindowPalette::Role::FaceShadow));
                                 (void)painter.fill(Rect{r.x, uint16_t(y + 1), r.width, 1},
                                                    p.color(WindowPalette::Role::FaceHighlight));
                                 return;
@@ -352,7 +354,7 @@ namespace {
 } // namespace
 
 PropertiesDialog::PropertiesDialog(GuiApplication &app, FolderActions &actions, StringView title, uint16_t height)
-    : Dialog(app, title, Width, height), _actions(actions) {}
+    : Dialog(app, title, Width, GuiLength::pixels(height)), _actions(actions) {} // height: device pixels
 
 PropertiesDialog::~PropertiesDialog() {
         for (PropertiesDialog *&d : openDialogs)

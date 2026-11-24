@@ -11,7 +11,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/bevel.h>
 #include <bmds/itemview.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -31,11 +33,19 @@ class DetailsView : public ItemView {
                 /** @brief Told that column @p column was clicked (the owner sorts, then shows it). */
                 using SortAsked = void (*)(void *arg, DetailsView &view, size_t column);
 
-                /** @brief Returns a row's height: its font's ink box and 2 (18 for unscii). */
-                uint16_t rowHeight() const { return uint16_t(textHeight() + 2); }
+                /**
+                 * @brief Returns a row's height: its font's ink box and 2 (18 for unscii), the 2 at the
+                 *        UI scale's text factor (devplan/uiscale.md).
+                 */
+                uint16_t rowHeight() const { return uint16_t(textHeight() + 2 * UiScale::textWhole()); }
 
-                /** @brief Returns the header's height: its font's ink box and 4 (20 for unscii). */
-                uint16_t                  headerHeight() const { return uint16_t(textHeight() + 4); }
+                /**
+                 * @brief Returns the header's height: its font's ink box and its buttons' bevels (4 for
+                 *        unscii at 100 %: 20).
+                 */
+                uint16_t headerHeight() const {
+                        return uint16_t(textHeight() + 2 * Bevel::width(Bevel::Style::Raised));
+                }
                 static constexpr size_t   MaxColumns = 8;
 
                 explicit DetailsView(Widget *parent);

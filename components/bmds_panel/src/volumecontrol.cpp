@@ -16,6 +16,7 @@
 #include <bmds/memory.h>
 #include <bmds/menulayout.h>
 #include <bmds/sysconf.h>
+#include <bmds/uiscale.h>
 
 #include "volumecontrol.h"
 
@@ -26,10 +27,16 @@ namespace {
         using Role = WindowPalette::Role;
 
         constexpr int32_t  MuteNotch = VolumeControl::FloorDb - 1; // the slider's bottom
-        constexpr uint16_t PopupWidth = 96;                        // "-60 dBFS" and the label's padding
-        constexpr uint16_t PopupHeight = 196;                      // the level, the slider, the Mute button
-        constexpr uint16_t Margin = 6;                             // inside the popup's bevel
-        constexpr uint16_t LevelHeight = 20;
+        constexpr UiScale::PxColumn PopupWidth{96};                         // "-60 dBFS" and the label's padding
+        constexpr UiScale::Px       PopupHeight{196};                       // the level, the slider, the Mute button
+        constexpr UiScale::Px       Margin{6};                              // inside the popup's bevel
+
+        // Inside the bevel and the margin, out to a column (the texts start on one).
+        uint16_t innerInset() {
+                const uint32_t v = Bevel::width(Bevel::Style::Window) + Margin;
+                return uint16_t((v + GuiStyle::Column - 1) & ~uint32_t(GuiStyle::Column - 1));
+        }
+        constexpr UiScale::Px LevelHeight{20};
 
         enum Choice : int {
                 ChooseMute = 1,
@@ -110,7 +117,7 @@ void VolumePopup::changed(void *arg, Slider &, int32_t value) {
 
 void VolumePopup::resized() {
         const Rect    &g = geometry();
-        const uint16_t inner = Bevel::width(Bevel::Style::Window) + Margin;
+        const uint16_t inner = innerInset();
         if (_level != nullptr)
                 _level->setGeometry(
                         Rect{uint16_t(g.x + inner), uint16_t(g.y + inner), uint16_t(g.width - 2 * inner), LevelHeight});

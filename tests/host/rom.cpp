@@ -1055,9 +1055,11 @@ TEST_CASE("rom: the bmds icon theme: every icon as its PNG decodes, by id and by
         auto [icons, err] = IconPack::open(pack.span());
         REQUIRE(err.isOk());
         CHECK(icons.count() == bmds::IconIdCount);
+        // 16 and 32, and 24 and 48 for the UI scale (devplan/uiscale.md).
         CHECK(icons.side(0) == 16);
-        CHECK(icons.side(1) == 32);
-        CHECK(icons.side(2) == 0);
+        CHECK(icons.side(1) == 24);
+        CHECK(icons.side(2) == 32);
+        CHECK(icons.side(3) == 48);
 
         // rom/icons.list: NAME THEME SOURCE [mirror], an id a line.
         std::ifstream list(BMDS_ICONS_LIST);
@@ -1075,7 +1077,7 @@ TEST_CASE("rom: the bmds icon theme: every icon as its PNG decodes, by id and by
                 const std::string dir = theme == "glyphs" ? "/thirdparty/glyphs/png/"
                                         : theme == "bmds" ? "/rom/icons/png/"
                                                           : "/thirdparty/flat-color-icons/png/";
-                for (uint16_t side : {uint16_t(16), uint16_t(32)}) {
+                for (uint16_t side : {uint16_t(16), uint16_t(24), uint16_t(32), uint16_t(48)}) {
                         const std::string file = readHostFile(std::string(BMDS_ROOT_DIR) + dir + std::to_string(side) +
                                                               "x" + std::to_string(side) + "/" + source + ".png");
                         std::vector<uint32_t> want(size_t(side) * side);
@@ -1096,7 +1098,7 @@ TEST_CASE("rom: the bmds icon theme: every icon as its PNG decodes, by id and by
                 ++id;
         }
         CHECK(id == icons.count());
-        CHECK(icons.pixels(0, 24) == nullptr);
+        CHECK(icons.pixels(0, 20) == nullptr);
         CHECK(icons.pixels(icons.count(), 16) == nullptr);
         CHECK(icons.idOf("no-such-icon") == IconPack::NoIcon);
         CHECK(icons.idOf("") == IconPack::NoIcon);

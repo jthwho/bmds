@@ -14,6 +14,7 @@
 #include <bmds/itemview.h>
 #include <bmds/list.h>
 #include <bmds/treerows.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -45,8 +46,13 @@ class TreeView : public ItemView {
                 using RowsChanged = void (*)(void *arg, TreeView &view);
 
                 /** @brief Returns a row's height: its font's ink box and 2 (18 for unscii). */
-                uint16_t                  rowHeight() const { return uint16_t(textHeight() + 2); }
-                static constexpr uint16_t Indent = 16;
+                uint16_t rowHeight() const { // the text or the icon, a unit above and below
+                        const int u = UiScale::textWhole();
+                        const int text = textHeight() + 2 * u, icon = GuiStyle::IconSize + 2 * u;
+                        // At 100 % the text's alone, as before (a row of a small font unchanged).
+                        return uint16_t(UiScale::percent() > UiScale::MinPercent && icon > text ? icon : text);
+                }
+                static constexpr UiScale::PxColumn Indent{16};
 
                 explicit TreeView(Widget *parent);
 
@@ -166,7 +172,9 @@ class TreeView : public ItemView {
                                 const TreeRows &_rows;
                 };
 
-                static uint32_t textX(uint8_t depth) { return uint32_t(depth) * Indent + Indent + 16 + 4; }
+                static uint32_t textX(uint8_t depth) {
+                        return uint32_t(depth) * Indent + Indent + GuiStyle::IconSize + GuiStyle::IconGap;
+                }
                 bool            onBox(size_t row, uint32_t x) const;
                 void            changedRows(int keep); // rows changed: the model reset, row @p keep selected
 

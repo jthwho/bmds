@@ -14,6 +14,7 @@
 #include <bmds/scrollarea.h>
 #include <bmds/stringview.h>
 #include <bmds/textdocument.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -75,7 +76,7 @@ class TextEdit : public ScrollArea {
                 /** @brief The most style runs a line gets. */
                 static constexpr size_t MaxRuns = 64;
                 /** @brief The pixels between the left edge and the text. */
-                static constexpr uint16_t Margin = 4;
+                static constexpr UiScale::PxColumn Margin{4};
                 /** @brief The cursor's blink, on and off. */
                 static constexpr uint32_t BlinkMs = 500;
 
@@ -236,6 +237,9 @@ class TextEdit : public ScrollArea {
                 int columnX(uint32_t column) const;
                 /** @brief Returns a character cell's width in pixels. */
                 static uint16_t cellWidth();
+
+                /** @brief Returns a line's height in pixels (a cell's, at the UI scale's text factor). */
+                static uint16_t lineHeight();
 
                 // For subclasses' editing: one undo step of @p kind.
                 void        beginEdit(TextDocument::EditKind kind = TextDocument::EditKind::Other,

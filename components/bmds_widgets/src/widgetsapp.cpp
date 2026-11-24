@@ -42,6 +42,7 @@
 #include <bmds/slider.h>
 #include <bmds/tabwidget.h>
 #include <bmds/treeview.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -197,18 +198,24 @@ namespace {
                 _tabs->setChanged(tabChanged, this);
 
                 IconTheme &theme = application().icons();
-                (void)_file.addItem("&Open...", OpenFile, 0, StringView(), theme.find(IconId::DocumentOpen, 16));
+                (void)_file.addItem("&Open...", OpenFile, 0, StringView(),
+                                    theme.find(IconId::DocumentOpen, GuiStyle::IconSize));
                 (void)_file.addItem("Open &Several...", OpenFiles, 0, StringView(),
-                                    theme.find(IconId::DocumentOpen, 16));
-                (void)_file.addItem("Save &As...", SaveFile, 0, StringView(), theme.find(IconId::DocumentSaveAs, 16));
-                (void)_file.addItem("Choose &Folder...", ChooseFolder, 0, StringView(), theme.find(IconId::Folder, 16));
+                                    theme.find(IconId::DocumentOpen, GuiStyle::IconSize));
+                (void)_file.addItem("Save &As...", SaveFile, 0, StringView(),
+                                    theme.find(IconId::DocumentSaveAs, GuiStyle::IconSize));
+                (void)_file.addItem("Choose &Folder...", ChooseFolder, 0, StringView(),
+                                    theme.find(IconId::Folder, GuiStyle::IconSize));
                 (void)_file.addSeparator();
-                (void)_file.addItem("&Question...", Question, 0, StringView(), theme.find(IconId::DialogQuestion, 16));
-                (void)_file.addItem("&Copy...", Copy, 0, StringView(), theme.find(IconId::EditCopy, 16));
+                (void)_file.addItem("&Question...", Question, 0, StringView(),
+                                    theme.find(IconId::DialogQuestion, GuiStyle::IconSize));
+                (void)_file.addItem("&Copy...", Copy, 0, StringView(),
+                                    theme.find(IconId::EditCopy, GuiStyle::IconSize));
                 (void)_file.addSeparator();
-                (void)_file.addItem("E&xit", Quit, 0, "Alt+F4", theme.find(IconId::SystemLogOut, 16));
+                (void)_file.addItem("E&xit", Quit, 0, "Alt+F4", theme.find(IconId::SystemLogOut, GuiStyle::IconSize));
                 for (Menu *m : {&_file, &_view, &_help}) m->setTriggered(chosen, this);
-                (void)_help.addItem("&About", About, 0, StringView(), theme.find(IconId::HelpAbout, 16));
+                (void)_help.addItem("&About", About, 0, StringView(),
+                                    theme.find(IconId::HelpAbout, GuiStyle::IconSize));
                 (void)bar->addMenu("&File", _file);
                 (void)bar->addMenu("&View", _view);
                 (void)bar->addMenu("&Help", _help);
@@ -221,9 +228,9 @@ namespace {
                 (void)tools->addButton(nullptr, "Copy", tool, this);
 
                 // The tree's icons, copied once; the files' from the toolkit's FileIcons.
-                _owned[0].take(theme.find(IconId::Folder, 16));
-                _owned[1].take(theme.find(IconId::DriveHarddisk, 16));
-                _owned[2].take(theme.find(IconId::FolderOpen, 16));
+                _owned[0].take(theme.find(IconId::Folder, GuiStyle::IconSize));
+                _owned[1].take(theme.find(IconId::DriveHarddisk, GuiStyle::IconSize));
+                _owned[2].take(theme.find(IconId::FolderOpen, GuiStyle::IconSize));
 
                 _tree = Widget::create<TreeView>(_split);
                 // The files' side: both views, one shown.
@@ -265,7 +272,7 @@ namespace {
                 _colors.setFinished(colorFinished, this);
 
                 (void)_status->addField(0);
-                (void)_status->addField(160);
+                (void)_status->addField(UiScale::PxColumn{160});
                 status("Ready");
 
                 (void)Widget::create<Label>(_question.content(), "Is the toolkit furnished now?");

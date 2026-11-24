@@ -17,6 +17,7 @@
 #include <bmds/windowstack.h>
 #include <bmds/patternfiles.h>
 #include <bmds/sysconf.h>
+#include <bmds/uiscale.h>
 
 #include "previews.h"
 #include "themes.h"
@@ -56,8 +57,13 @@ namespace {
                 };
         } // namespace P
 
-        constexpr uint16_t Cell = 8;  // unscii-16's cell (the terminal's)
-        constexpr uint16_t Line = 16; // and its height
+        constexpr UiScale::PxText Cell{8};  // unscii-16's cell (the terminal's), at the text factor
+        constexpr UiScale::PxText Line{16}; // and its height
+
+        // A pixel of the previews' own pictures (bevels, marks, the pointer): u × u at the UI scale.
+        int unit() {
+                return UiScale::textWhole();
+        }
 
         uint16_t col(uint32_t x) {
                 return static_cast<uint16_t>((x + 3) & ~3u); // text on 4-pixel columns
@@ -108,7 +114,17 @@ namespace {
         void text(Painter &p, int x, int y, StringView s, uint32_t fg, uint32_t bg, const Rect &limit) {
                 const uint16_t cx = col(uint32_t(x));
                 if (cx >= limit.right() || y < limit.y || uint32_t(y) + Line > limit.bottom()) return;
-                (void)p.text(cx, y, s, Fonts::unscii16, fg, bg, static_cast<uint16_t>(limit.right() - cx));
+                // As cells, at the text factor (unscii's own cells: one a byte, ASCII here).
+                TextCell cells[64];
+                size_t   n = 0;
+                for (size_t i = 0; i < s.size() && n < sizeof(cells) / sizeof(cells[0]); ++i) {
+                        cells[n].codepoint = uint8_t(s[i]);
+                        cells[n].fg = fg;
+                        cells[n].bg = bg;
+                        ++n;
+                }
+                (void)p.cells(cx, y, Span<const TextCell>(cells, n), Fonts::unscii16, unsigned(unit()),
+                              static_cast<uint16_t>(limit.right() - cx));
                 return;
         }
 
@@ -118,14 +134,15 @@ namespace {
                 const uint32_t innerLit = raised ? c[P::FaceLight] : c[P::FaceDark];
                 const uint32_t outerDark = raised ? c[P::FaceDark] : c[P::FaceHighlight];
                 const uint32_t innerDark = raised ? c[P::FaceShadow] : c[P::FaceLight];
-                fill(p, x, y, w, 1, outerLit, limit);
-                fill(p, x, y, 1, h, outerLit, limit);
-                fill(p, x + 1, y + 1, w - 2, 1, innerLit, limit);
-                fill(p, x + 1, y + 1, 1, h - 2, innerLit, limit);
-                fill(p, x, y + h - 1, w, 1, outerDark, limit);
-                fill(p, x + w - 1, y, 1, h, outerDark, limit);
-                fill(p, x + 1, y + h - 2, w - 2, 1, innerDark, limit);
-                fill(p, x + w - 2, y + 1, 1, h - 2, innerDark, limit);
+                const int      u = unit(); // each ring u thick
+                fill(p, x, y, w, u, outerLit, limit);
+                fill(p, x, y, u, h, outerLit, limit);
+                fill(p, x + u, y + u, w - 2 * u, u, innerLit, limit);
+                fill(p, x + u, y + u, u, h - 2 * u, innerLit, limit);
+                fill(p, x, y + h - u, w, u, outerDark, limit);
+                fill(p, x + w - u, y, u, h, outerDark, limit);
+                fill(p, x + u, y + h - 2 * u, w - 2 * u, u, innerDark, limit);
+                fill(p, x + w - 2 * u, y + u, u, h - 2 * u, innerDark, limit);
                 return;
         }
 
@@ -137,10 +154,10 @@ namespace {
 
         using Frame = WindowFrame;
 
-        constexpr uint16_t Pad = 6;          // the client's content from its edges, and between rows
-        constexpr uint16_t InactiveTop = 10; // the windows' tops
-        constexpr uint16_t ActiveTop = 26;
-        constexpr uint16_t Hang = 10; // how far the tooltip reaches below the active window
+        constexpr UiScale::Px Pad{6};          // the client's content from its edges, and between rows
+        constexpr UiScale::Px InactiveTop{10}; // the windows' tops
+        constexpr UiScale::Px ActiveTop{26};
+        constexpr UiScale::Px Hang{10}; // how far the tooltip reaches below the active window
 
         int colDown(int x) {
                 return x & ~3;
@@ -160,7 +177,8 @@ namespace {
         // The active window's client area, from its top: the labels, the button and field, the item.
         uint16_t clientHeight(const Font &ui) {
                 const uint16_t line = uint16_t(ui.metrics().lineHeight);
-                return uint16_t(Pad + line + Pad + GuiStyle::buttonHeight(ui) + Pad + line + 4 + Pad + 2);
+                return uint16_t(Pad + line + Pad + GuiStyle::buttonHeight(ui) + Pad + line + UiScale::px(4) + Pad +
+                                UiScale::px(2));
         }
 
         uint16_t activeHeight(const Font &ui) {
@@ -168,7 +186,7 @@ namespace {
         }
 
         uint16_t inactiveHeight(const Font &ui) {
-                return uint16_t(activeHeight(ui) - 24);
+                return uint16_t(activeHeight(ui) - UiScale::px(24));
         }
 
 } // namespace
@@ -207,14 +225,15 @@ void PalettePreview::desktop(Painter &p, const Rect &g) {
 }
 
 GuiSize PalettePreview::sizeHint() const {
-        return GuiSize{360, heightForWidth(360)};
+        return GuiSize{UiScale::PxColumn{360}, heightForWidth(UiScale::PxColumn{360})};
 }
 
 uint16_t PalettePreview::heightForWidth(uint16_t) const {
         // The active window and the tooltip under it; the inactive one and the desktop's text under it.
         const Font     ui = font();
-        const uint32_t active = ActiveTop + activeHeight(ui) + Hang + 8;
-        const uint32_t inactive = InactiveTop + inactiveHeight(ui) + 8 + uint32_t(ui.metrics().lineHeight) + 6;
+        const uint32_t active = ActiveTop + activeHeight(ui) + Hang + UiScale::px(8);
+        const uint32_t inactive =
+                InactiveTop + inactiveHeight(ui) + UiScale::px(8) + uint32_t(ui.metrics().lineHeight) + UiScale::px(6);
         return uint16_t(active > inactive ? active : inactive);
 }
 
@@ -248,7 +267,7 @@ void PalettePreview::window(Painter &p, const Rect &r, bool active, const char *
                 icon.codepoint = b.icon;
                 icon.fg = _c[b.mark];
                 icon.bg = _c[b.face];
-                (void)p.cells(br.x, br.y, Span<const TextCell>(&icon, 1), Fonts::icons16, br.width);
+                (void)p.cells(br.x, br.y, Span<const TextCell>(&icon, 1), Fonts::icons16, unsigned(unit()), br.width);
                 bevel(p, br.x, br.y, br.width, br.height, true, _c, g);
         }
         const Rect tr = f.title();
@@ -264,34 +283,39 @@ void PalettePreview::window(Painter &p, const Rect &r, bool active, const char *
         // The face's things: text and disabled text; a button and a field; a selected item.
         const Font     ui = font();
         const uint16_t line = uint16_t(ui.metrics().lineHeight), bh = GuiStyle::buttonHeight(ui);
-        const int      left = col(in.x + 8);
+        const int      u = unit();
+        const int      left = col(in.x + UiScale::pxColumn(8));
         const Rect     inside = in.intersected(g);
         int            y = in.y + Pad;
-        const uint16_t textW = uint16_t(col(int(ui.textWidth("Text"))) + 12);
+        const uint16_t textW = uint16_t(col(int(ui.textWidth("Text"))) + UiScale::pxColumn(12));
         text(p, Rect{uint16_t(left), uint16_t(y), textW, line}, "Text", ui, _c[P::FaceText], _c[P::Face], inside);
         text(p, Rect{uint16_t(left + textW), uint16_t(y), uint16_t(in.right() - (left + textW)), line}, "Disabled", ui,
              _c[P::DisabledText], _c[P::Face], inside);
         y += line + Pad;
         // The button as Button draws it: its text a pad in, centred on its ink.
         const int bw = col(int(ui.textWidth("OK")) + 2 * GuiStyle::ButtonPad + 3);
+        const int b = 2 * u; // a bevel's two rings
         bevel(p, left, y, bw, bh, true, _c, inside);
-        fill(p, left + 2, y + 2, bw - 4, bh - 4, _c[P::Face], inside);
+        fill(p, left + b, y + b, bw - 2 * b, bh - 2 * b, _c[P::Face], inside);
         const int okX = col(left + (bw - int(ui.textWidth("OK"))) / 2);
-        text(p, Rect{uint16_t(okX), uint16_t(y + 2), uint16_t(left + bw - 2 - okX), uint16_t(bh - 4)}, "OK", ui,
+        text(p, Rect{uint16_t(okX), uint16_t(y + b), uint16_t(left + bw - b - okX), uint16_t(bh - 2 * b)}, "OK", ui,
              _c[P::FaceText], _c[P::Face], inside);
-        const int fx = col(left + bw + 8), fw = int(in.right()) - 8 - fx;
-        if (fw > 8) {
+        const int gap = UiScale::pxColumn(8);
+        const int fx = col(left + bw + gap), fw = int(in.right()) - gap - fx;
+        if (fw > gap) {
                 bevel(p, fx, y, fw, bh, false, _c, inside);
-                fill(p, fx + 2, y + 2, fw - 4, bh - 4, _c[P::FaceHighlight], inside);
-                text(p, Rect{uint16_t(col(fx + 4)), uint16_t(y + 2), uint16_t(fw - 8), uint16_t(bh - 4)}, "Field", ui,
-                     _c[P::FaceText], _c[P::FaceHighlight], inside);
+                fill(p, fx + b, y + b, fw - 2 * b, bh - 2 * b, _c[P::FaceHighlight], inside);
+                text(p,
+                     Rect{uint16_t(col(fx + UiScale::pxColumn(4))), uint16_t(y + b), uint16_t(fw - gap),
+                          uint16_t(bh - 2 * b)},
+                     "Field", ui, _c[P::FaceText], _c[P::FaceHighlight], inside);
         }
         y += bh + Pad;
-        const uint16_t sw = uint16_t(col(int(ui.textWidth("Selected item")) + 8 + 3));
-        const Rect     sel{uint16_t(left), uint16_t(y), sw, uint16_t(line + 4)};
+        const uint16_t sw = uint16_t(col(int(ui.textWidth("Selected item")) + UiScale::pxColumn(8) + 3));
+        const Rect     sel{uint16_t(left), uint16_t(y), sw, uint16_t(line + UiScale::px(4))};
         fill(p, sel.x, sel.y, sel.width, sel.height, _c[P::Highlight], inside);
-        text(p, Rect{uint16_t(left + 4), sel.y, uint16_t(sw - 4), sel.height}, "Selected item", ui,
-             _c[P::HighlightText], _c[P::Highlight], sel.intersected(inside));
+        text(p, Rect{uint16_t(left + UiScale::pxColumn(4)), sel.y, uint16_t(sw - UiScale::pxColumn(4)), sel.height},
+             "Selected item", ui, _c[P::HighlightText], _c[P::Highlight], sel.intersected(inside));
         return;
 }
 
@@ -302,27 +326,31 @@ void PalettePreview::paint(Painter &p) {
         const uint16_t line = uint16_t(ui.metrics().lineHeight);
         // On 4-pixel columns, as windows are: their buttons' glyphs and their text start on them.
         const int w = g.width;
-        const int ix = col(g.x + 12), ax = col(g.x + w / 4);
+        const int u = unit();
+        const int ix = col(g.x + UiScale::pxColumn(12)), ax = col(g.x + w / 4);
         window(p, Rect{uint16_t(ix), uint16_t(g.y + InactiveTop), uint16_t(colDown(w * 2 / 5)), inactiveHeight(ui)},
                false, "Inactive");
         const Rect active{uint16_t(ax), uint16_t(g.y + ActiveTop), uint16_t(colDown(w * 5 / 8)), activeHeight(ui)};
         window(p, active, true, "Active window");
-        text(p, Rect{uint16_t(ix), uint16_t(g.bottom() - line - 6), uint16_t(ax > ix ? ax - ix : 0), line}, "Desktop",
-             ui, _c[P::DesktopText], _c[P::Desktop], g);
+        text(p, Rect{uint16_t(ix), uint16_t(g.bottom() - line - UiScale::px(6)), uint16_t(ax > ix ? ax - ix : 0), line},
+             "Desktop", ui, _c[P::DesktopText], _c[P::Desktop], g);
         // A tooltip over the active window's corner, the pointer by it.
-        const int tw = col(int(ui.textWidth("Tooltip")) + 8 + 3), th = line + 4;
+        const int tw = col(int(ui.textWidth("Tooltip")) + UiScale::pxColumn(8) + 3), th = line + UiScale::px(4);
         const int tx = col(int(active.right()) - tw), ty = int(active.bottom()) + Hang - th;
         fill(p, tx, ty, tw, th, _c[P::ToolTipText], g);
-        fill(p, tx + 1, ty + 1, tw - 2, th - 2, _c[P::ToolTip], g);
-        text(p, Rect{uint16_t(tx + 4), uint16_t(ty + 1), uint16_t(tw - 5), uint16_t(th - 2)}, "Tooltip", ui,
-             _c[P::ToolTipText], _c[P::ToolTip], g);
-        const int px = tx - 14, py = ty - 14;
+        fill(p, tx + u, ty + u, tw - 2 * u, th - 2 * u, _c[P::ToolTip], g);
+        text(p,
+             Rect{uint16_t(tx + UiScale::pxColumn(4)), uint16_t(ty + u), uint16_t(tw - UiScale::pxColumn(4) - u),
+                  uint16_t(th - 2 * u)},
+             "Tooltip", ui, _c[P::ToolTipText], _c[P::ToolTip], g);
+        // The pointer, its pixels u × u.
+        const int px = tx - 14 * u, py = ty - 14 * u;
         for (int i = 0; i < 11; ++i) {
-                fill(p, px, py + i, 1, 1, _c[P::CursorEdge], g);
-                if (i > 1) fill(p, px + 1, py + i, i - 1, 1, _c[P::CursorFill], g);
-                fill(p, px + i, py + i, 1, 1, _c[P::CursorEdge], g);
+                fill(p, px, py + i * u, u, u, _c[P::CursorEdge], g);
+                if (i > 1) fill(p, px + u, py + i * u, (i - 1) * u, u, _c[P::CursorFill], g);
+                fill(p, px + i * u, py + i * u, u, u, _c[P::CursorEdge], g);
         }
-        fill(p, px, py + 11, 7, 1, _c[P::CursorEdge], g);
+        fill(p, px, py + 11 * u, 7 * u, u, _c[P::CursorEdge], g);
         return;
 }
 
@@ -339,11 +367,11 @@ void TerminalPreview::reload() {
 }
 
 GuiSize TerminalPreview::sizeHint() const {
-        return GuiSize{360, 7 * Line + 8};
+        return GuiSize{UiScale::PxColumn{360}, uint16_t(7 * Line + UiScale::px(8))};
 }
 
 uint16_t TerminalPreview::heightForWidth(uint16_t) const {
-        return 7 * Line + 8;
+        return uint16_t(7 * Line + UiScale::px(8));
 }
 
 void TerminalPreview::paint(Painter &p) {
@@ -358,8 +386,8 @@ void TerminalPreview::paint(Painter &p) {
                         const char *text;
                         uint32_t    color;
         };
-        const int  left = g.x + 8;
-        int        y = g.y + 4;
+        const int  left = g.x + UiScale::pxColumn(8);
+        int        y = g.y + UiScale::px(4);
         const auto line = [&](std::initializer_list<Run> runs) {
                 int x = left;
                 for (const Run &r : runs) {
@@ -382,7 +410,7 @@ void TerminalPreview::paint(Painter &p) {
                         fill(p, x, y, 3 * Cell, Line, c, g);
                         char num[4];
                         std::snprintf(num, sizeof(num), "%2d", n);
-                        text(p, x + 4, y, StringView(num), lum > 1280 ? 0x000000 : 0xffffff, c, g);
+                        text(p, x + UiScale::pxColumn(4), y, StringView(num), lum > 1280 ? 0x000000 : 0xffffff, c, g);
                 }
                 y += Line;
         }

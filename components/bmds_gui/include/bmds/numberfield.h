@@ -12,6 +12,7 @@
 #include <bmds/config.h>
 #include <bmds/formmodels.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -40,7 +41,7 @@ class NumberField : public Widget {
                 using Changed = void (*)(void *arg, NumberField &field, int32_t value);
 
                 /** @brief The arrows' width. */
-                static constexpr uint16_t ArrowWidth = 16;
+                static constexpr UiScale::PxColumn ArrowWidth{16};
 
                 explicit NumberField(Widget *parent);
                 ~NumberField() override;

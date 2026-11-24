@@ -14,6 +14,7 @@
 #include <bmds/list.h>
 #include <bmds/scrollmodel.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -41,7 +42,7 @@ class ScrollBar : public Widget {
                 };
 
                 /** @brief Its thickness, and an arrow's length. */
-                static constexpr uint16_t Breadth = 16;
+                static constexpr UiScale::PxColumn Breadth{16};
 
                 ScrollBar(Widget *parent, Orientation orientation);
                 ~ScrollBar() override;

@@ -16,6 +16,7 @@
 #include <bmds/mnemonic.h>
 #include <bmds/stringview.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -44,7 +45,7 @@ class MenuBar : public Widget {
         public:
                 static constexpr size_t   MaxMenus = 10;
                 static constexpr size_t   MaxText = 23;
-                static constexpr uint16_t Height = 20; ///< A font row and 2 pixels above and below.
+                static constexpr UiScale::Px Height{20}; ///< A font row and 2 pixels above and below.
 
                 /** @brief Told that @p menu (title @p index's) is about to open from @p bar. */
                 using AboutToShow = void (*)(void *arg, MenuBar &bar, size_t index, Menu &menu);

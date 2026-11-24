@@ -69,7 +69,7 @@ uint16_t ProgressLayout::blocks(uint64_t value, uint64_t maximum, uint16_t width
 }
 
 uint16_t ButtonRow::buttonWidth(uint16_t textWidth) {
-        const uint32_t w = columnUp(uint32_t(textWidth) + 16); // ButtonPad each side
+        const uint32_t w = columnUp(uint32_t(textWidth) + 2u * UiScale::pxColumn(8)); // ButtonPad each side
         return static_cast<uint16_t>(w > MinWidth ? w : MinWidth);
 }
 

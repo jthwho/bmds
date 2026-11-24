@@ -58,7 +58,7 @@ Two existing rules constrain it: drawing into PSRAM is on **4-pixel columns** (`
 - **`auto`:** a panel held in the hand is seen from ~35 cm, a monitor from ~60: the reference
   density is 160 PPI for a panel, 96 for a monitor (Android's and the desktop's). Scale = PPI /
   reference, rounded to the nearest step, at least 100 %. The Tab5: 294 / 160 = 1.84 → 175 %; a
-  24" 1080p monitor showing 720p: 61 / 96 → 100 %. The step is checked by eye on the Tab5 (§8:
+  24" 1080p monitor showing 720p: 61 / 96 → 100 %. Checked by eye on the Tab5 and kept (§8:
   150 % gives a roomier 853×480 desktop, 200 % the sharpest whole-number one, 640×360).
 - **`Ui::scale()`** (bmds_ui, or bmds_gui if lower) returns it as a fixed-point value (percent), with
   watchers (as `GuiStyle::follow()`): every user re-lays out when it changes.
@@ -167,11 +167,36 @@ What programs were promised stays true; the scale is something they can ask abou
 3. **The Tab5's default:** 175 % by the formula, or decided by eye between 150, 175 and 200 once step 3
    runs.
 
+**Decided (the user, 2026-11-23):** 1. logical pixels for programs that don't declare scale
+awareness (the proposal; an opt-in flag for device pixels); 2. fractional steps allowed (100-300 %
+by 25); 3. the Tab5's default by eye among 150, 175 and 200 once step 3 runs (175 % until then).
+On 2026-11-24, having seen it: **175 %**, what `auto` gives the Tab5 (the formula stands; the host
+test `automatic(294, true) == 175` holds it).
+
 ## 9. Status
 
-- [ ] 1. Density and the setting.
-- [ ] 2. Fonts and the terminal.
-- [ ] 3. Window manager and panel.
-- [ ] 4. Toolkit and icons.
+- [x] 1. Density and the setting. (2026-11-23: `UiScale` in bmds_core (host-tested: `px`,
+  `pxColumn`, `whole`, `textWhole`, `iconSide`, `automatic`, listeners), each display's density
+  (the panel model's millimetres, a monitor's EDID), `display/scale`, `display`'s `Scale:` line;
+  the Tab5 175 % (293 PPI), the Olimex 100 % (54).)
+- [x] 2. Fonts and the terminal. (Font roles at the scale: TrueType by `px`, bitmap families by
+  `textWhole` (nearest, ties down); re-applied as it changes. `Painter::cells()` and
+  `GlyphRenderer::drawCellsScaled()` draw bitmap glyphs at a whole factor in 16-row bands (the
+  painter's strip). The terminal app and widget at the factor, a new terminal capped to the work
+  area. `font/terminal` (any font for the terminal) left for later.)
+- [~] 3. Window manager and panel. (`WindowFrame`'s sizes at the scale (`applyScale`), windows
+  re-framed around their client areas as it changes; the title-bar glyphs, the pointer (×
+  `textWhole`, save-under sized for 3×), bevel rings `textWhole` thick, menus, the switcher.
+  `Settings → Display`: Size (the scale), Panel (rotation, brightness).)
+- [~] 4. Toolkit and icons. (Layout constants as `UiScale::Px`/`PxColumn`/`PxText`/`PxIcon`, which
+  read at the scale where used (about 100 of them); arrows, ticks and tree boxes in units of
+  `textWhole`. Icons rendered at 16, 24, 32 and 48 (the pack 0.9 → 2.9 MB, the ROM 7.1 of 10 MB);
+  sides through `PxIcon` (175 %: 32 and 48), the theme falling back to the nearest it has.
+  Every widget's paint, layout and hit-testing gone through (2026-11-24): offsets, lines, focus
+  rings, tabs, tooltips, sliders, scroll bars, headers kept off the bevels, a single-column list
+  filling its width; sizes programs and dialogs pass are logical (`GuiLength`). The panel's tray
+  pictures, notifications, volume popup and wallpaper pattern, Settings' swatches and previews,
+  folder windows, the monitor, patch bay, viewer, player and editor too. The Olimex at 100 %
+  checked pixel-identical (a screenshot before and after). Left: the user's look on the Tab5.)
 - [ ] 5. Programs (after §8.1).
 - [ ] 6. Checks on both boards.

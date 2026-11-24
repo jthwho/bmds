@@ -578,7 +578,7 @@ uint32_t ItemView::drawLabel(Painter &painter, const Rect &clip, int x, int y, i
         (void)current;
         if (!selected) return background;
         const uint32_t bg = painter.palette().color(focus ? Role::Highlight : Role::Face);
-        const Rect     r = cutTo(x, y + 1, width, textHeight(), clip);
+        const Rect     r = cutTo(x, y + GuiStyle::unit(), width, textHeight(), clip);
         if (!r.isEmpty()) (void)painter.fill(r, bg);
         return bg;
 }
@@ -590,9 +590,10 @@ void ItemView::styleChanged() {
 
 void ItemView::focusRect(Painter &painter, const Rect &clip, int x, int y, int width) const {
         // The rows above and below the text's (an 18-pixel row), and its sides.
-        const int  h = textHeight() + 2;
-        const Rect edges[] = {cutTo(x, y, width, 1, clip), cutTo(x, y + h - 1, width, 1, clip),
-                              cutTo(x, y + 1, 1, h - 2, clip), cutTo(x + width - 1, y + 1, 1, h - 2, clip)};
+        const int  u = GuiStyle::unit(); // its lines' thickness, the row's margin
+        const int  h = textHeight() + 2 * u;
+        const Rect edges[] = {cutTo(x, y, width, u, clip), cutTo(x, y + h - u, width, u, clip),
+                              cutTo(x, y + u, u, h - 2 * u, clip), cutTo(x + width - u, y + u, u, h - 2 * u, clip)};
         for (const Rect &e : edges)
                 if (!e.isEmpty()) (void)painter.fill(e, painter.palette().color(Role::FaceShadow));
         return;
@@ -604,11 +605,10 @@ void ItemView::paintContent(Painter &painter, const Rect &viewport) {
                 // A drag's target row: framed in the highlight, two pixels.
                 const Rect     r = toWindow(rowRect(size_t(_dropRow)));
                 const uint32_t c = painter.palette().color(Role::Highlight);
-                if (r.width >= 4 && r.height >= 4) {
-                        const Rect edges[] = {
-                                Rect{r.x, r.y, r.width, 2}, Rect{r.x, uint16_t(r.bottom() - 2), r.width, 2},
-                                Rect{r.x, uint16_t(r.y + 2), 2, uint16_t(r.height - 4)},
-                                Rect{uint16_t(r.right() - 2), uint16_t(r.y + 2), 2, uint16_t(r.height - 4)}};
+                const uint16_t t = uint16_t(2 * GuiStyle::unit());
+                if (r.width >= 2 * t && r.height >= 2 * t) {
+                        Rect edges[4];
+                        GuiStyle::ring(r, t, edges);
                         for (const Rect &e : edges) (void)painter.fill(e.intersected(viewport), c);
                 }
         }
@@ -627,13 +627,18 @@ DragImage::Box ItemView::rowBox(size_t row) const {
 void ItemView::drawDragRow(DragPicture &picture, size_t row, const WindowPalette &palette) const {
         if (_model == nullptr) return;
         const DragImage::Box b = dragBox(row);
-        const Icon          *icon = _model->icon(row, 16);
-        if (icon != nullptr && icon->isValid()) picture.icon(b.x + 2, b.y + 1, *icon);
+        const Icon          *icon = _model->icon(row, GuiStyle::IconSize);
+        const int            u = GuiStyle::unit();
+        if (icon != nullptr && icon->isValid()) picture.icon(b.x + UiScale::px(2), b.y + u, *icon);
+        // The name past the icon (DetailsView's TextX, less the box's 2 pixels).
+        const int        textX = int(GuiStyle::IconSize) + UiScale::px(6);
+        const int        pad = UiScale::px(2);
         const StringView name = _model->text(row);
         const int        w = int(font().textWidth(name));
-        const int        room = b.width - 22 > 0 ? b.width - 22 : 0;
-        picture.fill(b.x + 20, b.y + 1, (w < room ? w : room) + 4, textHeight(), palette.color(Role::Highlight));
-        picture.text(b.x + 22, b.y + 1, name, font(), palette.color(Role::HighlightText), uint16_t(room));
+        const int        room = b.width - textX > 0 ? b.width - textX : 0;
+        picture.fill(b.x + textX - pad, b.y + u, (w < room ? w : room) + 2 * pad, textHeight(),
+                     palette.color(Role::Highlight));
+        picture.text(b.x + textX, b.y + u, name, font(), palette.color(Role::HighlightText), uint16_t(room));
         return;
 }
 

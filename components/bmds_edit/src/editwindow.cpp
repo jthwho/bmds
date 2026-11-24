@@ -16,6 +16,7 @@
 #include <bmds/iconid.h>
 #include <bmds/messagebox.h>
 #include <bmds/vfs.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -121,10 +122,10 @@ Error EditWindow::build() {
         _tabs->setChanged(tabChanged, this);
         _findBar->setToggled(findToggled, this);
         (void)_status->addField(0);   // messages
-        (void)_status->addField(112); // the language
-        (void)_status->addField(160); // line and column
-        (void)_status->addField(48);  // INS or OVR
-        (void)_status->addField(56);  // LF or CRLF
+        (void)_status->addField(UiScale::PxColumn{112}); // the language
+        (void)_status->addField(UiScale::PxColumn{160}); // line and column
+        (void)_status->addField(UiScale::PxColumn{48});  // INS or OVR
+        (void)_status->addField(UiScale::PxColumn{56});  // LF or CRLF
 
         for (FileDialog *d : {&_openDialog, &_saveDialog}) {
                 (void)d->addFilter("Text files",
@@ -136,8 +137,8 @@ Error EditWindow::build() {
         _saveDialog.setFinished(savedAs, this);
 
         IconTheme &theme = application().icons();
-        setIcon(theme.find(IconId::AccessoriesTextEditor, 16));
-        setLargeIcon(theme.find(IconId::AccessoriesTextEditor, 32));
+        setIcon(theme.find(IconId::AccessoriesTextEditor, GuiStyle::IconSize));
+        setLargeIcon(theme.find(IconId::AccessoriesTextEditor, GuiStyle::LargeIconSize));
         readSettings();
         (void)_settings.start("editor", settingsChanged, this);
         _column->relayout();
@@ -146,28 +147,38 @@ Error EditWindow::build() {
 
 Error EditWindow::buildMenus() {
         IconTheme &theme = application().icons();
-        Error      err = _fileMenu.addItem("&New", ChooseNew, 0, "Ctrl+N", theme.find(IconId::DocumentNew, 16));
+        Error      err =
+                _fileMenu.addItem("&New", ChooseNew, 0, "Ctrl+N", theme.find(IconId::DocumentNew, GuiStyle::IconSize));
         if (err.isOk())
-                err = _fileMenu.addItem("&Open...", ChooseOpen, 0, "Ctrl+O", theme.find(IconId::DocumentOpen, 16));
-        if (err.isOk()) err = _fileMenu.addItem("&Save", ChooseSave, 0, "Ctrl+S", theme.find(IconId::DocumentSave, 16));
+                err = _fileMenu.addItem("&Open...", ChooseOpen, 0, "Ctrl+O",
+                                        theme.find(IconId::DocumentOpen, GuiStyle::IconSize));
+        if (err.isOk())
+                err = _fileMenu.addItem("&Save", ChooseSave, 0, "Ctrl+S",
+                                        theme.find(IconId::DocumentSave, GuiStyle::IconSize));
         if (err.isOk())
                 err = _fileMenu.addItem("Save &As...", ChooseSaveAs, 0, "Ctrl+Shift+S",
-                                        theme.find(IconId::DocumentSaveAs, 16));
+                                        theme.find(IconId::DocumentSaveAs, GuiStyle::IconSize));
         if (err.isOk()) err = _fileMenu.addItem("Save A&ll", ChooseSaveAll);
         if (err.isOk()) err = _fileMenu.addItem("&Revert", ChooseRevert);
         if (err.isOk()) err = _fileMenu.addSeparator();
         if (err.isOk())
-                err = _fileMenu.addItem("&Close", ChooseClose, 0, "Ctrl+W", theme.find(IconId::WindowClose, 16));
-        if (err.isOk()) err = _fileMenu.addItem("&Quit", ChooseQuit, 0, "Ctrl+Q", theme.find(IconId::SystemLogOut, 16));
+                err = _fileMenu.addItem("&Close", ChooseClose, 0, "Ctrl+W",
+                                        theme.find(IconId::WindowClose, GuiStyle::IconSize));
+        if (err.isOk())
+                err = _fileMenu.addItem("&Quit", ChooseQuit, 0, "Ctrl+Q",
+                                        theme.find(IconId::SystemLogOut, GuiStyle::IconSize));
         // The Edit menu is made each time it opens (what can be done then); the View menu too.
         if (err.isOk()) err = _fileMenu.addSubmenu("New from &Template", _newMenu);
         if (err.isOk()) err = _newMenu.addItem("&Text Document", ChooseTemplate + 0);
         if (err.isOk()) err = _newMenu.addItem("&AngelScript Program", ChooseTemplate + 1);
         if (err.isOk()) err = _newMenu.addItem("AngelScript &Game", ChooseTemplate + 2);
-        if (err.isOk()) err = _runMenu.addItem("&Run", ChooseRun, 0, "F5", theme.find(IconId::MediaPlaybackStart, 16));
+        if (err.isOk())
+                err = _runMenu.addItem("&Run", ChooseRun, 0, "F5",
+                                       theme.find(IconId::MediaPlaybackStart, GuiStyle::IconSize));
         if (err.isOk()) err = _runMenu.addItem("Run &Without Debugging", ChooseRunNoDebug, 0, "Ctrl+F5");
         if (err.isOk())
-                err = _runMenu.addItem("&Stop", ChooseStop, 0, "Shift+F5", theme.find(IconId::MediaPlaybackStop, 16));
+                err = _runMenu.addItem("&Stop", ChooseStop, 0, "Shift+F5",
+                                       theme.find(IconId::MediaPlaybackStop, GuiStyle::IconSize));
         if (err.isOk()) err = _runMenu.addItem("&Check", ChooseCheck, 0, "Ctrl+F7");
         if (err.isOk()) err = _runMenu.addSeparator();
         if (err.isOk()) err = _runMenu.addItem("&Next Problem", ChooseNextProblem, 0, "F8");
@@ -189,12 +200,13 @@ Error EditWindow::buildMenus() {
         if (err.isOk()) err = _debugMenu.addItem("Clear W&atches", ChooseClearWatches);
         if (err.isOk())
                 err = _helpMenu.addItem("&Help on the Word", ChooseHelpWord, 0, "F1",
-                                        theme.find(IconId::HelpContents, 16));
+                                        theme.find(IconId::HelpContents, GuiStyle::IconSize));
         if (err.isOk()) err = _helpMenu.addSubmenu("&Guide", _guideMenu);
         if (err.isOk()) err = _helpMenu.addSubmenu("&Examples", _examplesMenu);
         if (err.isOk()) err = _helpMenu.addSeparator();
         if (err.isOk())
-                err = _helpMenu.addItem("&About", ChooseAbout, 0, StringView(), theme.find(IconId::HelpAbout, 16));
+                err = _helpMenu.addItem("&About", ChooseAbout, 0, StringView(),
+                                        theme.find(IconId::HelpAbout, GuiStyle::IconSize));
         for (Menu *m : {&_fileMenu, &_editMenu, &_viewMenu, &_helpMenu, &_endingsMenu, &_languageMenu, &_schemeMenu,
                         &_runMenu, &_newMenu, &_debugMenu, &_guideMenu, &_examplesMenu})
                 m->setTriggered(chosen, this);
@@ -215,23 +227,26 @@ void EditWindow::aboutToShow(void *arg, MenuBar &, size_t index, Menu &menu) {
                 const bool writable = e != nullptr && !e->isReadOnly();
                 menu.clear();
                 (void)menu.addItem("&Undo", ChooseUndo, on(e != nullptr && e->document().canUndo()), "Ctrl+Z",
-                                   theme.find(IconId::EditUndo, 16));
+                                   theme.find(IconId::EditUndo, GuiStyle::IconSize));
                 (void)menu.addItem("&Redo", ChooseRedo, on(e != nullptr && e->document().canRedo()), "Ctrl+Y",
-                                   theme.find(IconId::EditRedo, 16));
+                                   theme.find(IconId::EditRedo, GuiStyle::IconSize));
                 (void)menu.addSeparator();
-                (void)menu.addItem("Cu&t", ChooseCut, on(sel && writable), "Ctrl+X", theme.find(IconId::EditCut, 16));
-                (void)menu.addItem("&Copy", ChooseCopy, on(sel), "Ctrl+C", theme.find(IconId::EditCopy, 16));
-                (void)menu.addItem("&Paste", ChoosePaste, on(writable), "Ctrl+V", theme.find(IconId::EditPaste, 16));
+                (void)menu.addItem("Cu&t", ChooseCut, on(sel && writable), "Ctrl+X",
+                                   theme.find(IconId::EditCut, GuiStyle::IconSize));
+                (void)menu.addItem("&Copy", ChooseCopy, on(sel), "Ctrl+C",
+                                   theme.find(IconId::EditCopy, GuiStyle::IconSize));
+                (void)menu.addItem("&Paste", ChoosePaste, on(writable), "Ctrl+V",
+                                   theme.find(IconId::EditPaste, GuiStyle::IconSize));
                 (void)menu.addItem("&Delete", ChooseDelete, on(sel && writable), "Del");
                 (void)menu.addItem("Select &All", ChooseSelectAll, on(e != nullptr), "Ctrl+A");
                 (void)menu.addSeparator();
                 (void)menu.addItem("&Find...", ChooseFind, on(e != nullptr), "Ctrl+F",
-                                   theme.find(IconId::EditFind, 16));
+                                   theme.find(IconId::EditFind, GuiStyle::IconSize));
                 (void)menu.addItem("Find &Next", ChooseFindNext, on(e != nullptr), "F3");
                 (void)menu.addItem("Find Pre&vious", ChooseFindPrevious, on(e != nullptr), "Shift+F3");
                 (void)menu.addItem("R&eplace...", ChooseReplace, on(writable), "Ctrl+H");
                 (void)menu.addItem("&Go to Line...", ChooseGoToLine, on(e != nullptr), "Ctrl+G",
-                                   theme.find(IconId::GoJump, 16));
+                                   theme.find(IconId::GoJump, GuiStyle::IconSize));
                 (void)menu.addSeparator();
                 (void)menu.addItem("&Indent", ChooseIndent, on(writable), "Tab");
                 (void)menu.addItem("U&nindent", ChooseUnindent, on(writable), "Shift+Tab");

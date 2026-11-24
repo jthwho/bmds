@@ -15,6 +15,7 @@
 #include <bmds/icongrid.h>
 #include <bmds/itemview.h>
 #include <bmds/windowpalette.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -41,9 +42,9 @@ class IconView : public ItemView {
                 /** @brief Told that rows moved to other cells (`cellOf()`). */
                 using Moved = void (*)(void *arg, IconView &view);
 
-                static constexpr uint16_t IconSide = 32;
-                static constexpr uint16_t Pad = 4;        ///< Around the grid, and in a cell.
-                static constexpr uint16_t LineWidth = 72; ///< A name's line at most (9 characters).
+                static constexpr UiScale::PxIcon   IconSide{32};
+                static constexpr UiScale::PxColumn Pad{4};         ///< Around the grid, and in a cell.
+                static constexpr UiScale::PxColumn LineWidth{72};  ///< A name's line at most (9 characters).
                 static constexpr size_t   LineBytes = 40; ///< A line kept (9 characters of up to 4 bytes).
 
                 explicit IconView(Widget *parent);

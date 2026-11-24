@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <bmds/config.h>
@@ -161,6 +162,7 @@ class Ppa {
                 Hardware *_hw = nullptr;
                 Semaphore _done{1, 0};
                 bool      _busy = false;
+                std::atomic<bool> _counted{false}; // in PsramTraffic::turning (cleared once, by its end)
 
                 friend struct PpaIsr;
 };

@@ -13,6 +13,7 @@
 #include <bmds/guiapplication.h>
 #include <bmds/tooltip.h>
 #include <bmds/windowstack.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -20,9 +21,9 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t Pad = 4;    // the text from the border, across
-        constexpr uint16_t PadY = 2;   // and down
-        constexpr uint16_t Below = 20; // under the pointer (its arrow's height)
+        constexpr UiScale::PxColumn Pad{4};    // the text from the border, across
+        constexpr UiScale::Px       PadY{2};   // and down
+        constexpr UiScale::Px       Below{20}; // under the pointer (its arrow's height)
         constexpr uint16_t Align = WindowStack::Align;
 
         GuiWindow::Config toolTipConfig() {
@@ -114,13 +115,14 @@ void ToolTip::open() {
                 widest = lw > widest ? lw : widest;
                 ++lines;
         }
-        uint32_t w = widest + 2 * Pad + 2;
+        const int u = UiScale::textWhole(); // the border's thickness
+        uint32_t  w = widest + 2 * Pad + 2 * u;
         w = (w + Align - 1) / Align * Align;
-        const uint16_t h = uint16_t(lines * textHeight() + 2 * PadY + 2);
+        const uint16_t h = uint16_t(lines * textHeight() + 2 * PadY + 2 * u);
         if (w > screen.width) w = screen.width;
         int x = _x;
         int y = _y + Below;
-        if (y + h > screen.bottom()) y = _y - h - 4;
+        if (y + h > screen.bottom()) y = _y - h - UiScale::px(4);
         if (x + int(w) > screen.right()) x = screen.right() - int(w);
         if (x < screen.x) x = screen.x;
         if (y < screen.y) y = screen.y;
@@ -149,17 +151,18 @@ void ToolTip::paint(Painter &painter) {
         const Rect          &g = geometry();
         const uint32_t       fg = p.color(Role::ToolTipText);
         const uint32_t       bg = p.color(Role::ToolTip);
-        const Rect           border[] = {{g.x, g.y, g.width, 1},
-                                         {g.x, uint16_t(g.bottom() - 1), g.width, 1},
-                                         {g.x, uint16_t(g.y + 1), 1, uint16_t(g.height - 2)},
-                                         {uint16_t(g.right() - 1), uint16_t(g.y + 1), 1, uint16_t(g.height - 2)}};
+        const uint16_t       u = uint16_t(UiScale::textWhole()); // the border's thickness
+        const Rect           border[] = {{g.x, g.y, g.width, u},
+                                         {g.x, uint16_t(g.bottom() - u), g.width, u},
+                                         {g.x, uint16_t(g.y + u), u, uint16_t(g.height - 2 * u)},
+                                         {uint16_t(g.right() - u), uint16_t(g.y + u), u, uint16_t(g.height - 2 * u)}};
         (void)painter.fill(Span<const Rect>(border), fg);
-        (void)painter.fill(Rect{uint16_t(g.x + 1), uint16_t(g.y + 1), uint16_t(g.width - 2), uint16_t(g.height - 2)},
-                           bg);
+        (void)painter.fill(
+                Rect{uint16_t(g.x + u), uint16_t(g.y + u), uint16_t(g.width - 2 * u), uint16_t(g.height - 2 * u)}, bg);
         StringView rest(_text);
-        int        y = g.y + 1 + PadY;
+        int        y = g.y + u + PadY;
         for (size_t i = 0; i < MaxLines && !rest.isEmpty(); ++i, y += textHeight())
-                (void)painter.text(g.x + Pad, y, nextLine(rest), font(), fg, bg, uint16_t(g.width - 2 - Pad));
+                (void)painter.text(g.x + Pad, y, nextLine(rest), font(), fg, bg, uint16_t(g.width - 2 * u - Pad));
         return;
 }
 

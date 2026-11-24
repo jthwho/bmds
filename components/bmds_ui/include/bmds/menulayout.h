@@ -19,6 +19,7 @@
 #include <bmds/rect.h>
 #include <bmds/span.h>
 #include <bmds/stringview.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -57,18 +58,19 @@ class MenuLayout {
                 };
 
                 static constexpr size_t   MaxItems = 32;
-                static constexpr uint16_t ItemHeight = 20; ///< An item at least: a 16-pixel row and 2 above and below.
-                static constexpr uint16_t ItemPad = 4;     ///< An item past the font's ink box (ascent + descent).
-                static constexpr uint16_t SeparatorHeight = 8; ///< The line in its middle.
-                static constexpr uint16_t Edge = 2;            ///< The bevel around (`Bevel::Style::Window`).
-                static constexpr uint16_t InsetY = 3;          ///< Above the first item (the edge included).
-                static constexpr uint16_t IconX = 8;           ///< The icon column's left.
-                static constexpr uint16_t IconSize = 16;
-                static constexpr uint16_t TextX = 32;       ///< The texts' left (4-pixel column).
-                static constexpr uint16_t ShortcutGap = 24; ///< Between a text and its shortcut.
-                static constexpr uint16_t ArrowWidth = 8;   ///< The submenu arrow (a glyph).
-                static constexpr uint16_t RightPad = 12;    ///< After the last column.
-                static constexpr uint16_t MinWidth = 96;
+                static constexpr UiScale::Px ItemHeight{
+                        20}; ///< An item at least: a 16-pixel row and 2 above and below.
+                static constexpr UiScale::Px       ItemPad{4}; ///< An item past the font's ink box (ascent + descent).
+                static constexpr UiScale::Px       SeparatorHeight{8}; ///< The line in its middle.
+                static constexpr UiScale::PxText   Edge{2};            ///< The bevel around (`Bevel::Style::Window`).
+                static constexpr UiScale::Px       InsetY{3};          ///< Above the first item (the edge included).
+                static constexpr UiScale::PxColumn IconX{8};           ///< The icon column's left.
+                static constexpr UiScale::PxIcon   IconSize{16};
+                static constexpr UiScale::PxColumn TextX{32};       ///< The texts' left (4-pixel column).
+                static constexpr UiScale::PxColumn ShortcutGap{24}; ///< Between a text and its shortcut.
+                static constexpr UiScale::PxText   ArrowWidth{8};   ///< The submenu arrow (a glyph).
+                static constexpr UiScale::PxColumn RightPad{12};    ///< After the last column.
+                static constexpr UiScale::PxColumn MinWidth{96};
 
                 /**
                  * @brief Lays @p items out, texts measured in @p font (kept: `drawMenu()` writes

@@ -12,6 +12,7 @@
 #include <bmds/colordialog.h>
 #include <bmds/guiwindow.h>
 #include <bmds/lineedit.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -24,18 +25,17 @@ namespace {
                                                0x008080, 0xc0c0c0, 0x808080, 0xff0000, 0x00ff00, 0xffff00,
                                                0x0000ff, 0xff00ff, 0x00ffff, 0xffffff};
 
-        constexpr uint16_t ContentWidth = 380;
-        constexpr uint16_t ContentHeight = 164;
-        constexpr uint16_t BarMargin = 8; // the value bar's arrow, left of its strip
-        constexpr uint16_t BarStrip = 16;
+        constexpr UiScale::PxColumn ContentWidth{380};
+        constexpr UiScale::Px       ContentHeight{164};
+        constexpr UiScale::PxColumn BarMargin{8}; // the value bar's arrow, left of its strip
+        constexpr UiScale::PxColumn BarStrip{16};
 
-        // A 1-pixel ring just inside @p r.
+        // A ring a line thick (GuiStyle::unit()) just inside @p r.
         void ring(Painter &painter, const Rect &r, uint32_t rgb) {
-                if (r.width < 3 || r.height < 3) return;
-                const Rect sides[] = {{r.x, r.y, r.width, 1},
-                                      {r.x, uint16_t(r.bottom() - 1), r.width, 1},
-                                      {r.x, uint16_t(r.y + 1), 1, uint16_t(r.height - 2)},
-                                      {uint16_t(r.right() - 1), uint16_t(r.y + 1), 1, uint16_t(r.height - 2)}};
+                const uint16_t u = GuiStyle::unit();
+                if (r.width < 3 * u || r.height < 3 * u) return;
+                Rect sides[4];
+                GuiStyle::ring(r, u, sides);
                 (void)painter.fill(Span<const Rect>(sides), rgb);
                 return;
         }
@@ -122,8 +122,8 @@ void ColorSwatch::paint(Painter &painter) {
         if (focusShown(*this)) {
                 // The focus: a ring in the highlight's color, the face's inside it, then the color.
                 ring(painter, in, p.color(Role::Highlight));
-                ring(painter, shrunk(in, 1), p.color(Role::Face));
-                in = shrunk(in, 2);
+                ring(painter, shrunk(in, GuiStyle::unit()), p.color(Role::Face));
+                in = shrunk(in, uint16_t(2 * GuiStyle::unit()));
         }
         (void)painter.fill(in, isEnabled() ? _rgb : p.color(Role::Face));
         return;
@@ -168,7 +168,9 @@ namespace detail {
                                 setFocusable(true);
                         }
 
-                        GuiSize sizeHint() const override { return GuiSize{180, 128}; }
+                        GuiSize sizeHint() const override {
+                                return GuiSize{uint16_t(UiScale::pxColumn(180)), uint16_t(UiScale::px(128))};
+                        }
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
@@ -184,10 +186,16 @@ namespace detail {
                                 const ColorModel::Hsv &hsv = _dialog._hsv;
                                 int                    cx = g.x + int(uint32_t(hsv.hue) * g.width / 360);
                                 int cy = g.y + int(uint32_t(255 - hsv.saturation) * (g.height - 1) / 255);
-                                cx = cx < g.x + 4 ? g.x + 4 : cx > int(g.right()) - 5 ? int(g.right()) - 5 : cx;
-                                cy = cy < g.y + 4 ? g.y + 4 : cy > int(g.bottom()) - 5 ? int(g.bottom()) - 5 : cy;
-                                ring(painter, Rect{uint16_t(cx - 4), uint16_t(cy - 4), 9, 9}, 0x000000);
-                                ring(painter, Rect{uint16_t(cx - 3), uint16_t(cy - 3), 7, 7}, 0xffffff);
+                                const int              u = GuiStyle::unit(); // the mark's pixels u × u
+                                const int              lo = 4 * u, hi = 5 * u;
+                                cx = cx < g.x + lo ? g.x + lo : cx > int(g.right()) - hi ? int(g.right()) - hi : cx;
+                                cy = cy < g.y + lo ? g.y + lo : cy > int(g.bottom()) - hi ? int(g.bottom()) - hi : cy;
+                                ring(painter,
+                                     Rect{uint16_t(cx - 4 * u), uint16_t(cy - 4 * u), uint16_t(9 * u), uint16_t(9 * u)},
+                                     0x000000);
+                                ring(painter,
+                                     Rect{uint16_t(cx - 3 * u), uint16_t(cy - 3 * u), uint16_t(7 * u), uint16_t(7 * u)},
+                                     0xffffff);
                                 if (focusShown(*this)) ring(painter, g, p.color(Role::Highlight));
                                 return;
                         }
@@ -274,7 +282,10 @@ namespace detail {
                                 setFocusable(true);
                         }
 
-                        GuiSize sizeHint() const override { return GuiSize{BarMargin + BarStrip + 4, 128}; }
+                        GuiSize sizeHint() const override {
+                                return GuiSize{uint16_t(BarMargin + BarStrip + UiScale::pxColumn(4)),
+                                               uint16_t(UiScale::px(128))};
+                        }
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();

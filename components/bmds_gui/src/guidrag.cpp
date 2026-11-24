@@ -120,22 +120,23 @@ void DragPicture::text(int x, int y, StringView text, const Font &font, uint32_t
 void DragPicture::badge(int right, int top, size_t count) {
         char digits[12];
         std::snprintf(digits, sizeof(digits), "%u", unsigned(count));
-        const int   w = int(std::strlen(digits)) * 8 + 8, h = 18;
+        const int         u = UiScale::textWhole(); // the glyphs' factor, as the terminal's (devplan/uiscale.md)
+        const int         w = (int(std::strlen(digits)) * 8 + 8) * u, h = 18 * u;
         const int   x = right - w;
         const BitmapFont &f = Fonts::unscii16;
         // A red pill with white digits, its corners cut.
         for (int r = 0; r < h; ++r)
                 for (int c = 0; c < w; ++c) {
-                        const bool corner = (r == 0 || r == h - 1) && (c == 0 || c == w - 1);
+                        const bool corner = (r < u || r >= h - u) && (c < u || c >= w - u);
                         if (!corner) put(x + c, top + r, 0xffc83030);
                 }
-        int at = x + 4;
+        int at = x + 4 * u;
         for (const char ch : StringView(digits)) {
                 const Glyph g = f.glyph(uint8_t(ch));
-                for (int r = 0; r < f.height(); ++r)
-                        for (int c = 0; c < 8; ++c)
-                                if ((g.rows[r] & (0x80u >> c)) != 0) put(at + c, top + 1 + r, 0xffffffff);
-                at += 8;
+                for (int r = 0; r < f.height() * u; ++r)
+                        for (int c = 0; c < 8 * u; ++c)
+                                if ((g.rows[r / u] & (0x80u >> (c / u))) != 0) put(at + c, top + u + r, 0xffffffff);
+                at += 8 * u;
         }
         return;
 }

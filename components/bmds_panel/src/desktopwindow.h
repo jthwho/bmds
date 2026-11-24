@@ -17,6 +17,7 @@
 #include <bmds/itemmodel.h>
 #include <bmds/list.h>
 #include <bmds/tiledpattern.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -38,7 +39,7 @@ BMDS_NAMESPACE_BEGIN
 class DesktopWindow final : public GuiWindow {
         public:
                 /** @brief An icon's side, in pixels. */
-                static constexpr uint16_t IconSide = IconView::IconSide;
+                static constexpr const UiScale::PxIcon &IconSide = IconView::IconSide;
 
                 /** @brief Told that item @p item was opened. */
                 using Opened = void (*)(void *arg, size_t item);

@@ -192,6 +192,7 @@ class BlitChain {
                 Hardware  *_hw = nullptr;
                 Semaphore  _done{1, 0};
                 bool       _busy = false; // a job enqueued and not yet seen done
+                std::atomic<bool> _counted{false}; // in PsramTraffic::drawing (cleared once: its end or a recovery)
                 uint64_t          _submittedUs = 0;             // when the job under way was enqueued
                 std::atomic<bool> _picked{false};               // the job under way has its channels (the ISR's)
                 std::atomic<bool> _overrun{false};              // its receive descriptors ran out (the ISR's)

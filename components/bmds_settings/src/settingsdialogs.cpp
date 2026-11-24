@@ -17,6 +17,7 @@
 #include <bmds/password.h>
 #include <bmds/shacrypt.h>
 #include <bmds/vfs.h>
+#include <bmds/uiscale.h>
 
 #include "settingsdialogs.h"
 

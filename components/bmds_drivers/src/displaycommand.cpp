@@ -24,6 +24,7 @@
 #include <bmds/shell.h>
 #include <bmds/sysconf.h>
 #include <bmds/task.h>
+#include <bmds/uiscale.h>
 #include <bmds/videomodes.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -160,6 +161,20 @@ namespace {
                 ctx.printf("Backlight: %u Hz, %u per mille of each period\n", static_cast<unsigned>(p->backlightHz()),
                            static_cast<unsigned>(p->backlightPermille()));
                 return Shell::ExitSuccess;
+        }
+
+        // The UI scale and where it comes from (devplan/uiscale.md).
+        void showScale(CommandContext &ctx) {
+                auto [d, err] = Display::display(0);
+                if (err.isError() || !d->isRunning()) return;
+                String value;
+                if (SysConf::get(StringView("display/scale"), value).isError()) (void)value.assign("auto");
+                const uint16_t ppi = d->ppi();
+                ctx.printf("Scale:    %u%% (display/scale %s; %s%s, %u pixels an inch)\n",
+                           static_cast<unsigned>(UiScale::percent()), value.cStr(),
+                           d->isHandheld() ? "held in the hand" : "a monitor", ppi == 0 ? ": its size unknown" : "",
+                           static_cast<unsigned>(ppi));
+                return;
         }
 
         int showStatus(CommandContext &ctx) {
@@ -435,6 +450,10 @@ namespace {
                            static_cast<unsigned>(s.underruns), static_cast<unsigned>(s.stalls),
                            static_cast<unsigned>(s.resyncs), static_cast<unsigned>(s.rebuilds),
                            static_cast<unsigned>(s.failures));
+                if (s.underruns > 0)
+                        ctx.printf("Underruns while: drawing %u, turning %u, both %u, neither %u (2D-DMA, PPA)\n",
+                                   static_cast<unsigned>(s.underrunsDrawing), static_cast<unsigned>(s.underrunsTurning),
+                                   static_cast<unsigned>(s.underrunsBoth), static_cast<unsigned>(s.underrunsNeither));
                 ctx.printf("Surface:  %ux%u %s-buffered, %u presents shown\n", surface.width(), surface.height(),
                            surface.buffering() == Surface::Buffering::Double ? "double" : "single",
                            static_cast<unsigned>(surface.shownPresents()));
@@ -679,7 +698,11 @@ namespace {
 
         int runDisplay(CommandContext &ctx) {
                 const Args args = ctx.args();
-                if (args.size() == 1) return showStatus(ctx);
+                if (args.size() == 1) {
+                        const int status = showStatus(ctx);
+                        showScale(ctx);
+                        return status;
+                }
                 const char *what = args[1];
                 if (args.size() == 2 && std::strcmp(what, "edid") == 0) return showEdid(ctx, false);
                 if (args.size() == 3 && std::strcmp(what, "edid") == 0 && std::strcmp(args[2], "raw") == 0)

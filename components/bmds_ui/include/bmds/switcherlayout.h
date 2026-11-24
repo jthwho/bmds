@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <bmds/config.h>
 #include <bmds/rect.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -28,13 +29,13 @@ BMDS_NAMESPACE_BEGIN
  */
 class SwitcherLayout {
         public:
-                static constexpr uint16_t IconSide = 32;    ///< An icon's.
-                static constexpr uint16_t Cell = 48;        ///< A cell's side: the icon, 8 pixels around.
-                static constexpr uint16_t Margin = 12;      ///< Inside the box's edge.
-                static constexpr uint16_t TitleHeight = 24; ///< The title's field.
-                static constexpr uint16_t Gap = 8;          ///< Between the cells and the field.
+                static constexpr UiScale::PxIcon   IconSide{32};    ///< An icon's.
+                static constexpr UiScale::PxColumn Cell{48};        ///< A cell's side: the icon, 8 pixels around.
+                static constexpr UiScale::PxColumn Margin{12};      ///< Inside the box's edge.
+                static constexpr UiScale::Px       TitleHeight{24}; ///< The title's field.
+                static constexpr UiScale::Px       Gap{8};          ///< Between the cells and the field.
                 static constexpr size_t   MaxColumns = 8;
-                static constexpr uint16_t MinWidth = 256;
+                static constexpr UiScale::PxColumn MinWidth{256};
 
                 /** @brief Lays out @p count cells (one at least), as wide as @p maxWidth allows. */
                 void layout(size_t count, uint16_t maxWidth);

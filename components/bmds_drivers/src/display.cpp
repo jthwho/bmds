@@ -6,6 +6,7 @@
  * See LICENSE file in the project root folder for license information.
  */
 
+#include <cmath>
 #include <cstdlib>
 #include <sdkconfig.h>
 #include <bmds/board.h>
@@ -14,6 +15,7 @@
 #include <bmds/log.h>
 #include <bmds/staticobject.h>
 #include <bmds/sysconf.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -40,6 +42,18 @@ namespace {
                      0, 0, "auto|0|90|180|270", nullptr)
 
         constinit StaticObject<SysConf::Watcher> outputWatcher;
+
+        BMDS_SYSCONF(displayScale, "display/scale", Config::Type::Enum, "auto",
+                     "The UI scale in percent (everything the system draws: fonts, windows, menus, icons), "
+                     "or auto: from the display's density (devplan/uiscale.md)",
+                     0, 0, "auto|100|125|150|175|200|225|250|275|300", nullptr)
+
+        constinit StaticObject<SysConf::Watcher> scaleWatcher;
+
+        void scaleChanged(void *arg) {
+                static_cast<Display *>(arg)->applyScale();
+                return;
+        }
 
         // @p t with its sides swapped: a quarter turn's view of it.
         VideoTiming swapped(const VideoTiming &t) {
@@ -291,6 +305,9 @@ Result<Display *> Display::display(size_t number) {
                         outputWatcher.create();
                         const Error werr = outputWatcher->start(bmdsConf_displayOutput.key, outputChanged, &*slot);
                         if (werr.isError()) bmdsWarn("display/output isn't followed: %s", werr.desc());
+                        scaleWatcher.create();
+                        const Error serr = scaleWatcher->start(bmdsConf_displayScale.key, scaleChanged, &*slot);
+                        if (serr.isError()) bmdsWarn("display/scale isn't followed: %s", serr.desc());
                 }
                 slot->_stats.setName("display", int(number));
                 const Error err = Stats::add(slot->_stats);
@@ -407,6 +424,16 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
         const Surface::Turn turn = fixed != nullptr ? rotation() : Surface::Turn::None;
         const bool          quarter = turn == Surface::Turn::Cw90 || turn == Surface::Turn::Ccw90;
         _view = quarter ? swapped(timing) : timing;
+        // Its size on the glass: a panel's model says (as the scan stands, swapped as the view is),
+        // a monitor's EDID (its centimetres), else unknown.
+        _widthMm = _heightMm = 0;
+        if (DsiPanel *p = panel(); p != nullptr && p->model() != nullptr) {
+                _widthMm = quarter ? p->model()->heightMm : p->model()->widthMm;
+                _heightMm = quarter ? p->model()->widthMm : p->model()->heightMm;
+        } else if (auto [edid, eerr] = monitor(); eerr.isOk()) {
+                _widthMm = uint16_t(edid.widthCm * 10);
+                _heightMm = uint16_t(edid.heightCm * 10);
+        }
         if (_number == 0) _outputOn = outputByPolicy(_viewers.load(std::memory_order_acquire));
         Error err = _surface.start(_view.hActive, _view.vActive, buffering, Memory::Lifetime::System, turn);
         if (err.isOk()) err = _link.prepare(timing, d.dsiLanes);
@@ -414,7 +441,26 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
         if (err.isOk()) err = _link.started();
         if (err.isOk() && !_outputOn) err = setOutput(false, StartTimeoutMs); // as it was before
         if (err.isError()) stop();
+        if (err.isOk()) applyScale();
         return err;
+}
+
+uint16_t Display::ppi() const {
+        if (_widthMm == 0 || _heightMm == 0 || _view.hActive == 0) return 0;
+        // Along the diagonal: the same either way the picture is turned.
+        const double pixels = std::sqrt(double(_view.hActive) * _view.hActive + double(_view.vActive) * _view.vActive);
+        const double inches = std::sqrt(double(_widthMm) * _widthMm + double(_heightMm) * _heightMm) / 25.4;
+        return uint16_t(pixels / inches + 0.5);
+}
+
+void Display::applyScale() {
+        String value;
+        if (SysConf::get(bmdsConf_displayScale.key, value).isError() || value.view() == "auto") {
+                UiScale::set(UiScale::automatic(ppi(), isHandheld()));
+        } else {
+                UiScale::set(uint16_t(std::atoi(value.cStr())));
+        }
+        return;
 }
 
 Surface::Turn Display::rotation() {

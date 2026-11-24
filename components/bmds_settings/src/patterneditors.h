@@ -15,6 +15,7 @@
 #include <bmds/patternpalettes.h>
 #include <bmds/string.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -34,10 +35,11 @@ class SettingsWindow;
  */
 class PatternChooser final : public Widget {
         public:
-                static constexpr uint16_t SwatchWidth = 64;
-                static constexpr uint16_t SwatchHeight = 40;
-                static constexpr uint16_t CellWidth = 84;
-                static constexpr uint16_t CellHeight = 66;
+                // At the UI scale (devplan/uiscale.md).
+                static constexpr UiScale::PxColumn SwatchWidth{64};
+                static constexpr UiScale::Px       SwatchHeight{40};
+                static constexpr UiScale::PxColumn CellWidth{84};
+                static constexpr UiScale::Px       CellHeight{66};
 
                 /** @brief A grid in @p parent, @p form (laid out again when its rows change). */
                 PatternChooser(Widget *parent, ScrollView *form, SettingsWindow &window);
@@ -58,6 +60,8 @@ class PatternChooser final : public Widget {
                 struct Entry {
                                 char     name[65] = {};
                                 uint8_t *pixels = nullptr; // B, G, R: the swatch
+                                uint16_t width = 0;        // as it was made (the scale may change since)
+                                uint16_t height = 0;
                 };
 
                 void     clearEntries();

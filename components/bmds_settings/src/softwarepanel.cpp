@@ -13,6 +13,7 @@
 #include <bmds/formlayout.h>
 #include <bmds/guiapplication.h>
 #include <bmds/lineedit.h>
+#include <bmds/uiscale.h>
 #include "settingswindow.h"
 #include "softwarepanel.h"
 
@@ -26,7 +27,8 @@ namespace {
                         ShortList(Widget *parent, uint16_t rows) : DetailsView(parent), _rows(rows) {}
 
                         GuiSize sizeHint() const override {
-                                return GuiSize{200, uint16_t(headerHeight() + _rows * rowHeight() + 4)};
+                                return GuiSize{UiScale::PxColumn{200},
+                                               uint16_t(headerHeight() + _rows * rowHeight() + UiScale::px(4))};
                         }
 
                 private:

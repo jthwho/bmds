@@ -21,6 +21,7 @@
 #include <bmds/sys.h>
 #include <bmds/tabwidget.h>
 #include <bmds/windowmanager.h>
+#include <bmds/uiscale.h>
 
 #include "sysmonwindow.h"
 
@@ -193,7 +194,7 @@ Error SysmonWindow::build() {
         if (_tabs == nullptr || _status == nullptr) return Error::NoMem;
         _tabs->setStretch(1);
         (void)_status->addField(0);
-        (void)_status->addField(240);
+        (void)_status->addField(UiScale::PxColumn{240});
         Error err = buildOverview();
         if (err.isOk()) err = buildCpu();
         if (err.isOk()) err = buildProcesses();
@@ -206,8 +207,8 @@ Error SysmonWindow::build() {
         if (err.isError()) return err;
         _tabs->setChanged(tabChanged, this);
         IconTheme &theme = application().icons();
-        setIcon(theme.find(IconId::UtilitiesSystemMonitor, 16));
-        setLargeIcon(theme.find(IconId::UtilitiesSystemMonitor, 32));
+        setIcon(theme.find(IconId::UtilitiesSystemMonitor, GuiStyle::IconSize));
+        setLargeIcon(theme.find(IconId::UtilitiesSystemMonitor, GuiStyle::LargeIconSize));
         return Error::Ok;
 }
 
@@ -219,7 +220,7 @@ Error SysmonWindow::buildOverview() {
                 g = Widget::create<Graph>(graphs);
                 if (g == nullptr) return Error::NoMem;
                 g->setStretch(1);
-                g->setPreferredHeight(96);
+                g->setPreferredHeight(UiScale::Px{96});
         }
         for (size_t i = 0; i < 2; ++i) {
                 BoxLayout *line = row(p);
@@ -256,7 +257,7 @@ Error SysmonWindow::buildCpu() {
                 g = Widget::create<Graph>(graphs);
                 if (g == nullptr) return Error::NoMem;
                 g->setStretch(1);
-                g->setPreferredHeight(80);
+                g->setPreferredHeight(UiScale::Px{80});
         }
         static constexpr TableModel::Column Columns[] = {
                 {"Task", 140, Align::Left},      {"Process", 64, Align::Right},    {"Core", 48, Align::Right},
@@ -298,7 +299,7 @@ Error SysmonWindow::buildMemory() {
                 g = Widget::create<Graph>(graphs);
                 if (g == nullptr) return Error::NoMem;
                 g->setStretch(1);
-                g->setPreferredHeight(80);
+                g->setPreferredHeight(UiScale::Px{80});
                 g->setColor(0, 0x40c0ff);
         }
         static constexpr TableModel::Column Spaces[] = {
@@ -324,7 +325,7 @@ Error SysmonWindow::buildGroup(GroupPage &group, Tab tab, const char *title) {
                 g = Widget::create<Graph>(graphs);
                 if (g == nullptr) return Error::NoMem;
                 g->setStretch(1);
-                g->setPreferredHeight(80);
+                g->setPreferredHeight(UiScale::Px{80});
         }
         static constexpr TableModel::Column Columns[] = {
                 {"Counter", 260, Align::Left}, {"Value", 140, Align::Right},         {"Rate", 128, Align::Right},

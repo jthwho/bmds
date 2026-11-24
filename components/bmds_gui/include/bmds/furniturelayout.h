@@ -13,6 +13,7 @@
 #include <bmds/config.h>
 #include <bmds/rect.h>
 #include <bmds/span.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -24,7 +25,7 @@ BMDS_NAMESPACE_BEGIN
  * Reentrant.
  */
 struct MenuBarLayout {
-                static constexpr uint16_t Pad = 8; ///< Each side of a title's text.
+                static constexpr UiScale::PxColumn Pad{8}; ///< Each side of a title's text.
 
                 /**
                  * @brief Places titles whose texts are @p textWidths wide from @p x,
@@ -47,7 +48,7 @@ struct MenuBarLayout {
  * Reentrant.
  */
 struct SplitterLayout {
-                static constexpr uint16_t Handle = 4; ///< The handle's thickness.
+                static constexpr UiScale::PxColumn Handle{4}; ///< The handle's thickness.
 
                 /**
                  * @brief Returns the first side's size for @p wanted along @p length:
@@ -66,8 +67,8 @@ struct SplitterLayout {
  * Reentrant.
  */
 struct ProgressLayout {
-                static constexpr uint16_t Block = 8; ///< A block's width.
-                static constexpr uint16_t Gap = 4;   ///< Between blocks (blocks on 4-pixel columns).
+                static constexpr UiScale::PxColumn Block{8}; ///< A block's width.
+                static constexpr UiScale::PxColumn Gap{4};   ///< Between blocks (blocks on 4-pixel columns).
 
                 /** @brief Returns the blocks that fit @p width. */
                 static uint16_t capacity(uint16_t width) {
@@ -89,8 +90,8 @@ struct ProgressLayout {
  * Reentrant.
  */
 struct ButtonRow {
-                static constexpr uint16_t MinWidth = 76; ///< A button's least width.
-                static constexpr uint16_t Spacing = 8;   ///< Between buttons.
+                static constexpr UiScale::PxColumn MinWidth{76}; ///< A button's least width.
+                static constexpr UiScale::PxColumn Spacing{8};   ///< Between buttons.
 
                 /** @brief Returns the width of a button whose text is @p textWidth wide. */
                 static uint16_t buttonWidth(uint16_t textWidth);

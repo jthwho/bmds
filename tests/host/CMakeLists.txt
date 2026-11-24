@@ -58,6 +58,7 @@ add_executable(bmds_host_tests
         edid.cpp
         futex.cpp
         gui.cpp
+        uiscale.cpp
         settings.cpp
         imagecache.cpp
         memtest.cpp

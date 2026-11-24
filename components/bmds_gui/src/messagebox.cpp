@@ -15,6 +15,7 @@
 #include <bmds/lineeditmodel.h>
 #include <bmds/memory.h>
 #include <bmds/messagebox.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -22,12 +23,12 @@ namespace {
 
         using Role = WindowPalette::Role;
 
-        constexpr uint16_t Margin = 12;
-        constexpr uint16_t IconSide = 32;
-        constexpr uint16_t Gap = 12; // the icon from the text, the text from the buttons
-        constexpr uint16_t ButtonMin = 76;
-        constexpr uint16_t ButtonSpacing = 8;
-        constexpr uint16_t MinTextWidth = 200;
+        constexpr UiScale::PxColumn Margin{12};
+        constexpr UiScale::PxIcon   IconSide{32};
+        constexpr UiScale::PxColumn Gap{12}; // the icon from the text, the text from the buttons
+        constexpr UiScale::PxColumn ButtonMin{76};
+        constexpr UiScale::PxColumn ButtonSpacing{8};
+        constexpr UiScale::PxColumn MinTextWidth{200};
 
         struct Look {
                         IconId      icon;

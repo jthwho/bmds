@@ -496,8 +496,10 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   read its going). The locks are the system's now (`Input::locks()`, listeners), so Caps Lock on
   either kind of keyboard shows on both. `BoardKeyboard` in the board. Every check passed by hand,
   plugging it in and out too.)
-- [ ] 8. Recovery on the Tab5; releases, installer and update by board (§3.10), the main
-  build's recovery image by board (`BMDS_RECOVERY_BIN`).
+- [x] 8. Recovery on the Tab5; releases, installer and update by board (§3.10), the main
+  build's recovery image by board (`BMDS_RECOVERY_BIN`). (2026-11-23: §3.10's "Built"; a dev
+  release of both boards checked; bmds0 updated (after the IRAM fix, docs/platforms). Not yet
+  tried by hand: Esc held at power-on and BOOT held on the Tab5, and the installer in a browser.)
 - [ ] 8b. UI scale (`devplan/uiscale.md`, planned 2026-11-23): the display's density sets one scale
   (`display/scale`, auto ~175 % on the Tab5, 100 % on the Olimex's monitor) that fonts, frames,
   menus, widgets, icons, the pointer and the terminal go through; programs' numbers kept (§8 of
@@ -514,3 +516,6 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   directly (§3.5, "Later").
 - [ ] 18. The underruns as a full screen starts on the Tab5 (§3.5, "Open"): fills and turns kept
   apart while it starts, or the panel's refresh a little lower; then `scanout.underruns` stays 0.
+  (2026-11-24: the turned scan is RGB565 on the link too (the bridge can't widen it on this chip
+  revision, docs/platforms §4a'): window moves don't underrun, full-screen starts 1 in 5 (was 5 in
+  3), during a turn; `display stats` counts what ran at each. 60 MHz flickered: kept 80.)

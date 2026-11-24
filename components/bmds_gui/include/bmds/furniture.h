@@ -13,6 +13,7 @@
 #include <bmds/config.h>
 #include <bmds/stringview.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -50,7 +51,7 @@ class ToolBar : public BoxLayout {
 class StatusBar : public BoxLayout {
         public:
                 static constexpr size_t   MaxFields = 6;
-                static constexpr uint16_t Height = 24;
+                static constexpr UiScale::Px Height{24};
 
                 explicit StatusBar(Widget *parent);
 

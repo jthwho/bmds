@@ -16,6 +16,7 @@
 #include <bmds/system.h>
 #include <bmds/systemfonts.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -44,13 +45,17 @@ namespace {
 } // namespace
 
 void GuiStyle::drawArrow(Painter &painter, const Rect &rect, Arrow way, uint32_t color) {
+        // Its pixels u × u (the UI scale's text factor, devplan/uiscale.md).
+        const int  u = UiScale::textWhole();
         const int  cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
         const bool vertical = way == Arrow::Up || way == Arrow::Down;
         Rect       rows[4];
         for (int i = 0; i < 4; ++i) {
                 const int half = way == Arrow::Up || way == Arrow::Left ? i : 3 - i; // the row's half width
-                rows[i] = vertical ? Rect{uint16_t(cx - half), uint16_t(cy - 2 + i), uint16_t(2 * half + 1), 1}
-                                   : Rect{uint16_t(cx - 2 + i), uint16_t(cy - half), 1, uint16_t(2 * half + 1)};
+                rows[i] = vertical ? Rect{uint16_t(cx - half * u - u / 2), uint16_t(cy + (i - 2) * u),
+                                          uint16_t((2 * half + 1) * u), uint16_t(u)}
+                                   : Rect{uint16_t(cx + (i - 2) * u), uint16_t(cy - half * u - u / 2), uint16_t(u),
+                                          uint16_t((2 * half + 1) * u)};
         }
         (void)painter.fill(Span<const Rect>(rows), color);
         return;
@@ -356,7 +361,8 @@ GuiSize Label::sizeHint() const {
         char           text[MaxText + 1];
         const size_t   n = shown(text).length;
         const uint16_t width = columnUp(font().textWidth(StringView(text, n)) + 2 * GuiStyle::ButtonPad + frame);
-        return GuiSize{width > _minWidth ? width : _minWidth, buttonHeight()};
+        const uint16_t least = _minWidth.toPixelsAcross();
+        return GuiSize{width > least ? width : least, buttonHeight()};
 }
 
 void Label::paint(Painter &painter) {
@@ -379,11 +385,12 @@ void Label::paint(Painter &painter) {
         if (x < r.x) x = columnUp(r.x);
         if (_framed) drawBevel(painter, outer, _frame);
         (void)painter.fill(r, face);
-        if (_highlighted && !text.isEmpty() && x >= r.x + 4) {
+        const uint16_t pad = uint16_t(UiScale::pxColumn(4)), u = GuiStyle::unit();
+        if (_highlighted && !text.isEmpty() && x >= r.x + pad) {
                 // Lit around the text only, as a selected label is.
-                const uint32_t right = x + width + 4 < r.right() ? x + width + 4 : r.right();
-                (void)painter.fill(Rect{uint16_t(x - 4), uint16_t(GuiStyle::textTop(r, font(), false) - 1),
-                                        uint16_t(right - (x - 4)), uint16_t(textHeight() + 2)},
+                const uint32_t right = x + width + pad < r.right() ? x + width + pad : r.right();
+                (void)painter.fill(Rect{uint16_t(x - pad), uint16_t(GuiStyle::textTop(r, font(), false) - u),
+                                        uint16_t(right - (x - pad)), uint16_t(textHeight() + 2 * u)},
                                    bg);
         }
         if (!text.isEmpty() && x < r.right()) {
@@ -497,8 +504,9 @@ void Button::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
         GuiWindow           *window = this->window();
         const bool           isDefault = window != nullptr && window->defaultButton() == this;
-        const Rect           r = isDefault ? Rect{uint16_t(geometry().x + 1), uint16_t(geometry().y + 1),
-                                        uint16_t(geometry().width - 2), uint16_t(geometry().height - 2)}
+        const uint16_t       u = GuiStyle::unit(); // the outline's and the focus ring's lines
+        const Rect           r = isDefault ? Rect{uint16_t(geometry().x + u), uint16_t(geometry().y + u),
+                                        uint16_t(geometry().width - 2 * u), uint16_t(geometry().height - 2 * u)}
                                            : geometry();
         const bool           pressed = _down && _over;
         const bool           in = pressed || _checked; // drawn pressed in
@@ -514,25 +522,20 @@ void Button::paint(Painter &painter) {
         const uint32_t fg = isEnabled() ? p.color(Role::FaceText) : p.color(Role::DisabledText);
         if (isDefault) {
                 // The default button's dark outline, around its bevel.
-                const Rect &g = geometry();
-                const Rect  outline[] = {{g.x, g.y, g.width, 1},
-                                         {g.x, uint16_t(g.bottom() - 1), g.width, 1},
-                                         {g.x, uint16_t(g.y + 1), 1, uint16_t(g.height - 2)},
-                                         {uint16_t(g.right() - 1), uint16_t(g.y + 1), 1, uint16_t(g.height - 2)}};
+                Rect outline[4];
+                GuiStyle::ring(geometry(), u, outline);
                 (void)painter.fill(Span<const Rect>(outline), p.color(Role::FaceDark));
         }
         if (edged) drawBevel(painter, r, style);
         (void)painter.fill(face, bg);
-        if (hasFocus() && window != nullptr && window->isActive() && r.width > 4 && r.height > 4) {
+        if (hasFocus() && window != nullptr && window->isActive() && r.width > 4 * u && r.height > 4 * u) {
                 // The focus: a ring in the highlight's color where the bevel's inner line is (its
                 // outer edge without one), outside the text's rows, so it never crosses the text.
-                const uint16_t inset = edged && Bevel::width(style) >= 2 ? 1 : 0;
+                const uint16_t inset = edged && Bevel::width(style) >= 2 * u ? u : 0;
                 const Rect     f{uint16_t(r.x + inset), uint16_t(r.y + inset), uint16_t(r.width - 2 * inset),
                              uint16_t(r.height - 2 * inset)};
-                const Rect     ring[] = {{f.x, f.y, f.width, 1},
-                                         {f.x, uint16_t(f.bottom() - 1), f.width, 1},
-                                         {f.x, uint16_t(f.y + 1), 1, uint16_t(f.height - 2)},
-                                         {uint16_t(f.right() - 1), uint16_t(f.y + 1), 1, uint16_t(f.height - 2)}};
+                Rect           ring[4];
+                GuiStyle::ring(f, u, ring);
                 (void)painter.fill(Span<const Rect>(ring), p.color(Role::Highlight));
         }
         // From the button's own edge, as sizeHint() counts: a default button's outline takes a pixel,
@@ -608,7 +611,7 @@ void Button::mouseLeft() {
 
 namespace {
 
-        constexpr uint16_t CheckGap = 6; // the box to the text
+        constexpr UiScale::Px CheckGap{6}; // the box to the text
 
         // The tick, a row each of its 7 × 7 (Windows 95's): the first pixel and the run.
         constexpr uint8_t Tick[7][2] = {{6, 1}, {5, 2}, {0, 1}, {0, 2}, {0, 5}, {1, 3}, {2, 1}};
@@ -669,13 +672,15 @@ void CheckBox::paint(Painter &painter) {
         const uint32_t fg = p.color(isEnabled() ? Role::FaceText : Role::DisabledText);
         (void)painter.fill(in, isEnabled() ? p.color(Role::FaceHighlight) : face);
         if (_checked) {
-                Rect   runs[14];
-                size_t n = 0;
+                Rect           runs[14];
+                size_t         n = 0;
+                const uint16_t u = uint16_t(UiScale::textWhole()); // its pixels u × u
                 for (uint16_t row = 0; row < 7; ++row) {
-                        const uint16_t y = uint16_t(in.y + 1 + row);
-                        runs[n++] = Rect{uint16_t(in.x + 1 + Tick[row][0]), y, Tick[row][1], 1};
+                        const uint16_t y = uint16_t(in.y + u * (1 + row));
+                        runs[n++] = Rect{uint16_t(in.x + u * (1 + Tick[row][0])), y, uint16_t(u * Tick[row][1]), u};
                         if (TickMore[row][1] != 0)
-                                runs[n++] = Rect{uint16_t(in.x + 1 + TickMore[row][0]), y, TickMore[row][1], 1};
+                                runs[n++] = Rect{uint16_t(in.x + u * (1 + TickMore[row][0])), y,
+                                                 uint16_t(u * TickMore[row][1]), u};
                 }
                 (void)painter.fill(Span<const Rect>(runs, n), fg);
         }
@@ -687,23 +692,23 @@ void CheckBox::paint(Painter &painter) {
         const uint16_t   room = uint16_t(r.right() - x);
         const uint32_t   textBg = _highlighted ? p.color(Role::Highlight) : face;
         const uint32_t   textFg = _highlighted ? p.color(Role::HighlightText) : fg;
-        if (_highlighted && x >= r.x + 4) {
-                const uint32_t right = x + width + 4 < r.right() ? x + width + 4 : r.right();
-                (void)painter.fill(
-                        Rect{uint16_t(x - 4), uint16_t(top - 1), uint16_t(right - (x - 4)), uint16_t(textHeight() + 2)},
-                        textBg);
+        const uint16_t   pad = uint16_t(UiScale::pxColumn(4)), lu = GuiStyle::unit();
+        if (_highlighted && x >= r.x + pad) {
+                const uint32_t right = x + width + pad < r.right() ? x + width + pad : r.right();
+                (void)painter.fill(Rect{uint16_t(x - pad), uint16_t(top - lu), uint16_t(right - (x - pad)),
+                                        uint16_t(textHeight() + 2 * lu)},
+                                   textBg);
         }
         (void)painter.text(x, top, text, font(), textFg, textBg, room);
         Mnemonic::draw(painter, x, top, text, _underline, textFg, r.right(), font());
         GuiWindow *window = this->window();
-        if (hasFocus() && window != nullptr && window->isActive() && top > r.y && x >= r.x + 2) {
+        const uint16_t around = uint16_t(UiScale::px(2));
+        if (hasFocus() && window != nullptr && window->isActive() && top > r.y && x >= r.x + around) {
                 // The focus: a ring around the text, outside its rows.
-                const uint16_t w = uint16_t((width < room ? width : room) + 4);
-                const Rect     f{uint16_t(x - 2), uint16_t(top - 1), w, uint16_t(textHeight() + 2)};
-                const Rect     ring[] = {{f.x, f.y, f.width, 1},
-                                         {f.x, uint16_t(f.bottom() - 1), f.width, 1},
-                                         {f.x, uint16_t(f.y + 1), 1, uint16_t(f.height - 2)},
-                                         {uint16_t(f.right() - 1), uint16_t(f.y + 1), 1, uint16_t(f.height - 2)}};
+                const uint16_t w = uint16_t((width < room ? width : room) + 2 * around);
+                const Rect     f{uint16_t(x - around), uint16_t(top - lu), w, uint16_t(textHeight() + 2 * lu)};
+                Rect           ring[4];
+                GuiStyle::ring(f, lu, ring);
                 (void)painter.fill(Span<const Rect>(ring), p.color(Role::Highlight));
         }
         return;
@@ -741,13 +746,21 @@ void CheckBox::mnemonicActivated() {
 
 BoxLayout::BoxLayout(Widget *parent, Direction direction) : Widget(parent), _direction(direction) {}
 
-void BoxLayout::setSpacing(uint16_t spacing) {
+uint16_t BoxLayout::margin(size_t i) const {
+        return i % 2 == 0 ? _margins[i].toPixelsAcross() : _margins[i].toPixels();
+}
+
+uint16_t BoxLayout::spacingPixels() const {
+        return _direction == Direction::Horizontal ? _spacing.toPixelsAcross() : _spacing.toPixels();
+}
+
+void BoxLayout::setSpacing(GuiLength spacing) {
         _spacing = spacing;
         relayout();
         return;
 }
 
-void BoxLayout::setMargins(uint16_t left, uint16_t top, uint16_t right, uint16_t bottom) {
+void BoxLayout::setMargins(GuiLength left, GuiLength top, GuiLength right, GuiLength bottom) {
         _margins[0] = left;
         _margins[1] = top;
         _margins[2] = right;
@@ -778,14 +791,14 @@ GuiSize BoxLayout::sizeHint() const {
                 }
                 ++n;
         }
-        const uint32_t gaps = n > 1 ? uint32_t(_spacing) * (n - 1) : 0;
+        const uint32_t gaps = n > 1 ? uint32_t(spacingPixels()) * (n - 1) : 0;
         if (_direction == Direction::Horizontal) {
                 size.width = static_cast<uint16_t>(size.width + gaps);
         } else {
                 size.height = static_cast<uint16_t>(size.height + gaps);
         }
-        size.width = static_cast<uint16_t>(size.width + _margins[0] + _margins[2]);
-        size.height = static_cast<uint16_t>(size.height + _margins[1] + _margins[3]);
+        size.width = static_cast<uint16_t>(size.width + margin(0) + margin(2));
+        size.height = static_cast<uint16_t>(size.height + margin(1) + margin(3));
         return size;
 }
 
@@ -799,10 +812,10 @@ void BoxLayout::setDirection(Direction direction) {
 
 void BoxLayout::relayout() {
         const Rect      &g = geometry();
-        const Rect       r = g.width > _margins[0] + _margins[2] && g.height > _margins[1] + _margins[3]
-                                     ? Rect{uint16_t(g.x + _margins[0]), uint16_t(g.y + _margins[1]),
-                                      uint16_t(g.width - _margins[0] - _margins[2]),
-                                      uint16_t(g.height - _margins[1] - _margins[3])}
+        const uint16_t   ml = margin(0), mt = margin(1), mr = margin(2), mb = margin(3);
+        const Rect       r = g.width > ml + mr && g.height > mt + mb
+                                     ? Rect{uint16_t(g.x + ml), uint16_t(g.y + mt), uint16_t(g.width - ml - mr),
+                                      uint16_t(g.height - mt - mb)}
                                      : Rect{g.x, g.y, 0, 0};
         LineLayout::Item items[MaxItems];
         Widget          *widgets[MaxItems];
@@ -819,7 +832,7 @@ void BoxLayout::relayout() {
                 widgets[n++] = c;
         }
         uint16_t pos[MaxItems], size[MaxItems];
-        LineLayout::arrange(Span<const LineLayout::Item>(items, n), across ? r.width : r.height, _spacing,
+        LineLayout::arrange(Span<const LineLayout::Item>(items, n), across ? r.width : r.height, spacingPixels(),
                             across ? GuiStyle::Column : 1, Span<uint16_t>(pos, n), Span<uint16_t>(size, n));
         for (size_t i = 0; i < n; ++i) {
                 const Rect c = across ? Rect{uint16_t(r.x + pos[i]), r.y, size[i], r.height}

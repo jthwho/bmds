@@ -314,7 +314,12 @@ until silicon v3; then test again.
   (~380 MB/s at write level 6) and the PPA's turns together underran it; neither alone did. Halving
   the 2D-DMA's write rate halved the underruns but also the PPA's turns (its writes go through the
   same master): the regulator can't tell them apart. Regulating the 2D-DMA's reads as well made it
-  worse, and an interrupt watchdog fired.
+  worse, and an interrupt watchdog fired. Counting what ran at each underrun (2026-11-24, `display
+  stats`' "Underruns while") showed a fill alone or a turn alone could do it, and 512-byte scan
+  bursts didn't help (4 for 5). What did: a 16-bit scan (the PPA writing RGB565 as it turns, the
+  link carrying RGB565, §4a'): full-screen starts went from 5 underruns in 3 to 1 in 5, window
+  moves to none, and the full screen from 25 to 32 frames a second. A lower pixel clock (60 MHz,
+  48.5 Hz) flickers on the ST7121.
 - **An inline function can land in flash, and an IRAM interrupt calling it crashes mid flash
   write** (2026-11-23, `devplan/tab5.md` step 8): `Surface::askedFromIsr()`, inline in its header,
   grew a call and the compiler emitted it out of line (a weak symbol in flash); the scanout's
@@ -490,6 +495,12 @@ until silicon v3; then test again.
 - **INT_ST0 and INT_ST1 of the DSI host clear when read.** Read them in one place (the scan reads
   them once a frame) and hand the result on; a dump that reads them steals the flags.
 - **The DSI host's and bridge's registers fault with their clocks off**, like the DW-GDMA's.
+- **On revision 1.x the bridge can't convert pixel formats** (2026-11-24, `devplan/tab5.md` step
+  18): its input and output format are one field (`pixel_type.raw_type`; IDF's LL for revision 3
+  has a separate `dpi_type`), so `mipi_dsi_brg_ll_set_output_color_format()` after the input's
+  overwrites it. RGB565 in and RGB888 out read 3 bytes a pixel from 2-byte buffers: the picture
+  repeated 3×3. Scan 16-bit by sending RGB565 on the link (`dpi_set_color_coding`) to a panel that
+  takes it.
 - **Don't disable the DW-GDMA in mid-block to restart the scan.** The bridge's FIFO keeps the old
   frame's pixels (they come out first: an underrun), and with it drained the restarted stream
   still stuck in 7 of 8 tries. Let the DMA halt itself at a frame's end (the first descriptor

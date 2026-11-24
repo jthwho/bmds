@@ -32,6 +32,7 @@
 #include <bmds/taskowner.h>
 #include <bmds/vfs.h>
 #include <bmds/windowmanager.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -220,6 +221,7 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         _tools.stripColumn = 0;
         _tools.textScratch = TextDraw::makeScratch(_textScratch);
         openFontsLocked();
+        rescaleLocked();             // the frames at the UI scale
         if (_snapshots == nullptr) { // kept for good: queries may read it while the window manager stops
                 void *memory = Memory::alloc(MemSpace::Psram, MaxIds * (sizeof(Snapshot) + 1));
                 if (memory != nullptr) {
@@ -1003,6 +1005,7 @@ namespace {
         struct Picture {
                         uint8_t            width, height, hotX, hotY;
                         const char *const *rows;
+                        uint8_t            scale = 1; // its rows' pixels drawn scale × scale (pictureOf())
         };
 
         constexpr const char *ArrowRows[] = {
@@ -1129,11 +1132,25 @@ namespace {
         constexpr uint8_t StartingFrames = sizeof(StartingPictures) / sizeof(StartingPictures[0]);
 
         // Shape @p shape's picture (the starting one's frame @p frame); not None.
-        const Picture &pictureOf(WindowManager::Pointer shape, uint8_t frame) {
+        const Picture &unscaledPicture(WindowManager::Pointer shape, uint8_t frame) {
                 if (shape == WindowManager::Pointer::Starting) return StartingPictures[frame % StartingFrames];
                 if (shape >= WindowManager::Pointer::DragMove)
                         return DragPictures[size_t(shape) - size_t(WindowManager::Pointer::DragMove)];
                 return Pictures[static_cast<size_t>(shape)];
+        }
+
+        // The pointer's picture at the UI scale's text factor (devplan/uiscale.md): its sizes and tip
+        // multiplied, its rows read at (row, column) / scale.
+        Picture pictureOf(WindowManager::Pointer shape, uint8_t frame) {
+                Picture  p = unscaledPicture(shape, frame);
+                unsigned f = unsigned(UiScale::textWhole());
+                if (f > WindowManager::MaxPointerScale) f = WindowManager::MaxPointerScale;
+                p.width = uint8_t(p.width * f);
+                p.height = uint8_t(p.height * f);
+                p.hotX = uint8_t(p.hotX * f);
+                p.hotY = uint8_t(p.hotY * f);
+                p.scale = uint8_t(f);
+                return p;
         }
 
         struct CursorJob {
@@ -1162,20 +1179,25 @@ namespace {
         // UnderBytes holds the pointer's largest area (a picture widened to 4-pixel columns).
         static_assert(Surface::BytesPerPixel == 3);
         static_assert([] {
+                constexpr unsigned s = WindowManager::MaxPointerScale;
                 for (const Picture &p : Pictures)
-                        if ((p.width + 2u * 4u) * p.height * Surface::BytesPerPixel > WindowManager::UnderBytes)
+                        if ((p.width * s + 2u * 4u) * p.height * s * Surface::BytesPerPixel > WindowManager::UnderBytes)
                                 return false;
                 for (const Picture &p : StartingPictures)
-                        if ((p.width + 2u * 4u) * p.height * Surface::BytesPerPixel > WindowManager::UnderBytes)
+                        if ((p.width * s + 2u * 4u) * p.height * s * Surface::BytesPerPixel > WindowManager::UnderBytes)
                                 return false;
                 for (const Picture &p : DragPictures)
-                        if ((p.width + 2u * 4u) * p.height * Surface::BytesPerPixel > WindowManager::UnderBytes)
+                        if ((p.width * s + 2u * 4u) * p.height * s * Surface::BytesPerPixel > WindowManager::UnderBytes)
                                 return false;
                 return true;
         }());
 
         // The drag pictures' widest and tallest reach from the tip: right and below, left and above.
-        constexpr int DragReachRight = 21, DragReachDown = 21, DragReachLeft = 7, DragReachUp = 7;
+        // (Scaled at most WindowManager::MaxPointerScale times: the save-under is sized for that.)
+        constexpr int DragReachRight = 21 * WindowManager::MaxPointerScale,
+                      DragReachDown = 21 * WindowManager::MaxPointerScale,
+                      DragReachLeft = 7 * WindowManager::MaxPointerScale,
+                      DragReachUp = 7 * WindowManager::MaxPointerScale;
 
         // A drag's save-under: its image (the tip inside it) and any drag picture, on 4-pixel columns.
         constexpr size_t dragUnderBytes(uint8_t width, uint8_t height) {
@@ -1268,7 +1290,7 @@ Error WindowManager::pointerImage(PointerImage &out, uint32_t *argb, size_t capa
         const uint32_t fill = 0xff000000u | _palette.color(Role::CursorFill);
         for (int r = 0; r < p.height; ++r)
                 for (int c = 0; c < p.width; ++c) {
-                        const char ch = p.rows[r][c];
+                        const char ch = p.rows[r / p.scale][c / p.scale];
                         if (ch == '.') continue;
                         if (uint32_t *px = put(c - p.hotX - x0, r - p.hotY - y0); px != nullptr)
                                 *px = ch == 'X' ? edge : fill;
@@ -1612,14 +1634,14 @@ void WindowManager::drawCursorPixels(void *arg, uint8_t *pixels, size_t stride) 
                 }
         }
         for (uint16_t r = 0; r < job->rows; ++r) {
-                const int sr = int(r) - job->row; // the picture's row
+                const int sr = int(r) - job->row; // the picture's row (scaled)
                 if (sr < 0 || sr >= p.height) continue;
-                const char *shape = p.rows[sr];
+                const char *shape = p.rows[sr / p.scale];
                 uint8_t    *row = pixels + size_t(r) * stride;
                 for (uint16_t c = 0; c < job->width; ++c) {
                         const int sc = int(c) - job->column; // the picture's column
-                        if (sc < 0 || sc >= p.width || shape[sc] == '.') continue;
-                        const uint32_t rgb = shape[sc] == 'X' ? job->edge : job->fill;
+                        if (sc < 0 || sc >= p.width || shape[sc / p.scale] == '.') continue;
+                        const uint32_t rgb = shape[sc / p.scale] == 'X' ? job->edge : job->fill;
                         uint8_t       *px = row + size_t(c) * Surface::BytesPerPixel;
                         px[0] = static_cast<uint8_t>(rgb);
                         px[1] = static_cast<uint8_t>(rgb >> 8);
@@ -1854,7 +1876,8 @@ void WindowManager::drawLayer(size_t z, Span<const Rect> pieces) {
                         icon.fg =
                                 _palette.color(b.part == Part::Minimize && !_canMinimize ? Role::DisabledText : b.mark);
                         icon.bg = _palette.color(b.face);
-                        (void)chrome.cells(r.x, r.y, Span<const TextCell>(&icon, 1), Fonts::icons16, r.width);
+                        (void)chrome.cells(r.x, r.y, Span<const TextCell>(&icon, 1), Fonts::icons16,
+                                           unsigned(WindowFrame::ButtonSize / 16), r.width);
                         drawBevel(chrome, r, pressed ? Bevel::Style::Sunken : Bevel::Style::Raised);
                 }
                 const Rect title = f.title();
@@ -3072,7 +3095,7 @@ struct WindowManager::Switcher {
                 SwitcherLayout layout;
                 char           texts[WindowStack::MaxWindows][MaxTitle + 3];
                 uint8_t        ids[WindowStack::MaxWindows];
-                uint32_t       doubled[SwitcherLayout::IconSide * SwitcherLayout::IconSide]; // a small icon, x2
+                uint32_t       doubled[48 * 48]; // a small icon, x2 (the largest icon side, UiScale::IconSides)
                 size_t         count = 0;
                 int            at = 0;
 };
@@ -3522,9 +3545,16 @@ void WindowManager::switchRedraw(void *arg, Painter &painter) {
                                             bg);
                 } else {
                         // None: a window drawn small (a frame, a title bar, its client area).
-                        const Rect outer{static_cast<uint16_t>(r.x + 2), static_cast<uint16_t>(r.y + 4), 28, 24};
-                        const Rect bar{static_cast<uint16_t>(outer.x + 1), static_cast<uint16_t>(outer.y + 1), 26, 5};
-                        const Rect body{static_cast<uint16_t>(outer.x + 1), static_cast<uint16_t>(outer.y + 6), 26, 17};
+                        // Its 32-pixel design scaled to the icon's side (devplan/uiscale.md).
+                        const auto sc = [&r](int n) {
+                                return static_cast<uint16_t>(n * r.width / 32);
+                        };
+                        const Rect outer{static_cast<uint16_t>(r.x + sc(2)), static_cast<uint16_t>(r.y + sc(4)), sc(28),
+                                         sc(24)};
+                        const Rect bar{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(1)),
+                                       sc(26), sc(5)};
+                        const Rect body{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(6)),
+                                        sc(26), sc(17)};
                         (void)painter.fill(outer, palette.color(Role::FaceDark));
                         (void)painter.fill(bar, palette.color(Role::ActiveFrame));
                         (void)painter.fill(body, palette.color(Role::Client));
@@ -3919,8 +3949,48 @@ void WindowManager::fontsChanged() {
         Mutex::Locker lock(_lock, WaitForever);
         if (_surface == nullptr) return;
         openFontsLocked();
+        rescaleLocked();
         _stack.invalidateScreen(_stack.screen());
         changed(focusId());
+        return;
+}
+
+// The UI scale (devplan/uiscale.md; the fonts are told of it first, then this): the frame's sizes
+// at it, and every framed window's frame grown or shrunk around its client area, which keeps its
+// size and place on the screen as far as the screen allows.
+void WindowManager::rescaleLocked() {
+        const uint16_t percent = UiScale::percent();
+        if (percent == _framePercent) return;
+        struct Was {
+                        uint8_t id;
+                        Rect    client;
+                        uint8_t decorations;
+        };
+        Was    was[WindowStack::MaxWindows];
+        size_t n = 0;
+        for (size_t z = 0; z < _stack.count() && n < WindowStack::MaxWindows; ++z) {
+                const uint8_t id = _stack.idAt(z);
+                const uint8_t d = _windows[id - 1].decorations;
+                if (d == WindowFrame::None) continue;
+                was[n++] = Was{id, WindowFrame(_stack.rectAt(z), d).client(), d};
+        }
+        WindowFrame::applyScale(percent);
+        _framePercent = percent;
+        const Rect screen = _stack.screen();
+        for (size_t i = 0; i < n; ++i) {
+                const Was     &w = was[i];
+                const uint16_t side = WindowFrame::sideWidth(w.decorations);
+                const uint16_t top = WindowFrame::topHeight(w.decorations);
+                Rect           r{uint16_t(w.client.x > side ? (w.client.x - side) & ~(Align - 1u) : 0),
+                       uint16_t(w.client.y > top ? w.client.y - top : 0),
+                       WindowFrame::outerWidth(w.client.width, w.decorations),
+                       WindowFrame::outerHeight(w.client.height, w.decorations)};
+                if (r.width > screen.width) r.width = uint16_t(screen.width & ~(Align - 1u));
+                if (r.height > screen.height) r.height = screen.height;
+                if (r.right() > screen.right()) r.x = uint16_t((screen.right() - r.width) & ~(Align - 1u));
+                if (r.bottom() > screen.bottom()) r.y = uint16_t(screen.bottom() - r.height);
+                (void)resizeLocked(w.id, r, w.decorations, true);
+        }
         return;
 }
 

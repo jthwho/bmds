@@ -770,7 +770,8 @@ Plan: [`input.md`](input.md).
   backlight on a board-held PWM channel, `display/brightness`); step 6 (2026-11-23: the desktop
   landscape at 1280×720, turned by the PPA as it presents, `display/rotation`; full screen turned
   and scaled; open: underruns as a full screen starts, step 18); step 7 (2026-11-23: the Tab5
-  Keyboard, BMDS's keymap with Aa and sym, its LEDs, hot-plugged; the locks the system's).
+  Keyboard, BMDS's keymap with Aa and sym, its LEDs, hot-plugged; the locks the system's); step 8
+  (2026-11-23: recovery on the Tab5, releases and the installer by board).
 
 - [ ] UI scale (`uiscale.md`, planned 2026-11-23, Tab5 step 8b): one scale from the display's
   density for everything the system draws; sharp at any scale, programs' numbers kept.

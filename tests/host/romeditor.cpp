@@ -94,12 +94,13 @@ namespace {
                 return s.str();
         }
 
-        // The test ROM in a 3 MB partition, the space past it holding old bytes (not erased).
+        // The test ROM (3.3 MB since the icons' 24 and 48: devplan/uiscale.md) in an 8 MB partition (a repack
+        // rewrites a whole tree: room for two), the space past it holding old bytes (not erased).
         SimFlash freshFlash() {
                 SimFlash          f;
                 const std::string image = readHost(BMDS_TEST_ROM);
                 f.mem.assign(image.begin(), image.end());
-                f.mem.resize(3 * 1024 * 1024, 0x5a);
+                f.mem.resize(8 * 1024 * 1024, 0x5a);
                 return f;
         }
 
@@ -279,8 +280,8 @@ TEST_CASE("rom editor: refusals change nothing") {
         RomEditor::Report    report;
         CHECK(editor.install(bmds::Span<const RomEditor::Add>(twice, 2), report) == Error::Invalid);
         // Larger than the space: NoSpace, and why.
-        CHECK(installOne(editor, "big", std::string(4 * 1024 * 1024, 'x')) == Error::NoSpace);
-        CHECK(editor.shortfall().needed == 4u * 1024 * 1024);
+        CHECK(installOne(editor, "big", std::string(9 * 1024 * 1024, 'x')) == Error::NoSpace);
+        CHECK(editor.shortfall().needed == 9u * 1024 * 1024);
         CHECK(editor.shortfall().freeNow > 0);
         CHECK(editor.shortfall().largestNow <= editor.shortfall().freeNow);
         CHECK(editor.shortfall().freeAfterBoot >= editor.shortfall().freeNow);
@@ -725,7 +726,9 @@ TEST_CASE("rom editor: an update merged in recovery: system files written where 
                 const RomImage booted = openTree(full);
                 RomEditor      e(full, &booted, {});
                 REQUIRE(e.load().isOk());
-                REQUIRE(installOne(e, "huge", std::string(1500 * 1024, 'h')).isOk());
+                // As much as leaves ~400 KB, whatever the partition and the image's sizes.
+                const size_t room = full.mem.size() - readHost(BMDS_TEST_ROM).size();
+                REQUIRE(installOne(e, "huge", std::string(room - 400 * 1024, 'h')).isOk());
         }
         SimFlash bigPkg = freshFlash();
         {

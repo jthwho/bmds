@@ -15,6 +15,7 @@
 #include <bmds/stringview.h>
 #include <bmds/tabrow.h>
 #include <bmds/widget.h>
+#include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -70,10 +71,11 @@ class TabWidget : public Widget {
 
                 /** @brief Returns the tabs' row (the current one 2 pixels taller): 24, or its font's ink box and 8. */
                 uint16_t rowHeight() const {
-                        const uint16_t h = uint16_t(textHeight() + 8);
-                        return h > 24 ? h : 24;
+                        const uint16_t h = uint16_t(textHeight() + UiScale::px(8));
+                        const uint16_t least = uint16_t(UiScale::px(24));
+                        return h > least ? h : least;
                 }
-                static constexpr uint16_t Inset = 4; ///< A page from the frame's outer edge.
+                static constexpr UiScale::PxColumn Inset{4}; ///< A page from the frame's outer edge.
 
                 explicit TabWidget(Widget *parent);
                 ~TabWidget() override;

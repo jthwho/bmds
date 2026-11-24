@@ -87,8 +87,11 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   and M5Stack's keyboard demo use 80). BMDS takes the keyboard demo's timings and sequences
   (`DsiPanel`, `dsipanel.cpp`): the ST7121 at 802×1544 is 64.6 Hz, its lanes at 1280 Mbps (960
   needed at 24 bpp over 2 lanes, VideoModes' margin). The factory firmware scans 24 bpp on the
-  ST712x panels and so does BMDS: the ST7121 takes the format from the video's packets (no
-  COLMOD, as its vendor warns); the other two are sent COLMOD 77h. Each start sends DCS 01h (a
+  ST712x panels; BMDS scans the turned desktop at 16 bpp (RGB565, 2026-11-24, `devplan/tab5.md`
+  step 18: 160 MB/s of PSRAM in the lines, not 240), sent as RGB565 packets, which the ST7121
+  takes as they come (it goes by the packets' type: no COLMOD, as its vendor warns); the other
+  two are sent COLMOD 77h. 60 MHz (48.5 Hz) was tried against the underruns: the panel
+  flickered. Each start sends DCS 01h (a
   software reset, 120 ms) and the panel's sequence before the video. The ILI9881C and ST7123
   entries are untested (`DsiPanelModel::tested`).
 - Landscape (step 6): `display/rotation` auto is 270 (clockwise) on the Tab5: with the keyboard the

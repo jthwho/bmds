@@ -84,6 +84,18 @@ class GlyphRenderer {
                                    uint16_t maxWidth, size_t &used);
 
                 /**
+                 * @brief As `drawCells()`, each glyph @p factor times as wide and tall (each pixel
+                 *        a square: the UI scale's whole factor, devplan/uiscale.md), its rows from
+                 *        @p firstRow, @p rows of them (a band: the caller's strip is shorter than
+                 *        a scaled glyph).
+                 * @return The pixels written (whole scaled glyphs).
+                 * @hotpath
+                 */
+                uint16_t drawCellsScaled(Span<const TextCell> cells, const BitmapFont &font, unsigned factor,
+                                         unsigned firstRow, unsigned rows, uint8_t *out, size_t stride,
+                                         uint16_t maxWidth, size_t &used);
+
+                /**
                  * @brief Writes @p utf8 in @p font, @p fg on @p bg, side by side
                  *        from @p out, as much as fits in @p maxWidth pixels; @p used
                  *        gets the bytes of @p utf8 written. @p out null: measured only
