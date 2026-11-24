@@ -158,8 +158,17 @@ class SettingsPage final : public BoxLayout {
                 SettingsPage(Widget *parent, SettingsWindow &window, size_t page);
                 ~SettingsPage() override;
 
+                /** @brief The most sections an `Each` heading repeats (interfaces). */
+                static constexpr size_t MaxEach = 8;
+
                 /** @brief Makes the rows of the keys there are. @return `Ok` or `NoMem`. */
                 Error build();
+
+                /**
+                 * @brief Writes an `Each` heading's title for @p star into @p out: its `%s` the
+                 *        interface's kind and name ("Wi-Fi (wlan0)"), else @p star. @return Its length.
+                 */
+                static size_t sectionTitle(const SettingsTable::Row &heading, StringView star, Span<char> out);
 
                 /** @brief Returns its page's index. */
                 size_t page() const { return _page; }

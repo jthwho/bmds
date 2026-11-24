@@ -3572,6 +3572,39 @@ static int net_test(void) {
         CHECK(ioctl(q, SIOCGIFCONF, &conf) == 0 && conf.ifc_len >= (int)sizeof(struct ifreq));
         close(q);
 
+        /* net_scan: a radio's networks around; its errors (lo has no radio). */
+        bmds_net_ap_t aps[16];
+        memset(aps, 0, sizeof(aps));
+        aps[0].size = sizeof(aps[0]);
+        CHECK(bmds_net_scan(0, aps, 16) == -BMDS_ENOTSUP);
+        CHECK(bmds_net_scan((uint32_t)interfaces, aps, 16) == -BMDS_ENODEV);
+        CHECK(bmds_net_scan(0, NULL, 1) == -BMDS_EFAULT);
+        CHECK(bmds_net_scan(0, aps, 0) == 0);
+        aps[0].size = 2;
+        CHECK(bmds_net_scan(0, aps, 16) == -BMDS_EINVAL);
+        for (uint32_t i = 0; i < (uint32_t)interfaces; ++i) {
+                memset(&info, 0, sizeof(info));
+                info.size = sizeof(info);
+                if (bmds_net_info(i, &info) < 0 || info.kind != BMDS_NET_KIND_WIFI) {
+                        if (info.kind == BMDS_NET_KIND_ETHERNET) {
+                                aps[0].size = sizeof(aps[0]);
+                                CHECK(bmds_net_scan(i, aps, 16) == -BMDS_ENOTSUP);
+                        }
+                        continue;
+                }
+                memset(aps, 0, sizeof(aps));
+                aps[0].size = sizeof(aps[0]);
+                const int32_t found = bmds_net_scan(i, aps, 16);
+                printf("net: %s scan: %d\n", info.name, (int)found);
+                CHECK(found >= 0 || found == -BMDS_ENETDOWN);
+                for (int32_t k = 0; k < found; ++k) {
+                        printf("net:   %-32s ch %2u %4d dBm security %u\n", aps[k].network, aps[k].channel, aps[k].rssi,
+                               aps[k].security);
+                        CHECK(aps[k].size == sizeof(aps[0]) && aps[k].security <= BMDS_NET_SECURITY_OTHER);
+                        CHECK(k == 0 || aps[k].rssi <= aps[k - 1].rssi);
+                }
+        }
+
         /* net_watch: nothing to read until a change; whole records; its errors. */
         const int w = bmds_net_watch(BMDS_O_CLOEXEC);
         CHECK(w >= 0 && (fcntl(w, F_GETFD) & FD_CLOEXEC));

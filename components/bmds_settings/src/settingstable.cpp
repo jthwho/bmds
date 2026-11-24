@@ -297,9 +297,23 @@ namespace SettingsTable {
                         {.key = "clock/leapseconds", .label = "Leap seconds", .editor = E::File},
                 };
 
+                // A section for each interface (`net/<name>/`), titled by its kind and name.
                 constexpr Row NetworkRows[] = {
-                        section("Ethernet"),
+                        {.label = "%s", .flags = Each},
                         {.key = "net/*/enabled", .label = "Use %s", .flags = Confirm},
+                        {.key = "net/*/ssid",
+                         .label = "Network",
+                         .help = "The Wi-Fi network it joins (Choose... lists those around; empty: none)",
+                         .editor = E::Network,
+                         .when = "net/*/enabled=true"},
+                        {.key = "net/*/passphrase",
+                         .label = "Passphrase",
+                         .help = "The network's passphrase (typed when choosing it; never shown)",
+                         .when = "net/*/enabled=true"},
+                        {.key = "net/*/antenna",
+                         .label = "Antenna",
+                         .choices = "internal=Internal|external=External (its connector)",
+                         .when = "net/*/enabled=true"},
                         {.key = "net/*/ipv4/mode",
                          .label = "IPv4 (%s)",
                          .choices = "dhcp=Automatic (DHCP)|static=Manual|off=Off",

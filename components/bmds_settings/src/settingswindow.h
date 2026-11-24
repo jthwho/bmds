@@ -91,6 +91,12 @@ class SettingsWindow final : public GuiWindow {
                 /** @brief Asks for a new password, twice, and sets it (`Password::set()`). */
                 void setPassword();
 
+                /**
+                 * @brief Lists the Wi-Fi networks around interface @p interface (`wlan0`): the one
+                 *        chosen, with its passphrase, set and saved as the one it joins.
+                 */
+                void chooseNetwork(StringView interface);
+
                 /** @brief Starts @p command (a program and its arguments, spaces between), not waited for. */
                 void run(StringView command);
 
@@ -154,6 +160,7 @@ class SettingsWindow final : public GuiWindow {
                 static void zoneDone(void *arg, Dialog &dialog, int result);
                 static void passwordDone(void *arg, Dialog &dialog, int result);
                 static void nameDone(void *arg, Dialog &dialog, int result);
+                static void networkDone(void *arg, Dialog &dialog, int result);
                 static void tick(void *arg);
 
                 void showGroups(int select); // the sidebar's groups, @p select chosen
@@ -173,6 +180,7 @@ class SettingsWindow final : public GuiWindow {
                 ZoneDialog                     _zoneDialog;
                 PasswordDialog                 _passwordDialog;
                 NameDialog                     _nameDialog;
+                NetworkDialog                  _networkDialog;
                 const BuiltinProgram::Context &_program;
                 int                            _tickTimer = -1; // while the page's status changes by itself
                 SysConf::Id                    _zoneId = SysConf::NoId;

@@ -293,6 +293,44 @@ class NetDevice {
                         return false;
                 }
 
+                /** @brief A network's security, as a scan finds it. */
+                enum class Security : uint8_t {
+                        Open,       ///< None (a passphrase isn't asked for).
+                        Wep,        ///< WEP.
+                        Wpa,        ///< WPA (TKIP).
+                        Wpa2,       ///< WPA2 personal (or WPA/WPA2).
+                        Wpa2Wpa3,   ///< WPA2 or WPA3 personal, as the station can.
+                        Wpa3,       ///< WPA3 personal (SAE).
+                        Enterprise, ///< 802.1X: not joined by a passphrase.
+                        Other,      ///< Something else (WAPI, OWE, DPP).
+                };
+
+                /** @brief Returns @p security's name ("WPA2", "open"). */
+                static const char *securityName(Security security);
+
+                /** @brief A network a scan found: one access point of it. */
+                struct AccessPoint {
+                                char       network[33] = {}; ///< Its SSID ("" hidden).
+                                MacAddress bssid;
+                                uint8_t    channel = 0;
+                                int8_t     rssi = 0; ///< dBm.
+                                Security   security = Security::Open;
+                };
+
+                /**
+                 * @brief Scans for the networks around, if it has a radio: the access points
+                 *        found, strongest first, as many as @p out holds. Powers the radio for it
+                 *        (and a while after) if it was off.
+                 * @return The access points written; `NotSupported` (no radio), `InvalidState`
+                 *         (disabled), `NotReady` (it didn't come up), `Timeout`.
+                 * @blocking Several seconds (all of it at most @p timeoutMs).
+                 */
+                virtual Result<size_t> scan(Span<AccessPoint> out, unsigned int timeoutMs) {
+                        (void)out;
+                        (void)timeoutMs;
+                        return makeError<size_t>(Error::NotSupported);
+                }
+
                 /** @brief Stamps of frames queued for @p sink go nowhere from now on. @blocking Briefly. */
                 virtual void forgetStampSink(TxStampSink &sink) { (void)sink; }
 

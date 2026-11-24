@@ -234,6 +234,7 @@ static inline int bmds_sys_has(uint32_t n) {
 #define BMDS_SYS_PARLIO_CTL 145u     /**< `int32_t parlio_ctl(fd, op, arg)`: `/dev/parlioN`. */
 #define BMDS_SYS_WRITE_NOW 146u      /**< `int32_t write_now(fd, buf, size)`: what fits now. */
 #define BMDS_SYS_ADC_CTL 147u        /**< `int32_t adc_ctl(fd, op, arg)`: `/dev/adcN`. */
+#define BMDS_SYS_NET_SCAN 148u       /**< `int32_t net_scan(index, bmds_net_ap_t *out, count)`. */
 
 /* --- Constants ------------------------------------------------------- */
 
@@ -1527,6 +1528,31 @@ typedef struct bmds_net_info_t {
                 uint8_t reserved2[2]; /**< Zero. */
                 char    network[36];  /**< Wi-Fi: the network joined or being joined, NUL-terminated ("" none). */
 } bmds_net_info_t;
+
+/** @brief `bmds_net_ap_t::security` (appended 2026-11-24). */
+#define BMDS_NET_SECURITY_OPEN 0u       /**< None: no passphrase. */
+#define BMDS_NET_SECURITY_WEP 1u        /**< WEP. */
+#define BMDS_NET_SECURITY_WPA 2u        /**< WPA (TKIP). */
+#define BMDS_NET_SECURITY_WPA2 3u       /**< WPA2 personal (or WPA/WPA2): a passphrase. */
+#define BMDS_NET_SECURITY_WPA2_WPA3 4u  /**< WPA2 or WPA3 personal: a passphrase. */
+#define BMDS_NET_SECURITY_WPA3 5u       /**< WPA3 personal (SAE): a passphrase. */
+#define BMDS_NET_SECURITY_ENTERPRISE 6u /**< 802.1X: not joined by a passphrase. */
+#define BMDS_NET_SECURITY_OTHER 7u      /**< Something else (WAPI, OWE, DPP). */
+
+/**
+ * @brief An access point a scan found (`net_scan`, appended 2026-11-24, devplan/network.md §38.4).
+ *        The caller sets the first one's `size`: every entry is that many bytes apart, and the
+ *        kernel fills the fields that fit in each.
+ */
+typedef struct bmds_net_ap_t {
+                uint32_t size;        /**< Set by the caller (the first's): `sizeof(bmds_net_ap_t)`. */
+                char     network[36]; /**< Its network's name (SSID), NUL-terminated ("": hidden). */
+                uint8_t  bssid[6];    /**< The access point's address. */
+                uint8_t  channel;     /**< Its channel. */
+                int8_t   rssi;        /**< Its signal in dBm. */
+                uint8_t  security;    /**< `BMDS_NET_SECURITY_*`. */
+                uint8_t  reserved[3]; /**< Zero. */
+} bmds_net_ap_t;
 
 /**
  * @brief The filesystem a path is on (`fs_info`, appended 2026-10-11, slot 111): what `statfs`
@@ -3185,6 +3211,7 @@ typedef int32_t (*bmds_sys_counterdev_ctl_fn)(int32_t fd, uint32_t op, void *arg
 typedef int32_t (*bmds_sys_parlio_ctl_fn)(int32_t fd, uint32_t op, void *arg);
 typedef int32_t (*bmds_sys_write_now_fn)(int32_t fd, const void *buf, uint32_t size);
 typedef int32_t (*bmds_sys_adc_ctl_fn)(int32_t fd, uint32_t op, void *arg);
+typedef int32_t (*bmds_sys_net_scan_fn)(uint32_t index, bmds_net_ap_t *out, uint32_t count);
 
 /** @brief Ends the program with @p status (0-255; its exit status in the shell). */
 static inline void bmds_exit(int32_t status) {
@@ -4781,6 +4808,21 @@ static inline int32_t bmds_write_now(int32_t fd, const void *buf, uint32_t size)
 static inline int32_t bmds_adc_ctl(int32_t fd, uint32_t op, void *arg) {
         if (!bmds_sys_has(BMDS_SYS_ADC_CTL)) return -BMDS_ENOSYS;
         return ((bmds_sys_adc_ctl_fn)bmds_sys->slot[BMDS_SYS_ADC_CTL])(fd, op, arg);
+}
+
+/**
+ * @brief Scans for the Wi-Fi networks around network interface @p index (as `net_info`'s) and
+ *        writes up to @p count access points found into @p out, strongest first (slot 148,
+ *        appended 2026-11-24, devplan/network.md §38.4). Its radio is powered for it if it was
+ *        off. Waits for the scan: a few seconds. A network is joined through its settings
+ *        (`net/<name>/ssid`, `net/<name>/passphrase`).
+ * @return The access points written, or `-BMDS_ENODEV` (no such interface), `-BMDS_ENOTSUP`
+ *         (not a radio), `-BMDS_ENETDOWN` (it is disabled, or didn't come up), `-BMDS_ETIMEDOUT`,
+ *         `-BMDS_EFAULT`, `-BMDS_EINVAL` (`size`), `-BMDS_ENOMEM`, `-BMDS_ENOSYS`.
+ */
+static inline int32_t bmds_net_scan(uint32_t index, bmds_net_ap_t *out, uint32_t count) {
+        if (!bmds_sys_has(BMDS_SYS_NET_SCAN)) return -BMDS_ENOSYS;
+        return ((bmds_sys_net_scan_fn)bmds_sys->slot[BMDS_SYS_NET_SCAN])(index, out, count);
 }
 
 /**

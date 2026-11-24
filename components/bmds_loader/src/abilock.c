@@ -1239,6 +1239,16 @@ _Static_assert(offsetof(bmds_adc_info_t, rate_hz) == 12 && offsetof(bmds_adc_inf
 _Static_assert(offsetof(bmds_adc_channel_t, pin) == 8 && offsetof(bmds_adc_channel_t, atten_cdb) == 20 &&
                        offsetof(bmds_adc_channel_t, divider) == 24 && sizeof(bmds_adc_channel_t) == 32,
                "ABI: bmds_adc_channel_t");
+/* Wi-Fi scans (devplan/network.md §38.4, 2026-11-24). */
+_Static_assert(BMDS_SYS_NET_SCAN == 148, "ABI: slot NET_SCAN");
+_Static_assert(BMDS_NET_SECURITY_OPEN == 0 && BMDS_NET_SECURITY_WEP == 1 && BMDS_NET_SECURITY_WPA == 2 &&
+                       BMDS_NET_SECURITY_WPA2 == 3 && BMDS_NET_SECURITY_WPA2_WPA3 == 4 && BMDS_NET_SECURITY_WPA3 == 5 &&
+                       BMDS_NET_SECURITY_ENTERPRISE == 6 && BMDS_NET_SECURITY_OTHER == 7,
+               "ABI: net_scan security");
+_Static_assert(offsetof(bmds_net_ap_t, network) == 4 && offsetof(bmds_net_ap_t, bssid) == 40 &&
+                       offsetof(bmds_net_ap_t, channel) == 46 && offsetof(bmds_net_ap_t, rssi) == 47 &&
+                       offsetof(bmds_net_ap_t, security) == 48 && sizeof(bmds_net_ap_t) == 52,
+               "ABI: bmds_net_ap_t");
 _Static_assert(offsetof(bmds_adc_reading_t, raw) == 8 && offsetof(bmds_adc_reading_t, mv) == 12 &&
                        offsetof(bmds_adc_reading_t, time_ns) == 16 && sizeof(bmds_adc_reading_t) == 24,
                "ABI: bmds_adc_reading_t");

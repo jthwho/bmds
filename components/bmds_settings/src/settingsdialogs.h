@@ -13,13 +13,18 @@
 #include <bmds/config.h>
 #include <bmds/dialog.h>
 #include <bmds/itemmodel.h>
+#include <bmds/guiapplication.h>
 #include <bmds/list.h>
+#include <bmds/netdevice.h>
 #include <bmds/string.h>
+#include <bmds/thread.h>
 
 BMDS_NAMESPACE_BEGIN
 
+class Button;
 class DetailsView;
 class ItemView;
+class Label;
 class LineEdit;
 class TextBlock;
 
@@ -137,6 +142,84 @@ class NameDialog final : public Dialog {
         private:
                 Label    *_prompt = nullptr;
                 LineEdit *_edit = nullptr;
+};
+
+/**
+ * @brief Chooses the Wi-Fi network an interface joins (devplan/network.md §38.4): the networks
+ *        around, scanned as it opens (and again on asking), each once at its strongest access
+ *        point, with its signal and security; the passphrase typed for one that needs it
+ *        (masked). The scan runs on a thread of its own (a few seconds), its results posted.
+ *
+ * @par Thread Safety
+ * The loop's thread, as the widgets.
+ */
+class NetworkDialog final : public Dialog {
+        public:
+                /** @brief The most networks listed. */
+                static constexpr size_t MaxNetworks = 32;
+
+                /** @brief The longest a scan takes. */
+                static constexpr unsigned int ScanTimeoutMs = 15'000;
+
+                explicit NetworkDialog(GuiApplication &app);
+
+                /** @brief Waits for a scan still running. */
+                ~NetworkDialog() override;
+
+                /** @brief Makes the widgets. @return `Ok` or `NoMem`. */
+                Error build();
+
+                /** @brief Opens it for interface @p name (`wlan0`), now joining @p current; scans. */
+                Error open(StringView name, StringView current);
+
+                /** @brief Returns the interface it was opened for. */
+                StringView interfaceName() const { return StringView(_interface); }
+
+                /** @brief Returns the network chosen ("" none), after `Accepted`. */
+                StringView network() const;
+
+                /** @brief Returns the chosen network's security. */
+                NetDevice::Security security() const;
+
+                /** @brief Returns the passphrase typed. */
+                StringView passphrase() const;
+
+                /** @brief Empties the passphrase's field (after it is taken). */
+                void clearPassphrase();
+
+                /** @brief `Finished`'s results. */
+                enum Choice : int {
+                        Rejected = 0,
+                        Accepted = 1,
+                };
+
+        private:
+                static void scanEntry(void *arg); // the scan's thread
+                static void scanned(void *arg);   // the loop: its results shown
+                static void rowChanged(void *arg, ItemView &view);
+                static void rowActivated(void *arg, ItemView &view, size_t row);
+                static void rescanClicked(void *arg, Button &button);
+                static void passAccepted(void *arg, LineEdit &edit);
+
+                void startScan();
+                void fill(); // the list from the scan, the choice kept
+                void chosenChanged();
+
+                ListItemModel           _model;
+                DetailsView            *_view = nullptr;
+                Label                  *_state = nullptr;
+                Label                  *_passLabel = nullptr;
+                LineEdit               *_pass = nullptr;
+                Button                 *_rescan = nullptr;
+                Thread                  _thread;
+                GuiApplication::Pending _done;
+                NetDevice::AccessPoint *_found = nullptr; // MaxNetworks: the scan's, then one a network
+                size_t                  _foundCount = 0;
+                Error                   _scanError;
+                size_t                  _position = 0; // the interface's, for the scan
+                bool                    _scanning = false;
+                char                    _interface[16] = {};
+                char                    _chosen[33] = {};
 };
 
 BMDS_NAMESPACE_END

@@ -292,6 +292,20 @@ Error NetStatus::renewLease(size_t position) {
         return dhcp_renew(n) == ERR_OK ? Error::Ok : Error::IoError;
 }
 
+Result<size_t> NetStatus::scan(size_t position, Span<NetDevice::AccessPoint> out, unsigned int timeoutMs) {
+        if (!NetStack::isReady()) return makeError<size_t>(Error::NotExist);
+        NetDevice *device = nullptr;
+        {
+                NetStack::QuietLocker lock;
+                struct netif         *n = netifAt(position);
+                if (n == nullptr) return makeError<size_t>(Error::NotExist);
+                NetInterface *ni = interfaceOf(n);
+                if (ni == nullptr) return makeError<size_t>(Error::NotSupported); // lo
+                device = &ni->device();                                           // devices are never removed
+        }
+        return device->scan(out, timeoutMs);
+}
+
 size_t NetStatus::count() {
         if (!NetStack::isReady()) return 0;
         NetStack::QuietLocker lock;

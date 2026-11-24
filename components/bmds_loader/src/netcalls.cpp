@@ -12,10 +12,12 @@
 
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <type_traits>
 #include <bmds/clock.h>
 #include <bmds/errno.h>
 #include <bmds/log.h>
+#include <bmds/memory.h>
 #include <bmds/netstatus.h>
 #include <bmds/process.h>
 #include <bmds/ptpclock.h>
@@ -993,6 +995,60 @@ int32_t bmds_k_net_watch(uint32_t flags) {
         if (err == Error::InvalidState) return -BMDS_ENODEV;
         if (err.isError()) return -BMDS_ENOMEM;
         return call->addHandle(std::move(handle), flags);
+}
+
+// The scan's access points, at most this many a call; a scan takes at most this long.
+static constexpr uint32_t     MaxScanned = 32;
+static constexpr unsigned int ScanTimeoutMs = 15'000;
+
+int32_t bmds_k_net_scan(uint32_t index, bmds_net_ap_t *out, uint32_t count) {
+        KernelCall call;
+        if (count == 0) return 0;
+        if (out == nullptr || !bmds::detail::canRead(out, sizeof(uint32_t))) return -BMDS_EFAULT;
+        const uint32_t stride = out->size;
+        if (stride < offsetof(bmds_net_ap_t, network) + 1 || stride % alignof(bmds_net_ap_t) != 0) return -BMDS_EINVAL;
+        if (count > MaxScanned) count = MaxScanned;
+        if (!bmds::detail::canWrite(out, size_t(stride) * count)) return -BMDS_EFAULT;
+        using AccessPoint = bmds::NetDevice::AccessPoint;
+        void *mem = bmds::Memory::alloc(bmds::MemSpace::Psram, sizeof(AccessPoint) * count);
+        if (mem == nullptr) return -BMDS_ENOMEM;
+        auto *aps = static_cast<AccessPoint *>(mem);
+        for (uint32_t i = 0; i < count; ++i) ::new (&aps[i]) AccessPoint();
+        auto [n, err] = NetStatus::scan(index, Span<AccessPoint>(aps, count), ScanTimeoutMs);
+        int32_t result = int32_t(n);
+        if (err == Error::NotExist) {
+                result = -BMDS_ENODEV;
+        } else if (err == Error::NotSupported) {
+                result = -BMDS_ENOTSUP;
+        } else if (err == Error::InvalidState || err == Error::NotReady) {
+                result = -BMDS_ENETDOWN;
+        } else if (err.isError()) {
+                result = errnoOf(err);
+        } else {
+                static_assert(BMDS_NET_SECURITY_OPEN == uint8_t(bmds::NetDevice::Security::Open) &&
+                                      BMDS_NET_SECURITY_WEP == uint8_t(bmds::NetDevice::Security::Wep) &&
+                                      BMDS_NET_SECURITY_WPA == uint8_t(bmds::NetDevice::Security::Wpa) &&
+                                      BMDS_NET_SECURITY_WPA2 == uint8_t(bmds::NetDevice::Security::Wpa2) &&
+                                      BMDS_NET_SECURITY_WPA2_WPA3 == uint8_t(bmds::NetDevice::Security::Wpa2Wpa3) &&
+                                      BMDS_NET_SECURITY_WPA3 == uint8_t(bmds::NetDevice::Security::Wpa3) &&
+                                      BMDS_NET_SECURITY_ENTERPRISE == uint8_t(bmds::NetDevice::Security::Enterprise) &&
+                                      BMDS_NET_SECURITY_OTHER == uint8_t(bmds::NetDevice::Security::Other),
+                              "the ABI's security kinds");
+                static_assert(sizeof(bmds_net_ap_t::network) > sizeof(AccessPoint::network), "the ABI's network name");
+                const size_t fits = stride < sizeof(bmds_net_ap_t) ? stride : sizeof(bmds_net_ap_t);
+                for (size_t i = 0; i < n; ++i) {
+                        bmds_net_ap_t ap{};
+                        ap.size = stride;
+                        std::memcpy(ap.network, aps[i].network, sizeof(aps[i].network));
+                        std::memcpy(ap.bssid, aps[i].bssid.bytes, sizeof(ap.bssid));
+                        ap.channel = aps[i].channel;
+                        ap.rssi = aps[i].rssi;
+                        ap.security = static_cast<uint8_t>(aps[i].security);
+                        std::memcpy(reinterpret_cast<uint8_t *>(out) + i * stride, &ap, fits);
+                }
+        }
+        bmds::Memory::free(mem);
+        return result;
 }
 
 int32_t bmds_k_ptp_ctl(int32_t fd, uint32_t op, void *arg) {

@@ -23,7 +23,9 @@ BMDS_NAMESPACE_BEGIN
  *
  * A row names a key, or a pattern whose `*` stands for one component
  * (`net/ * /ipv4/mode`, `wm/palette/ *`: a row for each key it matches, in key
- * order). A row without a key is a section's heading.
+ * order). A row without a key is a section's heading; one marked `Each` repeats
+ * its section for each `*` (an interface's: `eth0`, then `wlan0`), its title's
+ * `%s` the page's name for it.
  *
  * @par Thread Safety
  * Rodata and reentrant functions.
@@ -44,6 +46,7 @@ namespace SettingsTable {
                 PatternColors, ///< Its colors, and its palettes saved and recalled.
                 Font,          ///< A font's name as a `FontButton` (its dialog: every family).
                 MonoFont,      ///< As `Font`, fixed-width families only.
+                Network,       ///< A Wi-Fi network's name, with Choose... listing those around (a scan).
         };
 
         /** @brief A row's flags. */
@@ -53,6 +56,7 @@ namespace SettingsTable {
                 AtBoot = 4,  ///< Read at boot.
                 Empty = 8,   ///< May be empty: a `Zone` offers "Same as the system".
                 NotSaved = 16, ///< Applied, not saved (until a restart; the row's mark offers Save).
+                Each = 32,     ///< A heading: its section is repeated for each `*` its first row matches.
         };
 
         /** @brief A row of a page, or a section's heading (`key` null, `label` its title). */

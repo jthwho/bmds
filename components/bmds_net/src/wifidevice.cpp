@@ -112,6 +112,7 @@ struct WifiDevice::Impl {
                 Semaphore  staStarted{1, 0};
                 Mutex      rpcLock;
                 Mutex      receiverLock; // a receiver's call (setReceiver() waits for it)
+                Mutex      scanLock;     // one scan at a time (its done event is the radio's)
 
                 std::atomic<bool>     readerRun{false};
                 std::atomic<bool>     powered{false};
@@ -229,14 +230,21 @@ void WifiDevice::settingsChanged(void *arg) {
         return;
 }
 
-const char *WifiDevice::authName(uint8_t auth) {
-        static constexpr const char *Names[] = {"open",     "WEP",      "WPA-PSK",     "WPA/WPA2-PSK",
-                                                "WPA2-PSK", "WPA2-EAP", "WPA3-PSK",    "WPA2/WPA3-PSK",
-                                                "WAPI",     "OWE",      "WPA3-EAP-192"};
-        // ESP-IDF's order: open 0, WEP 1, WPA 2, WPA2 3, WPA/WPA2 4, enterprise 5, WPA3 6, WPA2/WPA3 7...
-        static constexpr uint8_t Map[] = {0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10};
-        return auth < sizeof(Map) ? Names[Map[auth]] : "?";
-}
+namespace {
+
+        // ESP-IDF's wifi_auth_mode_t as ours: open 0, WEP 1, WPA 2, WPA2 3, WPA/WPA2 4, WPA2
+        // enterprise 5, WPA3 6, WPA2/WPA3 7, WAPI 8, OWE 9, WPA3 enterprise 192-bit 10, WPA3 SAE
+        // extended key 11, its mixed mode 12, DPP 13, WPA3 enterprise 14, WPA2/WPA3 enterprise 15.
+        NetDevice::Security securityOf(uint64_t auth) {
+                using S = NetDevice::Security;
+                static constexpr S Map[] = {S::Open,     S::Wep,        S::Wpa,        S::Wpa2,
+                                            S::Wpa2,     S::Enterprise, S::Wpa3,       S::Wpa2Wpa3,
+                                            S::Other,    S::Other,      S::Enterprise, S::Wpa3,
+                                            S::Wpa2Wpa3, S::Other,      S::Enterprise, S::Enterprise};
+                return auth < sizeof(Map) / sizeof(Map[0]) ? Map[auth] : S::Other;
+        }
+
+} // namespace
 
 // ---- RPCs
 
@@ -427,7 +435,7 @@ void WifiDevice::rpcIn(Span<const uint8_t> body) {
                                 if (b.size() == MacAddress::Bytes)
                                         std::memcpy(m.status.bssid.bytes, b.data(), b.size());
                                 m.status.channel = uint8_t(Protobuf::Reader::value(c, 4));
-                                m.status.auth = uint8_t(Protobuf::Reader::value(c, 5));
+                                m.status.security = securityOf(Protobuf::Reader::value(c, 5));
                                 ++m.status.connects;
                         }
                         bmdsInfo("wlan0: joined %s on channel %u", m.status.ssid, unsigned(m.status.channel));
@@ -697,11 +705,15 @@ void WifiDevice::controlEntry(void *arg) {
 
 Result<size_t> WifiDevice::scan(Span<AccessPoint> out, unsigned int timeoutMs) {
         Impl &m = *_impl;
+        if (const Result<bool> on = SysConf::getBool(StringView(KeyEnabled)); on.isOk() && !on.value())
+                return makeError<size_t>(Error::InvalidState);
+        const uint32_t until = nowMs() + timeoutMs;
+        Mutex::Locker  one(m.scanLock, timeoutMs);
+        if (!one.isLocked()) return makeError<size_t>(Error::Timeout);
         // Powered for it, if it wasn't (and kept up a while, for the next).
         uint32_t now = nowMs();
         m.scanAskedMs.store(now == 0 ? 1 : now, std::memory_order_release);
         m.controlWake.release();
-        const uint32_t until = nowMs() + timeoutMs;
         while (!m.powered.load(std::memory_order_acquire)) {
                 if (int32_t(until - nowMs()) <= 0) return makeError<size_t>(Error::NotReady);
                 Task::sleep(100);
@@ -733,10 +745,10 @@ Result<size_t> WifiDevice::scan(Span<AccessPoint> out, unsigned int timeoutMs) {
                 ap = AccessPoint();
                 const Span<const uint8_t> b = Protobuf::Reader::bytes(f.bytes, 1);
                 if (b.size() == MacAddress::Bytes) std::memcpy(ap.bssid.bytes, b.data(), b.size());
-                copyText(ap.ssid, sizeof(ap.ssid), Protobuf::Reader::bytes(f.bytes, 2));
+                copyText(ap.network, sizeof(ap.network), Protobuf::Reader::bytes(f.bytes, 2));
                 ap.channel = uint8_t(Protobuf::Reader::value(f.bytes, 3));
                 ap.rssi = int8_t(int32_t(uint32_t(Protobuf::Reader::value(f.bytes, 5))));
-                ap.auth = uint8_t(Protobuf::Reader::value(f.bytes, 6));
+                ap.security = securityOf(Protobuf::Reader::value(f.bytes, 6));
         }
         return makeResult(count);
 }

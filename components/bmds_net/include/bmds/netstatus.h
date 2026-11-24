@@ -16,6 +16,7 @@
 #include <bmds/config.h>
 #include <bmds/error.h>
 #include <bmds/filehandle.h>
+#include <bmds/netdevice.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -156,6 +157,15 @@ namespace NetStatus {
          * @return `Ok`, `NotExist`, `InvalidState` (the interface holds no DHCP lease), or `IoError`.
          */
         Error renewLease(size_t position);
+
+        /**
+         * @brief Scans for the networks around interface @p position's radio (the SDK's
+         *        `net_scan`): `NetDevice::scan()` of its device, without the stack's lock.
+         * @return The access points written; `NotExist` (no such interface), `NotSupported`
+         *         (no radio: `lo`, Ethernet), and `NetDevice::scan()`'s errors.
+         * @blocking Several seconds (at most @p timeoutMs).
+         */
+        Result<size_t> scan(size_t position, Span<NetDevice::AccessPoint> out, unsigned int timeoutMs);
 
         /** @brief Returns the number of interfaces (with `lo`). */
         size_t count();

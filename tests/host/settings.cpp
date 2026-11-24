@@ -138,6 +138,21 @@ TEST_CASE("SettingsTable: a row naming a key wins over a pattern matching it") {
         CHECK(std::string(T::place("net/eth0/enabled").row->key) == "net/*/enabled");
 }
 
+TEST_CASE("SettingsTable: an interface's rows in a section repeated for each") {
+        const T::Place ssid = T::place("net/wlan0/ssid");
+        REQUIRE(ssid.row != nullptr);
+        CHECK(std::string(T::pages()[size_t(ssid.page)].id) == "network");
+        CHECK(ssid.row->editor == T::Editor::Network);
+        CHECK(ssid.star == StringView("wlan0"));
+        REQUIRE(ssid.section != nullptr);
+        CHECK((ssid.section->flags & T::Each) != 0);
+        // The same section over every interface's rows, Ethernet's and Wi-Fi's.
+        CHECK(T::place("net/eth0/ipv4/mode").section == ssid.section);
+        CHECK(T::place("net/wlan0/passphrase").section == ssid.section);
+        CHECK(T::place("net/wlan0/antenna").section == ssid.section);
+        CHECK(T::place("net/dns/servers").section != ssid.section);
+}
+
 TEST_CASE("SettingsTable: conditions on rows") {
         struct Values {
                         std::vector<std::pair<std::string, std::string>> kv;

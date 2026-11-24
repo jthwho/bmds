@@ -3408,7 +3408,19 @@ protobuf RPCs of which a station needs about twelve.
    (its name in a list: one setting rather than a key an interface, which would need declaring as
    interfaces appear); the menu's Connect / Disconnect and networks around wait for a programs'
    Wi-Fi interface (the panel uses only what any program could): Network Settings meanwhile.)
-7. The Settings app's network pages (§38.4): every interface's settings, Wi-Fi's network chooser.
+7. [x] The Settings app's network pages (§38.4): every interface's settings, Wi-Fi's network chooser.
+   (2026-11-24: `net_scan` (slot 148, `bmds_net_ap_t` 52 bytes, `BMDS_NET_SECURITY_*`: the caller's
+   first `size` the stride) over `NetStatus::scan()` and `NetDevice::scan()` (Wi-Fi's: one at a
+   time, refused at once while disabled); `wifi scan` shows the same security names. Settings'
+   Network page has a section an interface ("Ethernet (eth0)", "Wi-Fi (wlan0)": a table heading
+   marked `Each` repeats its rows for each `*`), Wi-Fi's adding Network (Choose...), Passphrase
+   (set or not, Remove) and Antenna; its status says joined, network and signal. Choose... opens
+   a dialog rather than a page: the networks around (scanned on a thread as it opens, again on
+   Scan Again; each network once, at its strongest; hidden ones left out) with signal and
+   security, the passphrase typed masked; Join sets the passphrase, then the network, and saves
+   both (the passphrase kept when the network joined now is chosen with none). Checked on the
+   Tab5: `progtest net` (14 access points, strongest first; the errors), the dialog, Join; bmds0's
+   page as before under "Ethernet (eth0)".)
 8. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
 9. Inbound latency: the C6's power saving as a setting (`net/wlan0/powersave`, off on mains,
    the default on battery once `devplan/power.md` knows which), measured both ways.

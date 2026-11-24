@@ -46,4 +46,11 @@ NetDevice *NetDevice::find(StringView name) {
         return nullptr;
 }
 
+const char *NetDevice::securityName(Security security) {
+        static constexpr const char *Names[] = {"open",      "WEP",  "WPA",        "WPA2",
+                                                "WPA2/WPA3", "WPA3", "enterprise", "other"};
+        const size_t                 i = size_t(security);
+        return i < sizeof(Names) / sizeof(Names[0]) ? Names[i] : "other";
+}
+
 BMDS_NAMESPACE_END

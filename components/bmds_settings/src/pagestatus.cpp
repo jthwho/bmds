@@ -181,12 +181,25 @@ namespace {
                                 (void)out.appendf("%s: off", info.name);
                                 continue;
                         }
+                        const bool wifi = info.kind == NetStatus::Kind::Wifi;
                         if (!info.link) {
-                                (void)out.appendf("%s: no link (is the cable in?)", info.name);
+                                if (!wifi)
+                                        (void)out.appendf("%s: no link (is the cable in?)", info.name);
+                                else if (info.network[0] != '\0')
+                                        (void)out.appendf("%s: joining %s", info.name, info.network);
+                                else
+                                        (void)out.appendf("%s: no network chosen", info.name);
                                 continue;
                         }
-                        (void)out.appendf("%s: connected, %u Mbps %s duplex", info.name, info.speedMbps,
-                                          info.fullDuplex ? "full" : "half");
+                        if (wifi) {
+                                static constexpr const char *Words[] = {"very weak", "weak", "fair", "good",
+                                                                        "excellent"};
+                                (void)out.appendf("%s: joined %s, signal %s (%d dBm)", info.name, info.network,
+                                                  Words[NetStatus::signalBars(info.rssi)], int(info.rssi));
+                        } else {
+                                (void)out.appendf("%s: connected, %u Mbps %s duplex", info.name, info.speedMbps,
+                                                  info.fullDuplex ? "full" : "half");
+                        }
                         if (info.address == 0) {
                                 (void)out.appendf("\n  No address yet%s",
                                                   info.mode == NetStatus::Mode::Dhcp ? " (asking DHCP)" : "");

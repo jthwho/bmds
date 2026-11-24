@@ -75,8 +75,9 @@ namespace {
                 return before.size() > 0 ? before.left(before.size() - 1) : StringView();
         }
 
-        // Calls @p fn(id) for each key @p row places, in key order.
-        template <typename Fn> void eachKey(const Row &row, Fn fn) {
+        // Calls @p fn(id) for each key @p row places, in key order (only those whose `*` is
+        // @p only, unless it is null).
+        template <typename Fn> void eachKey(const Row &row, Fn fn, const char *only = nullptr) {
                 const StringView pattern(row.key);
                 if (pattern.indexOf('*') == StringView::NPos) {
                         const Result<SysConf::Id> id = SysConf::find(pattern);
@@ -92,7 +93,8 @@ namespace {
                         // Only where it is placed: another row may name it (net/mdns/enabled).
                         StringView       star;
                         const StringView key = SysConf::keyOf(after);
-                        if (SettingsTable::matches(pattern, key, star) && SettingsTable::place(key).row == &row)
+                        if (SettingsTable::matches(pattern, key, star) && SettingsTable::place(key).row == &row &&
+                            (only == nullptr || star == StringView(only)))
                                 fn(after);
                 }
         }
@@ -211,7 +213,8 @@ EditorSet::Binding *EditorSet::add(FormLayout &form, SysConf::Id id, const Row &
                         edit->setStretch(1);
                         edit->setMaxLength(param.max > 0 ? size_t(param.max) : Config::MaxValue);
                         if (row.editor == SettingsTable::Editor::Folder || row.editor == SettingsTable::Editor::File ||
-                            row.editor == SettingsTable::Editor::Zone || b.type == Config::Type::Path)
+                            row.editor == SettingsTable::Editor::Zone || row.editor == SettingsTable::Editor::Network ||
+                            b.type == Config::Type::Path)
                                 b.extra = Widget::create<Button>(field, "Choose...");
                         break;
                 }
@@ -605,6 +608,8 @@ void EditorSet::buttonClicked(void *arg, Button &button) {
                 b->set->commit(*b, StringView(), Apply::AndSave); // the password removed
         } else if (&button == b->extra && b->kind == Kind::Pattern) {
                 PatternSettings::openFolder(w);
+        } else if (&button == b->extra && b->row->editor == SettingsTable::Editor::Network) {
+                w.chooseNetwork(StringView(b->star));
         } else if (&button == b->extra && b->row->editor == SettingsTable::Editor::Zone) {
                 w.chooseZone(b->id, (b->row->flags & SettingsTable::Empty) != 0, labelOf(*b));
         } else if (&button == b->extra) {
@@ -615,6 +620,31 @@ void EditorSet::buttonClicked(void *arg, Button &button) {
 }
 
 // ---- SettingsPage
+
+size_t SettingsPage::sectionTitle(const SettingsTable::Row &heading, StringView star, Span<char> out) {
+        if (out.isEmpty()) return 0;
+        // An interface's: its kind and name ("Wi-Fi (wlan0)"); else the `*` itself.
+        char            name[40];
+        NetStatus::Info info;
+        std::snprintf(name, sizeof(name), "%.*s", int(star.size()), star.data());
+        for (size_t i = 0; NetStatus::info(i, info).isOk(); ++i) {
+                if (StringView(info.name) != star) continue;
+                const char *kind = info.kind == NetStatus::Kind::Wifi       ? "Wi-Fi"
+                                   : info.kind == NetStatus::Kind::Ethernet ? "Ethernet"
+                                                                            : nullptr;
+                if (kind != nullptr)
+                        std::snprintf(name, sizeof(name), "%s (%.*s)", kind, int(star.size()), star.data());
+                break;
+        }
+        // The heading's text, its `%s` the name.
+        const StringView label(heading.label != nullptr ? heading.label : "%s");
+        const size_t     at = label.indexOf(StringView("%s"));
+        const StringView before = at == StringView::NPos ? label : label.left(at);
+        const StringView after = at == StringView::NPos ? StringView() : label.mid(at + 2);
+        const int        n = std::snprintf(out.data(), out.size(), "%.*s%s%.*s", int(before.size()), before.data(),
+                                    at == StringView::NPos ? "" : name, int(after.size()), after.data());
+        return n < 0 ? 0 : size_t(n) < out.size() ? size_t(n) : out.size() - 1;
+}
 
 SettingsPage::SettingsPage(Widget *parent, SettingsWindow &window, size_t page)
     : BoxLayout(parent, Direction::Vertical), _window(window), _editors(window), _page(page) {}
@@ -680,36 +710,72 @@ Error SettingsPage::build() {
                 if (r.key != nullptr) eachKey(r, [&count](SysConf::Id) { ++count; });
         if (Error e = _editors.reserve(count); e.isError()) return e;
 
-        // The rows, a section's heading only over rows that are there.
-        const Row   *heading = nullptr;
+        // The rows, a section's heading only over rows that are there; an `Each` heading's section
+        // once for each `*` (an interface), its rows only that one's keys.
+        char         heading[64] = {};
+        bool         titled = false; // `heading` waits for its section's first row
         FormSection *section = nullptr;
-        for (const Row &r : page.rows) {
-                if (r.key == nullptr) {
-                        heading = &r;
+        Error        err;
+        auto         addRows = [&](const Row &r, const char *only) {
+                eachKey(
+                        r,
+                        [&](SysConf::Id key) {
+                                if (err.isError()) return;
+                                if (titled) {
+                                        section = _form->addSection(StringView(heading));
+                                        if (section == nullptr) err = Error::NoMem;
+                                        titled = false;
+                                }
+                                char         text[64];
+                                const size_t n =
+                                        SettingsTable::label(r, SysConf::keyOf(key), Span<char>(text, sizeof(text)));
+                                EditorSet::Binding *b = _editors.add(*_form, key, r, StringView(text, n));
+                                if (b == nullptr) {
+                                        err = Error::NoMem;
+                                        return;
+                                }
+                                b->section = section;
+                                StringView star;
+                                (void)SettingsTable::matches(StringView(r.key), SysConf::keyOf(key), star);
+                                std::snprintf(b->star, sizeof(b->star), "%.*s", int(star.size()), star.data());
+                        },
+                        only);
+        };
+        const Span<const Row> rows = page.rows;
+        for (size_t i = 0; i < rows.size() && err.isOk();) {
+                const Row &r = rows[i];
+                if (r.key != nullptr) {
+                        addRows(r, nullptr);
+                        ++i;
                         continue;
                 }
-                Error err;
-                eachKey(r, [&](SysConf::Id key) {
-                        if (err.isError()) return;
-                        if (heading != nullptr) {
-                                section = _form->addSection(heading->label);
-                                if (section == nullptr) err = Error::NoMem;
-                                heading = nullptr;
-                        }
-                        char         text[64];
-                        const size_t n = SettingsTable::label(r, SysConf::keyOf(key), Span<char>(text, sizeof(text)));
-                        EditorSet::Binding *b = _editors.add(*_form, key, r, StringView(text, n));
-                        if (b == nullptr) {
-                                err = Error::NoMem;
-                                return;
-                        }
-                        b->section = section;
+                size_t end = i + 1; // the section's rows: to the next heading
+                while (end < rows.size() && rows[end].key != nullptr) ++end;
+                if ((r.flags & SettingsTable::Each) == 0 || end == i + 1) {
+                        std::snprintf(heading, sizeof(heading), "%s", r.label);
+                        titled = true;
+                        ++i;
+                        continue;
+                }
+                // Each `*` of the first row, in key order.
+                char   stars[MaxEach][sizeof(EditorSet::Binding::star)];
+                size_t starCount = 0;
+                eachKey(rows[i + 1], [&](SysConf::Id key) {
                         StringView star;
-                        (void)SettingsTable::matches(StringView(r.key), SysConf::keyOf(key), star);
-                        std::snprintf(b->star, sizeof(b->star), "%.*s", int(star.size()), star.data());
+                        if (starCount == MaxEach ||
+                            !SettingsTable::matches(StringView(rows[i + 1].key), SysConf::keyOf(key), star))
+                                return;
+                        std::snprintf(stars[starCount++], sizeof(stars[0]), "%.*s", int(star.size()), star.data());
                 });
-                if (err.isError()) return err;
+                for (size_t s = 0; s < starCount && err.isOk(); ++s) {
+                        (void)sectionTitle(r, StringView(stars[s]), Span<char>(heading, sizeof(heading)));
+                        titled = true;
+                        for (size_t k = i + 1; k < end; ++k) addRows(rows[k], stars[s]);
+                }
+                titled = false;
+                i = end;
         }
+        if (err.isError()) return err;
         applyConditions();
         _form->relayout();
         return Error::Ok;

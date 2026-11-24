@@ -41,7 +41,7 @@ namespace {
                         ctx.printf("  antenna %s (net/wlan0/antenna)\n", s.externalAntenna ? "external" : "internal");
                 if (s.associated) {
                         ctx.printf("  joined %s (%s), channel %u, %s, signal %d dBm\n", s.ssid, b, unsigned(s.channel),
-                                   WifiDevice::authName(s.auth), int(s.rssi));
+                                   NetDevice::securityName(s.security), int(s.rssi));
                 } else if (s.ssid[0] != '\0') {
                         ctx.printf("  joining %s", s.ssid);
                         if (s.lastReason != 0) ctx.printf(" (last left: reason %u)", unsigned(s.lastReason));
@@ -54,8 +54,8 @@ namespace {
         }
 
         int runScan(CommandContext &ctx, WifiDevice &w) {
-                WifiDevice::AccessPoint aps[MaxShown];
-                auto [n, err] = w.scan(Span<WifiDevice::AccessPoint>(aps, MaxShown), ScanTimeoutMs);
+                NetDevice::AccessPoint aps[MaxShown];
+                auto [n, err] = w.scan(Span<NetDevice::AccessPoint>(aps, MaxShown), ScanTimeoutMs);
                 if (err.isError()) {
                         ctx.eprintf("wifi: scan: %s\n", err.desc());
                         return Shell::ExitFailure;
@@ -64,8 +64,9 @@ namespace {
                 for (size_t i = 0; i < n; ++i) {
                         char b[18];
                         mac(b, aps[i].bssid);
-                        ctx.printf("%-32s  %s  %2u  %4d  %s\n", aps[i].ssid[0] != '\0' ? aps[i].ssid : "(hidden)", b,
-                                   unsigned(aps[i].channel), int(aps[i].rssi), WifiDevice::authName(aps[i].auth));
+                        ctx.printf("%-32s  %s  %2u  %4d  %s\n", aps[i].network[0] != '\0' ? aps[i].network : "(hidden)",
+                                   b, unsigned(aps[i].channel), int(aps[i].rssi),
+                                   NetDevice::securityName(aps[i].security));
                 }
                 return Shell::ExitSuccess;
         }

@@ -44,15 +44,6 @@ class WifiDevice final : public NetDevice {
                 /** @brief Receive buffers the receiver may hold. */
                 static constexpr size_t RxBuffers = 16;
 
-                /** @brief An access point a scan found. */
-                struct AccessPoint {
-                                char       ssid[33] = {};
-                                MacAddress bssid;
-                                uint8_t    channel = 0;
-                                int8_t     rssi = 0;
-                                uint8_t    auth = 0; ///< `authName()`'s.
-                };
-
                 /** @brief Where it is. */
                 struct Status {
                                 bool       enabled = false;
@@ -63,7 +54,7 @@ class WifiDevice final : public NetDevice {
                                 MacAddress bssid;
                                 uint8_t    channel = 0;
                                 int8_t     rssi = 0; ///< At the last look (`status()` asks while associated).
-                                uint8_t    auth = 0;
+                                Security   security = Security::Open;
                                 uint32_t   lastReason = 0; ///< Why it last lost the network (802.11's reason codes).
                                 uint32_t   connects = 0;   ///< Associations since boot.
                                 bool       antennaSwitch = false;   ///< The board can choose an antenna.
@@ -76,18 +67,7 @@ class WifiDevice final : public NetDevice {
                 /** @brief Returns `wlan0`, or nullptr. */
                 static WifiDevice *instance();
 
-                /** @brief Returns an auth mode's name ("open", "WPA2-PSK", ...). */
-                static const char *authName(uint8_t auth);
-
                 WifiDevice();
-
-                /**
-                 * @brief Scans every channel and returns what it found, strongest first.
-                 * @return The access points written (at most `out.size()`); `NotReady` while the
-                 *         coprocessor isn't up, `Timeout`.
-                 * @blocking Several seconds.
-                 */
-                Result<size_t> scan(Span<AccessPoint> out, unsigned int timeoutMs);
 
                 /** @brief Returns where it is (the signal asked for while associated). @blocking Briefly. */
                 Status status();
@@ -113,6 +93,7 @@ class WifiDevice final : public NetDevice {
                 Result<uint32_t> transmitInPlace(Span<const Span<const uint8_t>> pieces, uint32_t flags, void *token,
                                                  unsigned int timeoutMs) override;
                 bool             radio(Radio &out) const override;
+                Result<size_t>   scan(Span<AccessPoint> out, unsigned int timeoutMs) override;
 
                 struct Impl; // the driver's state (wifidevice.cpp)
 

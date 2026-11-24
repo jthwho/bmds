@@ -67,7 +67,7 @@ SettingsWindow::SettingsWindow(GuiApplication &app, const Config &config, const 
     : GuiWindow(app, config), _folderDialog(app, FileDialog::Mode::Folder, "Choose a Folder"),
       _fileDialog(app, FileDialog::Mode::Open, "Choose a File"), _colorDialog(app, "Color"),
       _confirm(app, "Keep This Setting?", 320, 48), _zoneDialog(app), _passwordDialog(app), _nameDialog(app),
-      _program(program) {}
+      _networkDialog(app), _program(program) {}
 
 SettingsWindow::~SettingsWindow() {
         if (_confirmTimer >= 0) application().stopTimer(_confirmTimer);
@@ -143,6 +143,8 @@ Error SettingsWindow::build() {
         _passwordDialog.setFinished(passwordDone, this);
         if (Error e = _nameDialog.build(); e.isError()) return e;
         _nameDialog.setFinished(nameDone, this);
+        if (Error e = _networkDialog.build(); e.isError()) return e;
+        _networkDialog.setFinished(networkDone, this);
 
         if (Error e = application().watchConfig(StringView(), configChanged, this); e.isError()) return e;
         showGroups(0);
@@ -494,6 +496,65 @@ void SettingsWindow::zoneDone(void *arg, Dialog &, int result) {
         return;
 }
 
+void SettingsWindow::chooseNetwork(StringView interface) {
+        char ssidKey[::bmds::Config::MaxKey + 1];
+        std::snprintf(ssidKey, sizeof(ssidKey), "net/%.*s/ssid", int(interface.size()), interface.data());
+        String current(MemSpace::Psram);
+        (void)SysConf::get(StringView(ssidKey), current);
+        if (_networkDialog.open(interface, current.view()).isError()) say("The dialog can't open");
+        return;
+}
+
+// Joined: the passphrase set first, then the network (its change is what the interface acts on),
+// both saved. The passphrase kept when the network joined now is chosen again without one.
+void SettingsWindow::networkDone(void *arg, Dialog &, int result) {
+        auto            &self = *static_cast<SettingsWindow *>(arg);
+        NetworkDialog   &d = self._networkDialog;
+        const StringView name = d.interfaceName();
+        const StringView network = d.network();
+        if (result != NetworkDialog::Accepted || network.isEmpty()) {
+                d.clearPassphrase();
+                if (result == NetworkDialog::Accepted) self.say("No network chosen");
+                return;
+        }
+        char ssidKey[::bmds::Config::MaxKey + 1], passKey[::bmds::Config::MaxKey + 1], text[160];
+        std::snprintf(ssidKey, sizeof(ssidKey), "net/%.*s/ssid", int(name.size()), name.data());
+        std::snprintf(passKey, sizeof(passKey), "net/%.*s/passphrase", int(name.size()), name.data());
+        String current(MemSpace::Psram);
+        (void)SysConf::get(StringView(ssidKey), current);
+        const NetDevice::Security security = d.security();
+        const StringView          pass = d.passphrase();
+        const bool                open = security == NetDevice::Security::Open;
+        const char               *problem = nullptr;
+        if (security == NetDevice::Security::Enterprise || security == NetDevice::Security::Other) {
+                problem = "it isn't joined with a passphrase (not supported yet)";
+        } else if (!open && pass.isEmpty() && current.view() != network) {
+                problem = "it needs its passphrase";
+        } else if (!open && !pass.isEmpty() && security != NetDevice::Security::Wep &&
+                   (pass.size() < 8 || pass.size() > 64)) {
+                problem = "a passphrase is 8 to 63 characters";
+        }
+        if (problem != nullptr) {
+                d.clearPassphrase();
+                std::snprintf(text, sizeof(text), "%.*s: %s", int(network.size()), network.data(), problem);
+                self.say(StringView(text));
+                return;
+        }
+        Error err = Error::Ok;
+        if (open || !pass.isEmpty()) err = SysConf::set(StringView(passKey), open ? StringView() : pass);
+        d.clearPassphrase();
+        if (err.isOk()) err = SysConf::set(StringView(ssidKey), network);
+        if (err.isOk()) err = SysConf::save(StringView(passKey));
+        if (err.isOk()) err = SysConf::save(StringView(ssidKey));
+        if (err.isError())
+                std::snprintf(text, sizeof(text), "Joining %.*s: %s", int(network.size()), network.data(), err.desc());
+        else
+                std::snprintf(text, sizeof(text), "%.*s joins %.*s (saved)", int(name.size()), name.data(),
+                              int(network.size()), network.data());
+        self.say(StringView(text));
+        return;
+}
+
 void SettingsWindow::setPassword() {
         if (_passwordDialog.open().isError()) say("The dialog can't open");
         return;
@@ -643,10 +704,15 @@ void SettingsWindow::search(StringView text) {
                         at.row != nullptr ? SettingsTable::label(*at.row, key, Span<char>(label, sizeof(label))) : 0;
                 const StringView l(label, n);
                 const StringView help(at.row != nullptr && at.row->help != nullptr ? at.row->help : info.param->help);
-                const bool       matched =
-                        SettingsTable::containsFolded(l, text) || SettingsTable::containsFolded(key, text) ||
-                        SettingsTable::containsFolded(help, text) ||
-                        (at.section != nullptr && SettingsTable::containsFolded(StringView(at.section->label), text));
+                char             section[64] = {};
+                if (at.section != nullptr && (at.section->flags & SettingsTable::Each) != 0)
+                        (void)SettingsPage::sectionTitle(*at.section, at.star, Span<char>(section, sizeof(section)));
+                else if (at.section != nullptr)
+                        std::snprintf(section, sizeof(section), "%s", at.section->label);
+                const bool matched = SettingsTable::containsFolded(l, text) ||
+                                     SettingsTable::containsFolded(key, text) ||
+                                     SettingsTable::containsFolded(help, text) ||
+                                     SettingsTable::containsFolded(StringView(section), text);
                 if (!matched) continue;
                 Hit hit;
                 hit.page = uint8_t(at.page >= 0 ? size_t(at.page) : allPage());
