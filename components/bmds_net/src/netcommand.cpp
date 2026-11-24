@@ -114,7 +114,7 @@ namespace {
                 return;
         }
 
-        void showIp(CommandContext &ctx, EthernetDevice &d) {
+        void showIp(CommandContext &ctx, NetDevice &d) {
                 if (!NetStack::isReady()) return;
                 NetInterface *ni = NetInterface::find(StringView(d.name()));
                 if (ni == nullptr) return;
@@ -147,9 +147,13 @@ namespace {
                         ctx.printf("  %s\n", s.mode == NetInterface::Mode::Static ? "static" : "off");
                 }
                 if (s.mdns[0] != '\0') ctx.printf("  mDNS %s.local\n", s.mdns);
-                ctx.printf("  MAC filters: %u group%s, %s (%u filters)\n", static_cast<unsigned>(s.macGroups),
-                           s.macGroups == 1 ? "" : "s", d.passesAllMulticast() ? "all multicast passed" : "exact",
-                           static_cast<unsigned>(d.multicastFilters()));
+                if (d.kind() == NetDevice::Kind::Ethernet) {
+                        auto &e = static_cast<EthernetDevice &>(d);
+                        ctx.printf("  MAC filters: %u group%s, %s (%u filters)\n", static_cast<unsigned>(s.macGroups),
+                                   s.macGroups == 1 ? "" : "s",
+                                   e.passesAllMulticast() ? "all multicast passed" : "exact",
+                                   static_cast<unsigned>(e.multicastFilters()));
+                }
                 ctx.printf("  ip: %" PRIu32 " buffers held, %" PRIu32 " copied, %" PRIu32 " dropped in, %" PRIu32
                            " dropped out\n",
                            s.held, s.counters.rxCopied, s.counters.rxDropped, s.counters.txDropped);
@@ -158,9 +162,9 @@ namespace {
 
         void showStack(CommandContext &ctx) {
                 if (!NetStack::isReady()) return;
-                IpState   lo;
-                bool      haveLo = false;
-                stats_mem heap;
+                IpState         lo;
+                bool            haveLo = false;
+                stats_mem       heap;
                 RxCopies::Usage copies;
                 {
                         NetStack::Locker lock;
@@ -220,24 +224,20 @@ namespace {
                 return;
         }
 
-        void showDevice(CommandContext &ctx, EthernetDevice &d) {
+        void showEthernet(CommandContext &ctx, EthernetDevice &d);
+
+        // Any network device: its link and counters, then its kind's own, then its IP side.
+        void showDevice(CommandContext &ctx, NetDevice &n) {
                 char mac[MacAddress::TextBytes + 1];
-                d.address().toString(mac);
-                const EthernetDevice::Link l = d.link();
-                if (l.up)
-                        ctx.printf("%s: %s, link up, %u Mbit/s %s duplex\n", d.name(), mac, l.speedMbps,
+                n.address().toString(mac);
+                const NetDevice::Link l = n.link();
+                if (l.up && l.speedMbps != 0)
+                        ctx.printf("%s: %s, link up, %u Mbit/s %s duplex\n", n.name(), mac, l.speedMbps,
                                    l.fullDuplex ? "full" : "half");
                 else
-                        ctx.printf("%s: %s, link down\n", d.name(), mac);
-                const EthernetDevice::Features &f = d.features();
-                ctx.printf("  MAC version %08" PRIx32 ", features %08" PRIx32
-                           ": %u rx + %u tx DMA channels%s%s%s%s%s%s%s%s\n",
-                           f.version, f.raw, f.rxChannels, f.txChannels, f.avb ? ", AV" : "",
-                           f.timestampV2 ? ", 1588-2008" : "", f.txChecksum ? ", tx checksum" : "",
-                           f.rxChecksum ? ", rx checksum" : "", f.extraAddresses ? ", address filters" : "",
-                           f.hashFilter ? ", hash filter" : "", f.l3l4Filter ? ", L3/L4 filter" : "",
-                           f.flexiblePps ? ", flexible PPS" : "");
-                const EthernetDevice::Counters c = d.counters();
+                        ctx.printf("%s: %s, link %s%s\n", n.name(), mac, l.up ? "up" : "down",
+                                   n.kind() == NetDevice::Kind::Wifi ? " (wifi: the network)" : "");
+                const NetDevice::Counters c = n.counters();
                 ctx.printf("  rx %" PRIu64 " frames %" PRIu64 " bytes, %" PRIu32 " errors, %" PRIu32
                            " no buffer, %" PRIu32 " missed, %" PRIu32 " overflow, %" PRIu32 " unclaimed\n",
                            c.rxFrames, c.rxBytes, c.rxErrors, c.rxNoBuffer, c.rxMissed, c.rxOverflow, c.rxUnclaimed);
@@ -247,6 +247,22 @@ namespace {
                 ctx.printf("  buffers held %" PRIu32 " (most %" PRIu32 "), %" PRIu32 " interrupts, %" PRIu32
                            " link changes\n",
                            c.rxHeld, c.rxHeldMax, c.interrupts, c.linkChanges);
+                if (n.kind() == NetDevice::Kind::Ethernet) showEthernet(ctx, static_cast<EthernetDevice &>(n));
+                showIp(ctx, n);
+                return;
+        }
+
+        // Ethernet's own: the MAC's features, real-time flows, its 1588 clock and PPS.
+        void showEthernet(CommandContext &ctx, EthernetDevice &d) {
+                const EthernetDevice::Features &f = d.features();
+                ctx.printf("  MAC version %08" PRIx32 ", features %08" PRIx32
+                           ": %u rx + %u tx DMA channels%s%s%s%s%s%s%s%s\n",
+                           f.version, f.raw, f.rxChannels, f.txChannels, f.avb ? ", AV" : "",
+                           f.timestampV2 ? ", 1588-2008" : "", f.txChecksum ? ", tx checksum" : "",
+                           f.rxChecksum ? ", rx checksum" : "", f.extraAddresses ? ", address filters" : "",
+                           f.hashFilter ? ", hash filter" : "", f.l3l4Filter ? ", L3/L4 filter" : "",
+                           f.flexiblePps ? ", flexible PPS" : "");
+                const NetDevice::Counters c = d.counters();
                 ctx.printf("  %" PRIu64 " received frames checksummed by the MAC, %" PRIu64 " sent in place\n",
                            c.rxChecksummed, c.txInPlace);
                 ctx.printf("  real time: %" PRIu64 " sent, %" PRIu32 " waited; bulk: %u of %u tx descriptors, %u rx "
@@ -274,23 +290,21 @@ namespace {
                                    " ns), 100 ms high; %" PRIu32 " pulses, %" PRIu32 " missed\n",
                                    pps.pin, (pps.bracketNs + 1) / 2, pps.edges, pps.late);
                 }
-                showIp(ctx, d);
                 return;
         }
 
         int runStatus(CommandContext &ctx, const char *name) {
-                if (name == nullptr && EthernetDevice::count() == 0) {
-                        ctx.printf("net: no Ethernet interfaces\n");
-                        return Shell::ExitSuccess;
-                }
                 if (name != nullptr) {
-                        auto [d, err] = pick(ctx, name);
-                        if (err.isError()) return Shell::ExitFailure;
+                        NetDevice *d = NetDevice::find(StringView(name));
+                        if (d == nullptr) {
+                                ctx.eprintf("net: %s: no such interface\n", name);
+                                return Shell::ExitFailure;
+                        }
                         showDevice(ctx, *d);
                         return Shell::ExitSuccess;
                 }
-                for (size_t i = 0; i < EthernetDevice::count(); ++i)
-                        showDevice(ctx, *EthernetDevice::device(i).value());
+                if (NetDevice::count() == 0) ctx.printf("net: no network interfaces\n");
+                for (size_t i = 0; i < NetDevice::count(); ++i) showDevice(ctx, *NetDevice::device(i).value());
                 showStack(ctx);
                 return Shell::ExitSuccess;
         }
@@ -342,12 +356,12 @@ namespace {
         struct Probe {
                         EthernetDevice::Receiver next = nullptr;
                         void                    *nextArg = nullptr;
-                        uint32_t   target = 0;
-                        Semaphore  answered{1, 0};
-                        MacAddress mac;
-                        PtpTime    stamp;
-                        bool       stamped = false;
-                        bool       done = false;
+                        uint32_t                 target = 0;
+                        Semaphore                answered{1, 0};
+                        MacAddress               mac;
+                        PtpTime                  stamp;
+                        bool                     stamped = false;
+                        bool                     done = false;
 
                         static void receive(void *arg, NetDevice &device, const NetDevice::RxFrame &frame) {
                                 auto                     &p = *static_cast<Probe *>(arg);
@@ -474,7 +488,7 @@ namespace {
                 const Args args = ctx.args();
                 if (args.size() < 2) return runStatus(ctx, nullptr);
                 const char *sub = args[1];
-                if (std::strncmp(sub, "eth", 3) == 0 && args.size() == 2) return runStatus(ctx, sub);
+                if (args.size() == 2 && NetDevice::find(StringView(sub)) != nullptr) return runStatus(ctx, sub);
                 if (std::strcmp(sub, "phy") == 0 && args.size() <= 4) return runPhy(ctx, args);
                 if (std::strcmp(sub, "arp") == 0) return runArp(ctx, args);
                 if (std::strcmp(sub, "regs") == 0 && args.size() == 2) return runRegs(ctx);
@@ -491,9 +505,10 @@ namespace {
 
 } // namespace
 
-BMDS_SHELL_COMMAND(net, runNet,
-                   "[ethN] | phy [REG [VALUE]] | phyreset | arp ADDRESS [-s FROM] | join GROUP | leave GROUP | regs",
-                   "Show the network interfaces; read, write or reset the PHY; ask who has an address (ARP); join or "
-                   "leave a multicast group; show the MAC's registers")
+BMDS_SHELL_COMMAND(
+        net, runNet,
+        "[ethN | wlanN] | phy [REG [VALUE]] | phyreset | arp ADDRESS [-s FROM] | join GROUP | leave GROUP | regs",
+        "Show the network interfaces; read, write or reset the PHY; ask who has an address (ARP); join or "
+        "leave a multicast group; show the MAC's registers")
 
 BMDS_NAMESPACE_END

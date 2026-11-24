@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <bmds/config.h>
 #include <bmds/error.h>
+#include <bmds/mutex.h>
 #include <bmds/result.h>
 #include <bmds/span.h>
 
@@ -29,7 +30,8 @@ BMDS_NAMESPACE_BEGIN
  *        packets in and out (each with esp-hosted's 12-byte header).
  *
  * @par Thread Safety
- * One task at a time (the driver's).
+ * `start()` and `stop()` by one task; `receive()` by one (the reader); `send()` by any. The bus
+ * is locked for each transfer's commands (not for the interrupt's wait).
  */
 class HostedLink {
         public:
@@ -113,6 +115,10 @@ class HostedLink {
                  */
                 Error send(Interface interface, uint8_t number, Span<const uint8_t> payload, unsigned int timeoutMs);
 
+                /** @brief As `send()`, the payload gathered from @p pieces, in order (one copy). @blocking */
+                Error send(Interface interface, uint8_t number, Span<const Span<const uint8_t>> pieces,
+                           unsigned int timeoutMs);
+
                 /** @brief Returns true while the slave asks the host to hold back sends (throttling). */
                 bool isThrottled() const { return _throttled; }
 
@@ -135,6 +141,7 @@ class HostedLink {
                 uint8_t         *_tx = nullptr;      // a frame being sent, DMA memory
                 uint32_t         _txCount = 0;       // the slave's buffers used so far, modulo 0x1000
                 uint16_t         _txSequence = 0;
+                Mutex            _bus;
                 uint32_t         _rxCount = 0; // bytes read so far, modulo 0x100000 (PACKET_LEN's)
                 bool             _throttled = false;
                 bool             _slotUp = false;

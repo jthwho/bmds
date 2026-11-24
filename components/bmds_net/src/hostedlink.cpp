@@ -13,6 +13,7 @@
 
 #include <cstring>
 #include <driver/sdmmc_default_configs.h>
+#include <driver/sd_host.h>
 #include <driver/sdmmc_host.h>
 #include <sd_protocol_defs.h>
 #include <sdmmc_cmd.h>
@@ -20,9 +21,15 @@
 #include <bmds/boardlines.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
+#include <bmds/mutex.h>
 #include <bmds/system.h>
 #include <bmds/task.h>
 #include "hostedlink.h"
+
+extern "C" {
+// ESP-IDF's legacy SDMMC host (sdmmc_internal.h, not installed): a slot's handle.
+sd_host_slot_handle_t sdmmc_get_slot_handle(int slot_id);
+}
 
 BMDS_NAMESPACE_BEGIN
 
@@ -230,9 +237,12 @@ Error HostedLink::readStream(uint8_t *to, size_t bytes) {
 Result<size_t> HostedLink::receive(unsigned int timeoutMs) {
         if (!isStarted()) return makeError<size_t>(Error::InvalidState);
         const TickType_t ticks = timeoutMs == WaitForever ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
-        if (sdmmc_io_wait_int(_card, ticks) != ESP_OK) return makeResult<size_t>(0);
-        uint32_t interrupts = 0;
-        Error    err = readRegister(RegIntRaw, interrupts);
+        // The slot's own wait: the legacy one logs an error for every timeout.
+        if (sd_host_slot_wait_io_int(sdmmc_get_slot_handle(board().wifi.slot), ticks) != ESP_OK)
+                return makeResult<size_t>(0);
+        Mutex::Locker bus(_bus, WaitForever); // its registers and queue, a sender's between
+        uint32_t      interrupts = 0;
+        Error         err = readRegister(RegIntRaw, interrupts);
         if (err.isOk() && interrupts != 0) err = writeRegister(RegIntClear, interrupts, 4);
         if (err.isError()) return makeError<size_t>(err);
         if ((interrupts & IntThrottleOn) != 0) _throttled = true;
@@ -255,19 +265,31 @@ Result<size_t> HostedLink::receive(unsigned int timeoutMs) {
 }
 
 Error HostedLink::send(Interface interface, uint8_t number, Span<const uint8_t> payload, unsigned int timeoutMs) {
+        return send(interface, number, Span<const Span<const uint8_t>>(&payload, 1), timeoutMs);
+}
+
+Error HostedLink::send(Interface interface, uint8_t number, Span<const Span<const uint8_t>> pieces,
+                       unsigned int timeoutMs) {
         if (!isStarted()) return Error::InvalidState;
-        const size_t total = HeaderBytes + payload.size();
-        if (payload.isEmpty() || total > TxBufferBytes) return Error::Invalid;
+        size_t length = 0;
+        for (const Span<const uint8_t> &p : pieces) length += p.size();
+        const size_t total = HeaderBytes + length;
+        if (length == 0 || total > TxBufferBytes) return Error::Invalid;
+        Mutex::Locker bus(_bus, WaitForever); // the transmit buffer and the slave's tokens
         // The header, then the payload; the checksum over both (its field 0 as it is summed).
         uint8_t *h = _tx;
         std::memset(h, 0, HeaderBytes);
         h[0] = uint8_t(uint8_t(interface) | number << 4);
-        h[2] = uint8_t(payload.size());
-        h[3] = uint8_t(payload.size() >> 8);
+        h[2] = uint8_t(length);
+        h[3] = uint8_t(length >> 8);
         h[4] = HeaderBytes;
         h[8] = uint8_t(_txSequence);
         h[9] = uint8_t(_txSequence >> 8);
-        std::memcpy(h + HeaderBytes, payload.data(), payload.size());
+        size_t at = HeaderBytes;
+        for (const Span<const uint8_t> &p : pieces) {
+                if (p.size() != 0) std::memcpy(h + at, p.data(), p.size());
+                at += p.size();
+        }
         const uint16_t sum = checksumOf(h, total);
         h[6] = uint8_t(sum);
         h[7] = uint8_t(sum >> 8);

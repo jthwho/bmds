@@ -45,6 +45,9 @@
 #include <bmds/usbdevice.h>
 #include <bmds/m5tab5keyboard.h>
 #include <bmds/paneltouch.h>
+#if CONFIG_SD_ENABLE_SDIO_SUPPORT
+#include <bmds/wifidevice.h>
+#endif
 #include <bmds/usbhost.h>
 #include <bmds/usbserialconsole.h>
 #include <bmds/vfs.h>
@@ -135,12 +138,15 @@ namespace {
                 {"touch", bmds::PanelTouch::init},        // a touch screen as a pointer (the Tab5's)
                 {"usbdev", startUsbDevice},               // usb/device/mode: the console port as a USB device
                 {"net", bmds::EthernetDevice::init},      // eth0 (devplan/network.md)
-                {"ip", bmds::NetStack::init},             // lwIP, lo, and eth0's addresses from sysconf
-                {"ssh", startSsh},                        // dropbear from the card while net/ssh/server is on
-                {"guinet", bmds::GuiService::listen},     // remote programs on the loopback while gui/listen says so
-                {"netmounts", startNetMounts},            // net/mounts' filesystems, mounted once the network is up
-                {"netmidi", bmds::NetMidi::init},         // MIDI over the network while midi/net/enabled is on
-                {"iogpio", bmds::Io::startSetups},        // io/gpio's pins, after the drivers have claimed theirs
+#if CONFIG_SD_ENABLE_SDIO_SUPPORT
+                {"wifi", bmds::WifiDevice::init}, // wlan0, before the stack makes its interfaces
+#endif
+                {"ip", bmds::NetStack::init},         // lwIP, lo, and eth0's addresses from sysconf
+                {"ssh", startSsh},                    // dropbear from the card while net/ssh/server is on
+                {"guinet", bmds::GuiService::listen}, // remote programs on the loopback while gui/listen says so
+                {"netmounts", startNetMounts},        // net/mounts' filesystems, mounted once the network is up
+                {"netmidi", bmds::NetMidi::init},     // MIDI over the network while midi/net/enabled is on
+                {"iogpio", bmds::Io::startSetups},    // io/gpio's pins, after the drivers have claimed theirs
                 {"shell", startSerialShell},
                 {"healthy", bmds::Update::confirm}, // the boot got here: kept if it was on probation
         };

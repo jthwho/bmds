@@ -174,8 +174,8 @@ Error NetInterface::declareSettings() {
 
 err_t NetInterface::netifInit(struct netif *netif) {
         auto &n = *static_cast<NetInterface *>(netif->state);
-        netif->name[0] = 'e';
-        netif->name[1] = 't';
+        netif->name[0] = n._device.name()[0]; // "et", "wl"
+        netif->name[1] = n._device.name()[1];
         netif->hwaddr_len = ETH_HWADDR_LEN;
         std::memcpy(netif->hwaddr, n._device.address().bytes, ETH_HWADDR_LEN);
         netif->mtu = Ethernet::MaxPayloadBytes;
@@ -388,6 +388,10 @@ void NetInterface::linkChanged(void *arg, NetDevice &) {
 }
 
 void NetInterface::applyLink() {
+        // The device's address as it is now: a coprocessor's is known only once it has started.
+        const MacAddress mac = _device.address();
+        if (_device.link().up && std::memcmp(_netif.hwaddr, mac.bytes, ETH_HWADDR_LEN) != 0)
+                std::memcpy(_netif.hwaddr, mac.bytes, ETH_HWADDR_LEN);
         if (_device.link().up)
                 netif_set_link_up(&_netif);
         else

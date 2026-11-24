@@ -1,0 +1,810 @@
+/**
+ * @file      wifidevice.cpp
+ * @copyright Jason Howard. All rights reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE file in the project root folder for license information.
+ *
+ * Wi-Fi's station through esp-hosted (devplan/network.md §38): the RPCs a station needs, encoded
+ * by hand (protobuf.h), and wlan0 as a NetDevice. The RPC ids and fields are esp-hosted 1.4's
+ * (esp_hosted_rpc.proto; ids only appended since): a request's oneof field is its id, its
+ * response's the id + 256; the host names its requests' endpoint "RPCRsp".
+ */
+
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include <bmds/board.h>
+#include <bmds/log.h>
+#include <bmds/memory.h>
+#include <bmds/staticobject.h>
+#include <bmds/system.h>
+#include <bmds/wifidevice.h>
+#include "hostedlink.h"
+#include "protobuf.h"
+
+BMDS_NAMESPACE_BEGIN
+
+namespace {
+
+        // RPC ids (esp-hosted's RpcId).
+        constexpr uint32_t ReqGetMacAddress = 257;
+        constexpr uint32_t ReqSetWifiMode = 260;
+        constexpr uint32_t ReqWifiInit = 278;
+        constexpr uint32_t ReqWifiStart = 280;
+        constexpr uint32_t ReqWifiConnect = 282;
+        constexpr uint32_t ReqWifiDisconnect = 283;
+        constexpr uint32_t ReqWifiSetConfig = 284;
+        constexpr uint32_t ReqWifiScanStart = 286;
+        constexpr uint32_t ReqWifiScanGetApNum = 288;
+        constexpr uint32_t ReqWifiScanGetApRecords = 289;
+        constexpr uint32_t ReqWifiStaGetApInfo = 294;
+        constexpr uint32_t ReqGetFwVersion = 350;
+        constexpr uint32_t ResponseOffset = 256;
+        constexpr uint32_t EventEspInit = 769;
+        constexpr uint32_t EventNoArgs = 773; // a Wi-Fi event without data: its id
+        constexpr uint32_t StaStartEvent = 2; // WIFI_EVENT_STA_START
+        constexpr uint32_t EventScanDone = 774;
+        constexpr uint32_t EventStaConnected = 775;
+        constexpr uint32_t EventStaDisconnected = 776;
+
+        constexpr uint32_t TypeRequest = 1, TypeResponse = 2, TypeEvent = 3;
+
+        // ESP-IDF's values.
+        constexpr int32_t  ModeStation = 1;        // WIFI_MODE_STA
+        constexpr int32_t  IfStation = 0;          // WIFI_IF_STA
+        constexpr int32_t  AuthWpa2Psk = 3;        // WIFI_AUTH_WPA2_PSK: the weakest a passphrase accepts
+        constexpr int32_t  AllChannels = 1;        // WIFI_ALL_CHANNEL_SCAN
+        constexpr uint32_t InitMagic = 0x1F2F3F4F; // WIFI_INIT_CONFIG_MAGIC
+
+        constexpr size_t       FrameBytes = NetDevice::BufferBytes;
+        constexpr size_t       SerialBytes = 8 * 1024; // an RPC reassembled from fragments (a scan's records)
+        constexpr size_t       RequestBytes = 512;
+        constexpr unsigned int ReceiveWaitMs = 2000; // a stop is seen within this
+        constexpr unsigned int RpcTimeoutMs = 3000;
+        constexpr unsigned int InitEventMs = 3000;
+        constexpr unsigned int SendTimeoutMs = 200;
+        constexpr unsigned int RetryPowerMs = 10'000;
+        constexpr unsigned int ScanKeepsPowerMs = 120'000; // a scan asked for keeps it up this long
+        constexpr unsigned int MaxBackoffMs = 30'000;
+        constexpr size_t       MaxReaderErrors = 5; // in a row: the coprocessor restarted
+        constexpr unsigned int ConnectTries = 5;
+        constexpr unsigned int ConnectRetryMs = 300;
+        constexpr int32_t      EspErrWifiConn = 0x3007; // ESP_ERR_WIFI_CONN
+
+        constexpr const char *KeyEnabled = "net/wlan0/enabled";
+        constexpr const char *KeySsid = "net/wlan0/ssid";
+        constexpr const char *KeyPassphrase = "net/wlan0/passphrase";
+
+        uint32_t nowMs() {
+                return uint32_t(System::uptimeUs() / 1000);
+        }
+
+        void copyText(char *out, size_t size, Span<const uint8_t> in) {
+                size_t n = in.size() < size - 1 ? in.size() : size - 1;
+                while (n > 0 && in[n - 1] == 0) --n; // fixed-size fields come NUL-padded
+                if (n != 0) std::memcpy(out, in.data(), n);
+                out[n] = '\0';
+                return;
+        }
+
+        constinit StaticObject<WifiDevice> wlan;
+
+} // namespace
+
+struct WifiDevice::Impl {
+                HostedLink link;
+                Task       reader;
+                Task       control;
+                Semaphore  readerWake{1, 0};
+                Semaphore  readerParked{1, 0};
+                Semaphore  controlWake{8, 0};
+                Semaphore  espInit{1, 0};
+                Semaphore  rpcDone{1, 0};
+                Semaphore  scanDone{1, 0};
+                Semaphore  staStarted{1, 0};
+                Mutex      rpcLock;
+                Mutex      receiverLock; // a receiver's call (setReceiver() waits for it)
+
+                std::atomic<bool>     readerRun{false};
+                std::atomic<bool>     powered{false};
+                std::atomic<bool>     associated{false};
+                std::atomic<uint32_t> scanAskedMs{0};
+                std::atomic<uint32_t> freeBuffers{(1u << RxBuffers) - 1};
+
+                // RPCs: one at a time; the reply's body copied by the reader.
+                uint8_t              *request = nullptr; // RequestBytes: the frame being sent
+                uint8_t              *serial = nullptr;  // SerialBytes: fragments gathered
+                size_t                serialLength = 0;
+                uint8_t              *reply = nullptr; // SerialBytes: the reply's body
+                size_t                replyLength = 0;
+                std::atomic<uint32_t> awaiting{0}; // the response id waited for (0: none)
+                uint32_t              uid = 0;
+
+                uint8_t *buffers = nullptr; // RxBuffers × FrameBytes
+
+                Receiver    receiver = nullptr;
+                void       *receiverArg = nullptr;
+                LinkHandler linkHandler = nullptr;
+                void       *linkArg = nullptr;
+                TxDone      txDone = nullptr;
+                void       *txDoneArg = nullptr;
+
+                SpinLock   statusLock;
+                Status     status;
+                MacAddress mac;
+
+                // Counters.
+                std::atomic<uint64_t> rxFrames{0}, rxBytes{0}, txFrames{0}, txBytes{0};
+                std::atomic<uint32_t> rxNoBuffer{0}, rxUnclaimed{0}, txErrors{0}, txFull{0}, linkChanges{0}, rxHeld{0},
+                        rxHeldMax{0};
+
+                // The control task's.
+                SysConf::Watcher watcher;
+                char             appliedSsid[33] = {};
+                char             appliedPass[65] = {};
+                bool             configured = false;
+                uint32_t         reconnectAtMs = 0; // 0: none due
+                uint32_t         backoffMs = 2000;
+                size_t           readerErrors = 0;
+};
+
+// ---- Boot
+
+Error WifiDevice::init() {
+        if (board().wifi.chip != BoardWifiChip::Hosted || wlan.isCreated()) return Error::Ok;
+        WifiDevice &d = wlan.create();
+        Impl       *impl = static_cast<Impl *>(Memory::alloc(MemSpace::Internal, sizeof(Impl)));
+        if (impl == nullptr) return Error::NoMem;
+        d._impl = ::new (impl) Impl();
+        Impl &m = *d._impl;
+        m.request = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, RequestBytes));
+        m.serial = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, SerialBytes));
+        m.reply = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, SerialBytes));
+        m.buffers = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, RxBuffers * FrameBytes));
+        if (m.request == nullptr || m.serial == nullptr || m.reply == nullptr || m.buffers == nullptr)
+                return Error::NoMem;
+        // The network it joins (net/wlan0/enabled is the interface's, as eth0's).
+        Config::Param ssid;
+        ssid.key = KeySsid;
+        ssid.type = Config::Type::String;
+        ssid.defaultValue = "";
+        ssid.help = "The Wi-Fi network wlan0 joins (empty: none)";
+        ssid.min = 0;
+        ssid.max = 32;
+        Config::Param pass;
+        pass.key = KeyPassphrase;
+        pass.type = Config::Type::Secret;
+        pass.defaultValue = "";
+        pass.help = "Its passphrase (WPA2/WPA3; empty: an open network)";
+        pass.min = 0;
+        pass.max = 63;
+        for (const Config::Param *p : {&ssid, &pass}) {
+                auto [id, err] = SysConf::declareKernel(*p);
+                if (err.isError()) return err;
+        }
+        Error err = NetDevice::add(d);
+        if (err.isOk()) err = m.watcher.start(StringView("net/wlan0"), &WifiDevice::settingsChanged, &d);
+        Task::Config tc;
+        tc.name = "wlan0";
+        tc.stackBytes = 4096;
+        tc.priority = CONFIG_BMDS_NET_PRIORITY;
+        if (err.isOk()) err = m.reader.start(tc, readerEntry, &d);
+        tc.name = "wlan0c";
+        tc.priority = 3;
+        m.controlWake.release(); // the settings read once at start: a saved network joined at boot
+        if (err.isOk()) err = m.control.start(tc, controlEntry, &d);
+        return err;
+}
+
+WifiDevice *WifiDevice::instance() {
+        return wlan.isCreated() ? wlan.ptr() : nullptr;
+}
+
+WifiDevice::WifiDevice() = default;
+
+void WifiDevice::settingsChanged(void *arg) {
+        static_cast<WifiDevice *>(arg)->_impl->controlWake.release();
+        return;
+}
+
+const char *WifiDevice::authName(uint8_t auth) {
+        static constexpr const char *Names[] = {"open",     "WEP",      "WPA-PSK",     "WPA/WPA2-PSK",
+                                                "WPA2-PSK", "WPA2-EAP", "WPA3-PSK",    "WPA2/WPA3-PSK",
+                                                "WAPI",     "OWE",      "WPA3-EAP-192"};
+        // ESP-IDF's order: open 0, WEP 1, WPA 2, WPA2 3, WPA/WPA2 4, enterprise 5, WPA3 6, WPA2/WPA3 7...
+        static constexpr uint8_t Map[] = {0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10};
+        return auth < sizeof(Map) ? Names[Map[auth]] : "?";
+}
+
+// ---- RPCs
+
+namespace {
+
+        // A request's frame: TLVs, the endpoint's name then the body (esp-hosted's compose_tlv()).
+        size_t frameRequest(uint8_t *out, size_t size, Span<const uint8_t> body) {
+                static constexpr char Endpoint[] = "RPCRsp";
+                const size_t          n = 3 + 6 + 3 + body.size();
+                if (n > size) return 0;
+                out[0] = 1;
+                out[1] = 6;
+                out[2] = 0;
+                std::memcpy(out + 3, Endpoint, 6);
+                out[9] = 2;
+                out[10] = uint8_t(body.size());
+                out[11] = uint8_t(body.size() >> 8);
+                std::memcpy(out + 12, body.data(), body.size());
+                return n;
+        }
+
+        // An RPC frame's body (its second TLV).
+        Span<const uint8_t> rpcBody(Span<const uint8_t> p) {
+                size_t at = 0;
+                while (at + 3 <= p.size()) {
+                        const uint8_t t = p[at];
+                        const size_t  n = size_t(p[at + 1]) | size_t(p[at + 2]) << 8;
+                        if (at + 3 + n > p.size()) break;
+                        if (t == 2) return p.mid(at + 3, n);
+                        at += 3 + n;
+                }
+                return Span<const uint8_t>();
+        }
+
+        // Calls RPC @p id with the message @p build writes; the reply's payload (its response's field).
+        template <typename Build>
+        Result<Span<const uint8_t>> call(WifiDevice::Impl &m, uint32_t id, Build build, unsigned int timeoutMs) {
+                Mutex::Locker    locker(m.rpcLock, WaitForever);
+                uint8_t          body[RequestBytes - 16];
+                Protobuf::Writer w{Span<uint8_t>(body, sizeof(body))};
+                w.varint(1, TypeRequest);
+                w.varint(2, id);
+                w.varint(3, ++m.uid);
+                w.begin(id);
+                build(w);
+                w.end();
+                if (!w.ok()) return makeError<Span<const uint8_t>>(Error::Invalid);
+                const size_t n = frameRequest(m.request, RequestBytes, w.written());
+                while (m.rpcDone.tryAcquire().isOk()) {} // a late reply's leftover
+                m.awaiting.store(id + ResponseOffset, std::memory_order_release);
+                Error err =
+                        m.link.send(HostedLink::Interface::Serial, 0, Span<const uint8_t>(m.request, n), SendTimeoutMs);
+                if (err.isOk()) err = m.rpcDone.acquire(timeoutMs);
+                m.awaiting.store(0, std::memory_order_release);
+                if (err.isError()) return makeError<Span<const uint8_t>>(err);
+                return makeResult(
+                        Protobuf::Reader::bytes(Span<const uint8_t>(m.reply, m.replyLength), id + ResponseOffset));
+        }
+
+        // A reply's `resp` (field @p field, 1 in most): 0 is ESP_OK.
+        Error respOf(Span<const uint8_t> payload, uint32_t field = 1) {
+                const int32_t r = int32_t(uint32_t(Protobuf::Reader::value(payload, field, 0)));
+                return r == 0 ? Error(Error::Ok) : Error::fromEspErr(r);
+        }
+
+        template <typename Build> Error simple(WifiDevice::Impl &m, uint32_t id, Build build) {
+                auto [p, err] = call(m, id, build, RpcTimeoutMs);
+                if (err.isError()) return err;
+                // The coprocessor's own error, logged as it is (Error's mapping loses Wi-Fi's codes).
+                const int32_t r = int32_t(uint32_t(Protobuf::Reader::value(p, 1, 0)));
+                if (r != 0) bmdsWarn("wlan0: RPC %u answered 0x%x", unsigned(id), unsigned(r));
+                return respOf(p);
+        }
+
+        void none(Protobuf::Writer &) {
+                return;
+        }
+
+} // namespace
+
+// ---- The reader
+
+void WifiDevice::readerEntry(void *arg) {
+        WifiDevice &d = *static_cast<WifiDevice *>(arg);
+        Impl       &m = *d._impl;
+        for (;;) {
+                if (!m.readerRun.load(std::memory_order_acquire)) {
+                        m.readerParked.release();
+                        (void)m.readerWake.acquire(WaitForever);
+                        continue;
+                }
+                auto [bytes, err] = m.link.receive(ReceiveWaitMs);
+                if (err.isError()) {
+                        // The coprocessor gone (reset, power): the control task starts it again.
+                        if (++m.readerErrors == MaxReaderErrors) {
+                                bmdsWarn("wlan0: the coprocessor stopped answering: %s", err.desc());
+                                m.readerRun.store(false, std::memory_order_release);
+                                m.controlWake.release();
+                        }
+                        continue;
+                }
+                m.readerErrors = 0;
+                if (bytes == 0) continue;
+                (void)m.link.forEachFrame(bytes, [&](const HostedLink::Frame &f) {
+                        switch (f.interface) {
+                                case HostedLink::Interface::Station: {
+                                        // Into one of ours: the read buffer is the next read's.
+                                        void          *rarg = nullptr;
+                                        Mutex::Locker  held(m.receiverLock, WaitForever);
+                                        const Receiver r = m.receiver;
+                                        rarg = m.receiverArg;
+                                        if (r == nullptr) {
+                                                m.rxUnclaimed.fetch_add(1, std::memory_order_relaxed);
+                                                break;
+                                        }
+                                        uint32_t free = m.freeBuffers.load(std::memory_order_acquire);
+                                        uint32_t slot = 0;
+                                        do {
+                                                if (free == 0) break;
+                                                slot = uint32_t(__builtin_ctz(free));
+                                        } while (!m.freeBuffers.compare_exchange_weak(free, free & ~(1u << slot),
+                                                                                      std::memory_order_acq_rel));
+                                        if (free == 0 || f.payload.size() > FrameBytes) {
+                                                m.rxNoBuffer.fetch_add(1, std::memory_order_relaxed);
+                                                break;
+                                        }
+                                        uint8_t *buf = m.buffers + slot * FrameBytes;
+                                        std::memcpy(buf, f.payload.data(), f.payload.size());
+                                        RxFrame frame;
+                                        frame.data = buf;
+                                        frame.length = uint16_t(f.payload.size());
+                                        frame.buffer = uint8_t(slot);
+                                        m.rxFrames.fetch_add(1, std::memory_order_relaxed);
+                                        m.rxBytes.fetch_add(f.payload.size(), std::memory_order_relaxed);
+                                        const uint32_t held2 = m.rxHeld.fetch_add(1, std::memory_order_relaxed) + 1;
+                                        if (held2 > m.rxHeldMax.load(std::memory_order_relaxed))
+                                                m.rxHeldMax.store(held2, std::memory_order_relaxed);
+                                        r(rarg, d, frame);
+                                        break;
+                                }
+                                case HostedLink::Interface::Serial: {
+                                        // Gathered until its last fragment (flag bit 0: more follow).
+                                        if (m.serialLength + f.payload.size() > SerialBytes) {
+                                                m.serialLength = 0;
+                                                break;
+                                        }
+                                        std::memcpy(m.serial + m.serialLength, f.payload.data(), f.payload.size());
+                                        m.serialLength += f.payload.size();
+                                        if ((f.flags & 1) != 0) break;
+                                        const Span<const uint8_t> body =
+                                                rpcBody(Span<const uint8_t>(m.serial, m.serialLength));
+                                        m.serialLength = 0;
+                                        d.rpcIn(body);
+                                        break;
+                                }
+                                default: break; // the start-up event (private), others unused
+                        }
+                });
+        }
+}
+
+// An RPC from the coprocessor: a reply for the call waiting, or an event. The reader's task.
+void WifiDevice::rpcIn(Span<const uint8_t> body) {
+        Impl          &m = *_impl;
+        const uint32_t type = uint32_t(Protobuf::Reader::value(body, 1));
+        const uint32_t id = uint32_t(Protobuf::Reader::value(body, 2));
+        if (type == TypeResponse) {
+                if (id != m.awaiting.load(std::memory_order_acquire) || body.size() > SerialBytes) return;
+                std::memcpy(m.reply, body.data(), body.size());
+                m.replyLength = body.size();
+                m.rpcDone.release();
+                return;
+        }
+        if (type != TypeEvent) return;
+        const Span<const uint8_t> e = Protobuf::Reader::bytes(body, id);
+        switch (id) {
+                case EventEspInit: m.espInit.release(); break;
+                case EventNoArgs:
+                        if (Protobuf::Reader::value(e, 2) == StaStartEvent) m.staStarted.release();
+                        break;
+                case EventScanDone: m.scanDone.release(); break;
+                case EventStaConnected: {
+                        const Span<const uint8_t> c = Protobuf::Reader::bytes(e, 2);
+                        {
+                                SpinLock::Locker l(m.statusLock);
+                                copyText(m.status.ssid, sizeof(m.status.ssid), Protobuf::Reader::bytes(c, 1));
+                                const Span<const uint8_t> b = Protobuf::Reader::bytes(c, 3);
+                                if (b.size() == MacAddress::Bytes)
+                                        std::memcpy(m.status.bssid.bytes, b.data(), b.size());
+                                m.status.channel = uint8_t(Protobuf::Reader::value(c, 4));
+                                m.status.auth = uint8_t(Protobuf::Reader::value(c, 5));
+                                ++m.status.connects;
+                        }
+                        bmdsInfo("wlan0: joined %s on channel %u", m.status.ssid, unsigned(m.status.channel));
+                        m.backoffMs = 2000;
+                        setLink(true);
+                        break;
+                }
+                case EventStaDisconnected: {
+                        const Span<const uint8_t> c = Protobuf::Reader::bytes(e, 2);
+                        const uint32_t            reason = uint32_t(Protobuf::Reader::value(c, 4));
+                        {
+                                SpinLock::Locker l(m.statusLock);
+                                m.status.lastReason = reason;
+                        }
+                        if (m.associated.load(std::memory_order_acquire))
+                                bmdsInfo("wlan0: left the network (reason %u)", unsigned(reason));
+                        setLink(false);
+                        m.controlWake.release(); // joined again after a while
+                        break;
+                }
+                default: break;
+        }
+        return;
+}
+
+void WifiDevice::setLink(bool up) {
+        Impl &m = *_impl;
+        if (m.associated.exchange(up, std::memory_order_acq_rel) == up) return;
+        m.linkChanges.fetch_add(1, std::memory_order_relaxed);
+        if (m.linkHandler != nullptr) m.linkHandler(m.linkArg, *this);
+        return;
+}
+
+// ---- The control task
+
+// The coprocessor powered and reset, Wi-Fi started on it as a station.
+Error WifiDevice::powerUp() {
+        Impl &m = *_impl;
+        Error err = m.link.start();
+        if (err.isError()) return err;
+        while (m.espInit.tryAcquire().isOk()) {}
+        m.readerRun.store(true, std::memory_order_release);
+        m.readerWake.release();
+        err = m.espInit.acquire(InitEventMs);
+        if (err.isError()) {
+                bmdsWarn("wlan0: the coprocessor didn't say it was ready");
+                powerDown();
+                return err;
+        }
+        // Its firmware's version.
+        {
+                auto [v, verr] = call(m, ReqGetFwVersion, none, RpcTimeoutMs);
+                if (verr.isOk()) {
+                        SpinLock::Locker l(m.statusLock);
+                        std::snprintf(m.status.firmware, sizeof(m.status.firmware), "%u.%u.%u",
+                                      unsigned(Protobuf::Reader::value(v, 2)), unsigned(Protobuf::Reader::value(v, 3)),
+                                      unsigned(Protobuf::Reader::value(v, 4)));
+                }
+        }
+        // ESP-IDF's defaults for a C6 without PSRAM; its own flash not used (the settings are ours).
+        err = simple(m, ReqWifiInit, [](Protobuf::Writer &w) {
+                w.begin(1);
+                w.int32(1, 10);   // static_rx_buf_num
+                w.int32(2, 32);   // dynamic_rx_buf_num
+                w.int32(3, 1);    // tx_buf_type: dynamic
+                w.int32(4, 0);    // static_tx_buf_num
+                w.int32(5, 32);   // dynamic_tx_buf_num
+                w.int32(6, 0);    // cache_tx_buf_num
+                w.int32(7, 0);    // csi_enable
+                w.int32(8, 1);    // ampdu_rx_enable
+                w.int32(9, 1);    // ampdu_tx_enable
+                w.int32(10, 0);   // amsdu_tx_enable
+                w.int32(11, 0);   // nvs_enable
+                w.int32(12, 0);   // nano_enable
+                w.int32(13, 6);   // rx_ba_win
+                w.int32(14, 0);   // wifi_task_core_id
+                w.int32(15, 752); // beacon_max_len
+                w.int32(16, 32);  // mgmt_sbuf_num
+                w.varint(17, 1);  // feature_caps: WPA3-SAE
+                w.varint(18, 1);  // sta_disconnected_pm
+                w.int32(19, 7);   // espnow_max_encrypt_num
+                w.int32(20, int32_t(InitMagic));
+                w.end();
+        });
+        if (err.isOk()) err = simple(m, ReqSetWifiMode, [](Protobuf::Writer &w) { w.int32(1, ModeStation); });
+        while (m.staStarted.tryAcquire().isOk()) {}
+        if (err.isOk()) err = simple(m, ReqWifiStart, none);
+        // Started once it says so: a connect before is refused (ESP_ERR_WIFI_CONN).
+        if (err.isOk() && m.staStarted.acquire(RpcTimeoutMs).isError())
+                bmdsWarn("wlan0: no station-started event (joining anyway)");
+        // Its station address, once Wi-Fi has started (esp_wifi_get_mac() takes an interface).
+        if (err.isOk()) {
+                auto [p, merr] =
+                        call(m, ReqGetMacAddress, [](Protobuf::Writer &w) { w.int32(1, IfStation); }, RpcTimeoutMs);
+                const Span<const uint8_t> mac = Protobuf::Reader::bytes(p, 1);
+                if (merr.isOk() && mac.size() == MacAddress::Bytes) std::memcpy(m.mac.bytes, mac.data(), mac.size());
+        }
+        if (err.isError()) {
+                bmdsWarn("wlan0: Wi-Fi didn't start on the coprocessor: %s", err.desc());
+                powerDown();
+                return err;
+        }
+        m.powered.store(true, std::memory_order_release);
+        m.configured = false;
+        bmdsInfo("wlan0: up (coprocessor firmware %s, %02x:%02x:%02x:%02x:%02x:%02x)", m.status.firmware,
+                 m.mac.bytes[0], m.mac.bytes[1], m.mac.bytes[2], m.mac.bytes[3], m.mac.bytes[4], m.mac.bytes[5]);
+        return Error::Ok;
+}
+
+void WifiDevice::powerDown() {
+        Impl &m = *_impl;
+        if (m.readerRun.exchange(false, std::memory_order_acq_rel)) (void)m.readerParked.acquire(ReceiveWaitMs + 500);
+        m.link.stop();
+        m.powered.store(false, std::memory_order_release);
+        m.configured = false;
+        setLink(false);
+        return;
+}
+
+// The network the settings name, set and joined.
+Error WifiDevice::join(const char *ssid, const char *pass) {
+        Impl &m = *_impl;
+        Error err = simple(m, ReqWifiSetConfig, [&](Protobuf::Writer &w) {
+                w.int32(1, IfStation);
+                w.begin(2); // wifi_config
+                w.begin(2); // sta
+                w.bytes(1, Span<const uint8_t>(reinterpret_cast<const uint8_t *>(ssid), std::strlen(ssid)));
+                w.bytes(2, Span<const uint8_t>(reinterpret_cast<const uint8_t *>(pass), std::strlen(pass)));
+                w.int32(3, AllChannels);
+                w.begin(9);       // threshold
+                w.int32(1, -127); // any signal (0 would be read as a floor of 0 dBm)
+                w.int32(2, pass[0] != '\0' ? AuthWpa2Psk : 0);
+                w.end();
+                w.begin(10); // pmf_cfg
+                w.varint(1, 1);
+                w.end();
+                // sae_pwe_h2e left at 0 (the coprocessor's default). Its enum is UNSPECIFIED, HUNT_AND_PECK,
+                // HASH_TO_ELEMENT, BOTH: 2, which ESP-IDF's comment calls BOTH, is hash-to-element only, and
+                // WPA2 networks then had "no compatible security" (reason 210).
+                w.end();
+                w.end();
+        });
+        // Refused for a moment after the configuration is set (ESP_ERR_WIFI_CONN, 0x3007, seen every
+        // first time): asked again shortly, rather than after the rejoin's wait.
+        for (unsigned int i = 0; err.isOk() && i < ConnectTries; ++i) {
+                auto [p, cerr] = call(m, ReqWifiConnect, none, RpcTimeoutMs);
+                if (cerr.isError()) return cerr;
+                const int32_t r = int32_t(uint32_t(Protobuf::Reader::value(p, 1, 0)));
+                if (r == 0) return Error::Ok;
+                if (r != EspErrWifiConn || i + 1 == ConnectTries) {
+                        bmdsWarn("wlan0: RPC %u answered 0x%x", unsigned(ReqWifiConnect), unsigned(r));
+                        return Error::fromEspErr(r);
+                }
+                Task::sleep(ConnectRetryMs);
+        }
+        return err;
+}
+
+void WifiDevice::controlEntry(void *arg) {
+        WifiDevice &d = *static_cast<WifiDevice *>(arg);
+        Impl       &m = *d._impl;
+        uint32_t    retryAtMs = 0; // a failed power-up tried again then
+        for (;;) {
+                // Woken by the settings, a lost network, a scan's ask, or a time due.
+                uint32_t       wait = WaitForever;
+                const uint32_t now = nowMs();
+                for (uint32_t due : {m.reconnectAtMs, retryAtMs}) {
+                        if (due == 0) continue;
+                        const uint32_t w = int32_t(due - now) > 0 ? due - now : 1;
+                        if (wait == WaitForever || w < wait) wait = w;
+                }
+                const uint32_t asked = m.scanAskedMs.load(std::memory_order_acquire);
+                if (asked != 0 && now - asked < ScanKeepsPowerMs) {
+                        const uint32_t w = ScanKeepsPowerMs - (now - asked);
+                        if (wait == WaitForever || w < wait) wait = w;
+                }
+                (void)m.controlWake.acquire(wait);
+                while (m.controlWake.tryAcquire().isOk()) {}
+
+                const Result<bool> enabled = SysConf::getBool(StringView(KeyEnabled));
+                String             ssid, pass;
+                (void)SysConf::get(StringView(KeySsid), ssid);
+                (void)SysConf::getSecret(StringView(KeyPassphrase), pass);
+                const uint32_t t = nowMs();
+                const uint32_t scan = m.scanAskedMs.load(std::memory_order_acquire);
+                const bool     scanning = scan != 0 && t - scan < ScanKeepsPowerMs;
+                const bool     wanted = (!enabled.isOk() || enabled.value()) && (!ssid.isEmpty() || scanning);
+                {
+                        SpinLock::Locker l(m.statusLock);
+                        m.status.enabled = !enabled.isOk() || enabled.value();
+                }
+                if (m.powered.load(std::memory_order_acquire) && !m.readerRun.load(std::memory_order_acquire))
+                        d.powerDown(); // the coprocessor stopped answering: started again below
+                if (!wanted) {
+                        if (m.powered.load(std::memory_order_acquire)) {
+                                bmdsInfo("wlan0: off");
+                                d.powerDown();
+                        }
+                        m.reconnectAtMs = 0;
+                        continue;
+                }
+                if (!m.powered.load(std::memory_order_acquire)) {
+                        if (retryAtMs != 0 && int32_t(retryAtMs - t) > 0) continue;
+                        if (d.powerUp().isError()) {
+                                retryAtMs = nowMs() + RetryPowerMs;
+                                if (retryAtMs == 0) retryAtMs = 1;
+                                continue;
+                        }
+                        retryAtMs = 0;
+                }
+                // The network: set again when the settings changed; joined when not associated.
+                const bool changed = !m.configured || std::strcmp(m.appliedSsid, ssid.cStr()) != 0 ||
+                                     std::strcmp(m.appliedPass, pass.cStr()) != 0;
+                if (changed && m.associated.load(std::memory_order_acquire)) {
+                        (void)simple(m, ReqWifiDisconnect, none);
+                        d.setLink(false);
+                }
+                if (ssid.isEmpty()) {
+                        m.reconnectAtMs = 0;
+                        continue;
+                }
+                if (m.associated.load(std::memory_order_acquire) && !changed) continue;
+                if (!changed && m.reconnectAtMs != 0 && int32_t(m.reconnectAtMs - t) > 0) continue;
+                std::snprintf(m.appliedSsid, sizeof(m.appliedSsid), "%s", ssid.cStr());
+                std::snprintf(m.appliedPass, sizeof(m.appliedPass), "%s", pass.cStr());
+                m.configured = true;
+                {
+                        SpinLock::Locker l(m.statusLock);
+                        std::snprintf(m.status.ssid, sizeof(m.status.ssid), "%s", ssid.cStr());
+                }
+                const Error err = d.join(m.appliedSsid, m.appliedPass);
+                if (err.isError()) bmdsWarn("wlan0: joining %s: %s", m.appliedSsid, err.desc());
+                // Tried again after a while unless it joins (the connected event clears the wait).
+                m.reconnectAtMs = nowMs() + m.backoffMs;
+                if (m.reconnectAtMs == 0) m.reconnectAtMs = 1;
+                m.backoffMs = m.backoffMs * 2 > MaxBackoffMs ? MaxBackoffMs : m.backoffMs * 2;
+        }
+}
+
+// ---- Scans and status
+
+Result<size_t> WifiDevice::scan(Span<AccessPoint> out, unsigned int timeoutMs) {
+        Impl &m = *_impl;
+        // Powered for it, if it wasn't (and kept up a while, for the next).
+        uint32_t now = nowMs();
+        m.scanAskedMs.store(now == 0 ? 1 : now, std::memory_order_release);
+        m.controlWake.release();
+        const uint32_t until = nowMs() + timeoutMs;
+        while (!m.powered.load(std::memory_order_acquire)) {
+                if (int32_t(until - nowMs()) <= 0) return makeError<size_t>(Error::NotReady);
+                Task::sleep(100);
+        }
+        while (m.scanDone.tryAcquire().isOk()) {}
+        Error err = simple(m, ReqWifiScanStart, [](Protobuf::Writer &w) {
+                w.varint(2, 0); // not blocking: its end is an event
+                w.int32(3, 0);  // the default configuration
+        });
+        if (err.isOk()) {
+                const int32_t left = int32_t(until - nowMs());
+                err = m.scanDone.acquire(left > 0 ? unsigned(left) : 1);
+        }
+        if (err.isError()) return makeError<size_t>(err);
+        auto [n, nerr] = call(m, ReqWifiScanGetApNum, none, RpcTimeoutMs);
+        if (nerr.isError()) return makeError<size_t>(nerr);
+        const uint32_t found = uint32_t(Protobuf::Reader::value(n, 2));
+        const uint32_t want = found < out.size() ? found : uint32_t(out.size());
+        if (want == 0) return makeResult<size_t>(0);
+        auto [r, rerr] =
+                call(m, ReqWifiScanGetApRecords, [&](Protobuf::Writer &w) { w.int32(1, int32_t(want)); }, RpcTimeoutMs);
+        if (rerr.isError()) return makeError<size_t>(rerr);
+        Protobuf::Reader        records(r);
+        Protobuf::Reader::Field f;
+        size_t                  count = 0;
+        while (count < out.size() && records.next(f)) {
+                if (f.number != 3 || f.wire != 2) continue;
+                AccessPoint &ap = out[count++];
+                ap = AccessPoint();
+                const Span<const uint8_t> b = Protobuf::Reader::bytes(f.bytes, 1);
+                if (b.size() == MacAddress::Bytes) std::memcpy(ap.bssid.bytes, b.data(), b.size());
+                copyText(ap.ssid, sizeof(ap.ssid), Protobuf::Reader::bytes(f.bytes, 2));
+                ap.channel = uint8_t(Protobuf::Reader::value(f.bytes, 3));
+                ap.rssi = int8_t(int32_t(uint32_t(Protobuf::Reader::value(f.bytes, 5))));
+                ap.auth = uint8_t(Protobuf::Reader::value(f.bytes, 6));
+        }
+        return makeResult(count);
+}
+
+WifiDevice::Status WifiDevice::status() {
+        Impl &m = *_impl;
+        if (m.associated.load(std::memory_order_acquire)) {
+                auto [p, err] = call(m, ReqWifiStaGetApInfo, none, RpcTimeoutMs);
+                if (err.isOk()) {
+                        const Span<const uint8_t> ap = Protobuf::Reader::bytes(p, 2);
+                        SpinLock::Locker          l(m.statusLock);
+                        m.status.rssi = int8_t(int32_t(uint32_t(Protobuf::Reader::value(ap, 5))));
+                        m.status.channel = uint8_t(Protobuf::Reader::value(ap, 3));
+                }
+        }
+        SpinLock::Locker l(m.statusLock);
+        Status           s = m.status;
+        s.powered = m.powered.load(std::memory_order_acquire);
+        s.associated = m.associated.load(std::memory_order_acquire);
+        return s;
+}
+
+// ---- NetDevice
+
+MacAddress WifiDevice::address() const {
+        return _impl->mac;
+}
+
+Error WifiDevice::setAddress(const MacAddress &address) {
+        return address == _impl->mac ? Error(Error::Ok) : Error(Error::NotSupported);
+}
+
+Error WifiDevice::setMulticast(Span<const MacAddress>) {
+        return Error::Ok; // the coprocessor passes up what its station receives
+}
+
+NetDevice::Link WifiDevice::link() const {
+        Link l;
+        l.up = _impl->associated.load(std::memory_order_acquire);
+        return l;
+}
+
+NetDevice::Counters WifiDevice::counters() const {
+        const Impl &m = *_impl;
+        Counters    c;
+        c.rxFrames = m.rxFrames.load(std::memory_order_relaxed);
+        c.rxBytes = m.rxBytes.load(std::memory_order_relaxed);
+        c.txFrames = m.txFrames.load(std::memory_order_relaxed);
+        c.txBytes = m.txBytes.load(std::memory_order_relaxed);
+        c.rxNoBuffer = m.rxNoBuffer.load(std::memory_order_relaxed);
+        c.rxUnclaimed = m.rxUnclaimed.load(std::memory_order_relaxed);
+        c.txErrors = m.txErrors.load(std::memory_order_relaxed);
+        c.txFull = m.txFull.load(std::memory_order_relaxed);
+        c.linkChanges = m.linkChanges.load(std::memory_order_relaxed);
+        c.rxHeld = m.rxHeld.load(std::memory_order_relaxed);
+        c.rxHeldMax = m.rxHeldMax.load(std::memory_order_relaxed);
+        return c;
+}
+
+void WifiDevice::setReceiver(Receiver fn, void *arg) {
+        Mutex::Locker held(_impl->receiverLock, WaitForever); // a call under way finishes first
+        _impl->receiver = fn;
+        _impl->receiverArg = arg;
+        return;
+}
+
+NetDevice::Receiver WifiDevice::receiver(void *&arg) const {
+        arg = _impl->receiverArg;
+        return _impl->receiver;
+}
+
+void WifiDevice::setLinkHandler(LinkHandler handler, void *arg) {
+        _impl->linkArg = arg;
+        _impl->linkHandler = handler;
+        return;
+}
+
+void WifiDevice::setTxDone(TxDone done, void *arg) {
+        _impl->txDoneArg = arg;
+        _impl->txDone = done;
+        return;
+}
+
+void WifiDevice::release(const RxFrame &frame) {
+        if (frame.buffer >= RxBuffers) return;
+        _impl->rxHeld.fetch_sub(1, std::memory_order_relaxed);
+        _impl->freeBuffers.fetch_or(1u << frame.buffer, std::memory_order_acq_rel);
+        return;
+}
+
+Result<uint32_t> WifiDevice::transmit(Span<const uint8_t> frame, uint32_t flags, unsigned int timeoutMs) {
+        return transmit(Span<const Span<const uint8_t>>(&frame, 1), flags, timeoutMs);
+}
+
+Result<uint32_t> WifiDevice::transmit(Span<const Span<const uint8_t>> pieces, uint32_t, unsigned int timeoutMs) {
+        Impl &m = *_impl;
+        if (!m.associated.load(std::memory_order_acquire)) return makeError<uint32_t>(Error::NotReady);
+        size_t bytes = 0;
+        for (const Span<const uint8_t> &p : pieces) bytes += p.size();
+        const Error err = m.link.send(HostedLink::Interface::Station, 0, pieces, timeoutMs);
+        if (err.isError()) {
+                (err == Error::Timeout ? m.txFull : m.txErrors).fetch_add(1, std::memory_order_relaxed);
+                return makeError<uint32_t>(err);
+        }
+        m.txFrames.fetch_add(1, std::memory_order_relaxed);
+        m.txBytes.fetch_add(bytes, std::memory_order_relaxed);
+        return makeResult<uint32_t>(0);
+}
+
+Result<uint32_t> WifiDevice::transmitInPlace(Span<const Span<const uint8_t>> pieces, uint32_t flags, void *token,
+                                             unsigned int timeoutMs) {
+        // Copied into the transfer's buffer: the pieces are the caller's again at once.
+        auto r = transmit(pieces, flags, timeoutMs);
+        if (r.isOk() && _impl->txDone != nullptr) _impl->txDone(_impl->txDoneArg, token);
+        return r;
+}
+
+BMDS_NAMESPACE_END

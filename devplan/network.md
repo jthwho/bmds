@@ -3381,8 +3381,56 @@ protobuf RPCs of which a station needs about twelve.
    frames read and split with their checksums, frames sent against the slave's tokens) and
    `wifi probe`; ours is 1.4.1. Built only where `CONFIG_SD_ENABLE_SDIO_SUPPORT` is on: the
    Tab5's defaults; the Olimex board carries none of it.)
-2. The transport: frames both ways, the checksum, throttling, the interrupt.
-3. The RPC client and `wlan0`: scan, connect (WPA2/WPA3), events as the link; DHCP through our stack.
-4. Settings, commands, the late interface; the C6 off while disabled.
-5. The panel's tray (signal) and Settings' page.
-6. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
+2. [x] The transport: frames both ways, the checksum, throttling, the interrupt.
+3. [x] The RPC client and `wlan0`: scan, connect (WPA2/WPA3), events as the link; DHCP through our stack.
+   (2026-11-24: `WifiDevice`, a reader task on the coprocessor's interrupt (the slot's own wait:
+   the legacy one logs every timeout) and a control task; RPCs by hand (`protobuf.h`). Joined the
+   user's WPA2 network: DHCP, mDNS, ping both ways without loss (2 ms out, 23-107 ms in: the
+   coprocessor's power saving). Found on the way: `sae_pwe_h2e` 2 is hash-to-element only in
+   ESP-IDF's enum (UNSPECIFIED 0 ... BOTH 3; its comment says 2 is BOTH), which made WPA2 networks
+   "no compatible security" (reason 210): left at 0 now. The station's MAC is asked by interface
+   (STA 0) after WifiStart. A connect straight after the configuration is refused (0x3007,
+   ESP_ERR_WIFI_CONN) even after STA_START: tried again 300 ms later.)
+4. [x] Settings, commands, the late interface; the C6 off while disabled. (`net/wlan0/ssid`,
+   `.../passphrase` (a secret), `wifi [scan | connect | disconnect]`, `net` showing every
+   interface; wlan0 registered before the stack starts, so no late interface is needed; the C6 off
+   unless enabled with a network set or a scan asked for in the last two minutes. A saved network
+   joined at boot: up 1.5 s, joined 4.5 s, DHCP 4.5 s; the connect's 0x3007 absorbed by the retry.)
+5. The antenna (§38.4): `BoardWifi::antenna`, `net/wlan0/antenna`, applied while the C6 is up.
+6. Several interfaces in the tray, Wi-Fi's with its signal (§38.4): `NetStatus` gains each
+   interface's kind and signal; one tray icon an interface.
+7. The Settings app's network pages (§38.4): every interface's settings, Wi-Fi's network chooser.
+8. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
+9. Inbound latency: the C6's power saving as a setting (`net/wlan0/powersave`, off on mains,
+   the default on battery once `devplan/power.md` knows which), measured both ways.
+
+### 38.4 The antenna, the tray, Settings, and several interfaces (the user, 2026-11-24)
+
+- **The antenna:** the Tab5 switches the C6 between its internal antenna and the MMCX connector
+  (expander 0x43 pin 0: low internal, high MMCX; the board holds it internal from power-up,
+  `AntennaExternal` in its lines). The board says so (`BoardWifi::antenna`, a `BoardLine`
+  asserted for the external one; a board without a switch has none), and `net/wlan0/antenna`
+  (`internal | external`, default `internal`) is declared only where there is one. Applied as it
+  changes and whenever the coprocessor comes up; `wifi` shows it.
+- **Several interfaces, of any kind:** nothing assumes one. Each `NetDevice` is its own interface
+  (`ethN`, `wlanN`, numbered by kind), its settings under `net/<name>/`, its line in `net`, its
+  own tray icon and Settings page; a second Wi-Fi device (a USB one, or a board with two
+  coprocessors) is a second `wlanN`. `BoardWifi` becomes a list when a board has two.
+- **The tray:** one icon an interface, in the registry's order, each removable from the panel on
+  its own (`panel/tray/network/<name>`; the present `panel/tray/network` the default for all).
+  Ethernet's shows the wired picture as now (connected, no link, no address); Wi-Fi's shows the
+  signal in four bars (from the RSSI: ≥ -55, -66, -77, -88 dBm, else none), a crossed antenna
+  when it isn't joined, and off when the coprocessor is. Its tooltip: the network, signal and
+  address; its menu: the lines, Copy Address, Renew Lease, Disconnect / Connect, the networks
+  around (a scan) to join, and Network Settings. `NetStatus::Info` gains the interface's kind
+  and, for Wi-Fi, the network's name and signal (its RSSI read on a slow tick only while the
+  tray shows it). Programs see it too: `net_info` hands it out as `bmds_net_info_t` (a boundary
+  struct starting with its size), so the kind, the network's name and the signal are appended
+  there (ABI: append only; a program built before reads its old fields), and `ip`-style programs
+  can show Wi-Fi as the tray does.
+- **Settings:** a Network section with a page an interface. Every one: enabled, its MAC
+  address, the MTU, IPv4 (DHCP or static: address, gateway). Wi-Fi's adds the network: the
+  networks around (scanned when the page opens, refreshed on asking), joined by choosing one
+  and typing its passphrase (shown masked; the secret never read back), the network saved, the
+  antenna, and later the power saving. Built from the settings' declarations as the other pages
+  are (`SettingsTable`), with the scan list the one page of its own.
