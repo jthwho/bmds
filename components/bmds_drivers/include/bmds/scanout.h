@@ -15,7 +15,9 @@
 #include <bmds/edid.h>
 #include <bmds/error.h>
 #include <bmds/mutex.h>
+#include <bmds/result.h>
 #include <bmds/semaphore.h>
+#include <bmds/span.h>
 #include <bmds/surface.h>
 #include <bmds/task.h>
 
@@ -75,6 +77,12 @@ class Scanout {
                                         0; ///< The lanes' rate, at least the pixels' (0: `VideoModes::laneMbps()`).
                                 bool continuousClock = false; ///< The clock lane always in high speed.
                                 bool frameAck = true;         ///< The host asks for an acknowledge after each frame.
+                                /**
+                                 * With the link up and before the video starts, on `start()` and
+                                 * every rebuild (@p rebuilt): a panel's commands (`dcsWrite()`). An
+                                 * error fails the start (or the rebuild). Its argument is `onRestartArg`.
+                                 */
+                                Error (*onLinkUp)(void *arg, bool rebuilt) = nullptr;
                 };
 
                 /** @brief Counters since `start()`. */
@@ -229,6 +237,23 @@ class Scanout {
                 /** @brief As `hostRegisters()`, the DSI bridge's (the DMA's side, to DPI). */
                 volatile uint32_t *bridgeRegisters() const;
 
+                /**
+                 * @brief Sends DCS command @p command with @p params in low power (a short write for
+                 *        none or one, else a long one), waiting until the host has sent it.
+                 *        Only from `Config::onLinkUp` (the link up, the video not started).
+                 * @return `Ok`, `InvalidState` (not then), `Invalid` (over 1 KB), or `Timeout`.
+                 * @blocking
+                 */
+                Error dcsWrite(uint8_t command, ByteSpan params);
+
+                /**
+                 * @brief Reads @p out's size in bytes back for DCS command @p command (the panel
+                 *        turns the bus around). Only from `Config::onLinkUp`.
+                 * @return The bytes read, or `InvalidState`, `Invalid` (over 64), `Timeout` (no answer).
+                 * @blocking
+                 */
+                Result<size_t> dcsRead(uint8_t command, WritableByteSpan out);
+
                 /** @brief Returns the link options (`setLinkOptions()`). */
                 const Config &config() const { return _config; }
 
@@ -285,6 +310,8 @@ class Scanout {
                 static void supervisorTask(void *arg);
                 void        supervise();
                 Error       startLink();
+                Error       linkUp(bool rebuilt); // Config::onLinkUp, the commands allowed meanwhile
+                Error       waitSent();           // the host's command and payload FIFOs empty
                 Error       startDpi();
                 void        configureBridge();
                 Error       planFor(const Surface &surface, const VideoTiming &timing,
@@ -322,6 +349,7 @@ class Scanout {
                 uint8_t                _swapPhase = 0;         // 1: all but the last descriptor on the new buffer
                 bool                   _notifyPending = false; // the surface's waiters to wake (the cache was off)
                 bool                   _running = false;
+                bool                   _commands = false; // in onLinkUp: dcsWrite() and dcsRead() allowed
                 bool                   _dark = false; // black sent (changed only with no interrupt running)
                 uint32_t               _darkSwitches = 0;
                 std::atomic<uint8_t>   _darkRequest{0}; // setDark()'s: 0 none, 1 dark, 2 lit

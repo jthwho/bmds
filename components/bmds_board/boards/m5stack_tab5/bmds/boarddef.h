@@ -192,6 +192,16 @@ namespace Detail {
         // power is the USB host's to switch. The power-off line first, so nothing pulses it. Charging
         // at 0.5 A, not M5Stack's 1 A: from a laptop's USB port 1 A (boosted to 2S) takes more than
         // the port gives, VBUS sags and the USB link drops every 3.6 s (devplan/tab5.md §2.6).
+        // The panel fitted, told by its touch controller (docs/boards/m5stack-tab5.md, "Display and
+        // touch"): the old panel's GT911 at 0x14 or 0x5D (by GPIO23's level as it left reset), else
+        // the touch firmware's version at 0x55 (ST7123: 3, ST7121: 1). Nothing matching: no display.
+        inline constexpr BoardPanelChoice Panels[] = {
+                {BoardPanel::Ili9881c, {BoardPanelProbe::Kind::I2cAnswers, 0x14, 0, 0}},
+                {BoardPanel::Ili9881c, {BoardPanelProbe::Kind::I2cAnswers, 0x5d, 0, 0}},
+                {BoardPanel::St7123, {BoardPanelProbe::Kind::I2cReg16, 0x55, 0x0000, 3}},
+                {BoardPanel::St7121, {BoardPanelProbe::Kind::I2cReg16, 0x55, 0x0000, 1}},
+        };
+
         inline constexpr BoardLineStep PowerOnSteps[] = {
                 {PowerOff, false, 0},        {ChargeOn, true, 0},    {ChargeFast, false, 0}, {WifiPower, false, 0},
                 {AntennaExternal, false, 0}, {SpeakerOn, false, 0},  {Ext5vOn, true, 0},     {CameraReset, true, 0},
@@ -236,19 +246,25 @@ namespace Detail {
                                 .ioLdoMv = 3300,
                                 .uhs = false, // the pull-ups and ESD clamps are on the fixed 3.3 V
                         },
-                // The panel (ST7121 on ours; ST7123 or ILI9881C + GT911 on others) comes with its
-                // driver (devplan/tab5.md step 5): until then, no display.
+                // The panel: ST7121 on ours, ST7123 or ILI9881C + GT911 on others (Panels).
                 .display =
                         {
-                                .link = BoardDisplayLink::None,
-                                .i2c = 0,
-                                .i2cAddr = 0x55, // the ST712x's touch (the panel's ID)
+                                .link = BoardDisplayLink::Panel,
+                                .i2c = 0, // the touch controllers that tell the panels apart
+                                .i2cAddr = 0,
                                 .dsiLanes = 2,
-                                .laneMbps = 960,
+                                .laneMbps = 0, // the panel's
                                 .phyLdo = 3,
                                 .phyLdoMv = 2500,
                                 .reset = LcdReset,
                                 .hasDdc = false,
+                                .panels = Panels,
+                                .backlight = {.gpio = 22}, // the ME2212 boost's EN
+                                .backlightHz = 44100,      // M5Stack's firmware's (M5GFX)
+                                .backlightPwm = 7,
+                                // Under ~4 % it gets no darker, at 200 Hz to 5 kHz alike, and M5Stack's
+                                // firmware can't dim further either (devplan/tab5.md step 5).
+                                .backlightMin = 40,
                         },
                 .usbHost =
                         {

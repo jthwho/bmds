@@ -361,6 +361,12 @@ Error RecoveryScreen::init() {
         Error err = derr.isError() ? derr : merr;
         if (err.isOk()) err = display->claim("recovery");
         if (err.isOk()) err = display->start(mode, Surface::Buffering::Single, 0); // the default lane rate
+        // A panel shows its own size (portrait on the Tab5): the landscape screen there is step 8's
+        // (devplan/tab5.md); until then, the serial console only.
+        if (err.isOk() && (display->timing().hActive != Width || display->timing().vActive != Height)) {
+                display->stop();
+                err = Error::NotSupported;
+        }
         if (err.isError()) {
                 bmdsWarn("Recovery: no screen (%s): the serial console only", err.desc());
                 return Error::Ok;

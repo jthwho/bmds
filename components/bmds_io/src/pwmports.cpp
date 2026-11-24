@@ -34,6 +34,7 @@
 #include <bmds/string.h>
 #include <bmds/sysconf.h>
 #include <bmds/system.h>
+#include <bmds/systempwm.h>
 #include <bmds/vfs.h>
 
 #include "iochipops.h"
@@ -62,6 +63,7 @@ namespace PwmPorts {
                         LedcTiming       timing;           // as set (ticks 0: off)
                         int              timer = -1;       // its LEDC timer while on
                         PwmChip         *holder = nullptr; // the open holding it, or null
+                        const char      *system = nullptr; // the driver holding it (SystemPwm), or null
         };
 
         struct Timer {
@@ -314,6 +316,10 @@ namespace PwmPorts {
                         bmdsWarn("io: %s: %s: not changed", p.key, why);
                         return;
                 }
+                if (p.system != nullptr) {
+                        if (!value.isEmpty()) bmdsWarn("io: %s: the channel is %s's: not started", p.key, p.system);
+                        return;
+                }
                 if (value.isEmpty()) {
                         stop(p);
                         return;
@@ -359,6 +365,7 @@ using PwmPorts::Port;
 Error PwmChip::held(unsigned hw) {
         if (hw >= Channels) return Error::Invalid;
         Port &p = PwmPorts::state->ports[hw];
+        if (p.system != nullptr) return Error::Busy;
         if (p.holder == nullptr) p.holder = this; // Linux's: an operation requests the channel
         if (p.holder != this) return Error::Busy;
         return p.running ? Error::Ok : Error::NotExist;
@@ -368,7 +375,7 @@ Error PwmChip::request(unsigned hw) {
         if (hw >= Channels) return Error::Invalid;
         Mutex::Locker lock(PwmPorts::state->lock, WaitForever);
         Port         &p = PwmPorts::state->ports[hw];
-        if (p.holder != nullptr) return Error::Busy; // Linux's: this open's second request too
+        if (p.holder != nullptr || p.system != nullptr) return Error::Busy; // Linux's: a second request too
         if (!p.running) return Error::NotExist;
         p.holder = this;
         return Error::Ok;
@@ -458,6 +465,88 @@ Error PwmChip::addFiles() {
         };
         return Vfs::addDeviceFile(file);
 }
+
+// ---- SystemPwm
+
+namespace SystemPwm {
+
+        namespace {
+
+                LedcTiming timingFor(uint32_t hz, uint16_t permille) {
+                        PwmWaveform w;
+                        w.periodNs = 1'000'000'000ull / hz;
+                        w.dutyNs = w.periodNs * permille / 1000;
+                        return LedcTiming::round(w, PwmPorts::state->sourceHz);
+                }
+
+        } // namespace
+
+        Error start(unsigned channel, int8_t pin, uint32_t hz, uint16_t permille, const char *owner) {
+                using namespace PwmPorts;
+                if (channel >= Channels || pin < 0 || hz == 0 || hz > 40'000'000 || permille > 1000 || owner == nullptr)
+                        return Error::Invalid;
+                if (!state.isCreated()) return Error::NotReady;
+                const GpioChip::Change change;
+                Mutex::Locker          lock(state->lock, WaitForever);
+                Port                  &p = state->ports[channel];
+                if (p.system != nullptr) return Error::Busy;
+                if (p.running) {
+                        bmdsWarn("io: %s given up: the board's %s takes its channel", p.key, owner);
+                        PwmPorts::stop(p);
+                }
+                const IoUse uses[] = {{IoResource(pin), "PWM"}, {Io::instance(IoKind::Ledc, p.number), "the channel"}};
+                auto [claim, cerr] = Io::registry().claim(StringView(owner), IoOwnerKind::System,
+                                                          Span<const IoUse>(uses, 2), 0u, nullptr);
+                if (cerr.isError()) return Error::Busy;
+                if (ledcOn().isError()) return Error::NotReady;
+                p.setup = IoPwmSetup();
+                p.setup.pin = pin;
+                p.timing = LedcTiming();
+                p.timer = -1;
+                if (apply(p, timingFor(hz, permille)).isError()) {
+                        ledcOff();
+                        return Error::NotSupported;
+                }
+                IoChipOps::savePad(unsigned(pin), p.saved);
+                p.padSaved = true;
+                IoPinSetup pad;
+                pad.pad = uint8_t(pin);
+                pad.mode = IoPinSetup::Mode::Output;
+                pad.outSignal = uint16_t(LEDC_LS_SIG_OUT_PAD_OUT0_IDX + p.number);
+                IoChipOps::configurePad(unsigned(pin), pad);
+                p.claim = std::move(claim);
+                p.running = true;
+                p.system = owner;
+                p.holder = nullptr;
+                return Error::Ok;
+        }
+
+        Error setDuty(unsigned channel, uint16_t permille) {
+                using namespace PwmPorts;
+                if (channel >= Channels || permille > 1000) return Error::Invalid;
+                if (!state.isCreated()) return Error::InvalidState;
+                Mutex::Locker lock(state->lock, WaitForever);
+                Port         &p = state->ports[channel];
+                if (p.system == nullptr) return Error::InvalidState;
+                // The same period: only the duty changes (its timer kept).
+                LedcTiming t = p.timing;
+                t.duty = uint32_t((uint64_t(1) << t.bits) * permille / 1000);
+                return apply(p, t);
+        }
+
+        void stop(unsigned channel) {
+                using namespace PwmPorts;
+                if (channel >= Channels || !state.isCreated()) return;
+                const GpioChip::Change change;
+                Mutex::Locker          lock(state->lock, WaitForever);
+                Port                  &p = state->ports[channel];
+                if (p.system == nullptr) return;
+                PwmPorts::stop(p);
+                p.system = nullptr;
+                return;
+        }
+
+} // namespace SystemPwm
 
 namespace IoSetups {
 

@@ -160,6 +160,34 @@ struct BoardSdCard {
 enum class BoardDisplayLink : uint8_t {
         None,    ///< No display.
         Lt8912b, ///< Lontium LT8912B MIPI-DSI to HDMI.
+        Panel,   ///< A MIPI-DSI panel, one of `BoardDisplay::panels` (devplan/tab5.md §3.4).
+};
+
+/** @brief MIPI-DSI panels BMDS can drive (their init sequences and timings: `DsiPanel`). */
+enum class BoardPanel : uint8_t {
+        Ili9881c, ///< Ilitek ILI9881C, 720×1280.
+        St7123,   ///< Sitronix ST7123 (touch built in), 720×1280.
+        St7121,   ///< Sitronix ST7121 (touch built in), 720×1280.
+};
+
+/** @brief How a board tells which of its panels is fitted, before the DSI link is up. */
+struct BoardPanelProbe {
+                /** @brief Kinds of probe. */
+                enum class Kind : uint8_t {
+                        Always,     ///< Taken if reached (the last choice).
+                        I2cAnswers, ///< A chip answers at `address` on the display's bus.
+                        I2cReg16,   ///< The byte at 16-bit register `reg` of `address` is `value`.
+                };
+                Kind     kind = Kind::Always; ///< The probe.
+                uint8_t  address = 0;         ///< The chip's 7-bit address (a touch controller's).
+                uint16_t reg = 0;             ///< Its register (`I2cReg16`).
+                uint8_t  value = 0;           ///< The value that means this panel (`I2cReg16`).
+};
+
+/** @brief One panel a board may have: tried in order, the first whose probe matches. */
+struct BoardPanelChoice {
+                BoardPanel      panel = BoardPanel::St7121; ///< The panel.
+                BoardPanelProbe probe = {};                 ///< How to tell it is this one.
 };
 
 /** @brief Display output. */
@@ -173,6 +201,11 @@ struct BoardDisplay {
                 uint16_t         phyLdoMv = 0;   ///< DSI PHY LDO voltage in mV.
                 BoardLine        reset = {};     ///< The chip's reset (asserted = in reset).
                 bool             hasDdc = false; ///< HDMI DDC (EDID) reachable on `i2c`.
+                Span<const BoardPanelChoice> panels = {};    ///< A panel link's possible panels, probed in order.
+                BoardLine backlight = {};   ///< A panel's backlight (asserted = lit): a GPIO dims it by PWM.
+                uint32_t  backlightHz = 0;  ///< Its PWM frequency (0: on or off only).
+                uint8_t   backlightPwm = 0; ///< The PWM channel it takes (`io/pwmN`'s, then the board's).
+                uint16_t  backlightMin = 0; ///< The PWM share (per mille) under which it gets no darker.
 };
 
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
@@ -363,6 +396,7 @@ namespace Detail {
                         b.sdCard.cardDetect.gpio,
                         b.sdCard.powerOn.gpio,
                         b.display.reset.gpio,
+                        b.display.backlight.gpio,
                         b.usbHost.hubReset.gpio,
                         b.usbHost.vbusOn.gpio,
                         b.ethernet.phyReset.gpio,
@@ -404,8 +438,9 @@ namespace Detail {
 
         constexpr bool boardLinesValid(const Board &b) {
                 const BoardLine lines[] = {
-                        b.statusLed,        b.userButton,     b.sdCard.cardDetect, b.sdCard.powerOn, b.display.reset,
-                        b.usbHost.hubReset, b.usbHost.vbusOn, b.ethernet.phyReset, b.audio.powerOn,
+                        b.statusLed,         b.userButton,        b.sdCard.cardDetect, b.sdCard.powerOn,
+                        b.display.reset,     b.display.backlight, b.usbHost.hubReset,  b.usbHost.vbusOn,
+                        b.ethernet.phyReset, b.audio.powerOn,
                 };
                 for (const BoardLine &l : lines)
                         if (!boardLineValid(b, l)) return false;
@@ -423,6 +458,7 @@ namespace Detail {
                                 if (p.pin > 7) return false;
                 }
                 if (b.display.link != BoardDisplayLink::None && b.display.i2c >= b.i2c.size()) return false;
+                if (b.display.link == BoardDisplayLink::Panel && b.display.panels.size() == 0) return false;
                 if (b.audio.codec != BoardAudioCodec::None && b.audio.i2c >= b.i2c.size()) return false;
                 return true;
         }

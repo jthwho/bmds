@@ -117,7 +117,56 @@ namespace {
                            t.hSyncHigh ? '+' : '-', t.vActive, t.vFront, t.vSync, t.vBack, t.vSyncHigh ? '+' : '-');
                 return;
         }
+        // A panel's status: which one, its timing, the backlight.
+        int showPanel(CommandContext &ctx, Display &d, DsiPanel &panel) {
+                const DsiPanelModel *m = panel.model();
+                if (m == nullptr) {
+                        ctx.eprintf("display: no panel found\n");
+                        return Shell::ExitFailure;
+                }
+                ctx.printf("Panel:    %s, %ux%u%s\n", m->name, static_cast<unsigned>(m->timing.hActive),
+                           static_cast<unsigned>(m->timing.vActive),
+                           m->tested ? "" : " (untested: its vendor's setup)");
+                printTiming(ctx, m->timing, "the panel's");
+                ctx.printf("Backlight: %u%% (display/brightness), %s\n", static_cast<unsigned>(DsiPanel::brightness()),
+                           d.isRunning() && d.isOutputOn() ? "on" : "off");
+                return Shell::ExitSuccess;
+        }
+
+        // display backlight [HZ [PERMILLE]]: the backlight's PWM frequency and share (test aids).
+        int runBacklight(CommandContext &ctx, Args args) {
+                if (args.size() > 4) return ctx.usage();
+                auto [d, derr] = Display::display(0);
+                DsiPanel *p = derr.isOk() ? d->panel() : nullptr;
+                if (p == nullptr) {
+                        ctx.eprintf("display: this board has no panel\n");
+                        return Shell::ExitFailure;
+                }
+                if (args.size() >= 3) {
+                        char               *end = nullptr;
+                        const unsigned long hz = std::strtoul(args[2], &end, 10);
+                        if (end == args[2] || *end != '\0' || hz > 200'000) return ctx.usage();
+                        unsigned long share = 0;
+                        if (args.size() == 4) {
+                                share = std::strtoul(args[3], &end, 10);
+                                if (end == args[3] || *end != '\0' || share > 1000) return ctx.usage();
+                        }
+                        const Error err = p->testBacklight(uint32_t(hz), uint16_t(share));
+                        if (err.isError()) {
+                                ctx.eprintf("display: backlight: %s\n", err.desc());
+                                return Shell::ExitFailure;
+                        }
+                }
+                ctx.printf("Backlight: %u Hz, %u per mille of each period\n", static_cast<unsigned>(p->backlightHz()),
+                           static_cast<unsigned>(p->backlightPermille()));
+                return Shell::ExitSuccess;
+        }
+
         int showStatus(CommandContext &ctx) {
+                {
+                        auto [d, err] = Display::display(0);
+                        if (err.isOk() && d->panel() != nullptr) return showPanel(ctx, *d, *d->panel());
+                }
                 Lt8912b *b = bridge(ctx);
                 if (b == nullptr) return Shell::ExitFailure;
                 auto [id, err] = b->chipId();
@@ -363,8 +412,9 @@ namespace {
                         return Shell::ExitSuccess;
                 }
                 const Scanout::Stats s = d->scanout().stats();
-                ctx.printf("Output:   %s%s; %u changes\n", d->isOutputOn() ? "on" : "off",
-                           s.dark ? " (the scan sends black, the HDMI transmitter is off)" : "",
+                const char          *off = d->panel() != nullptr ? " (the scan sends black, the backlight is off)"
+                                                                 : " (the scan sends black, the HDMI transmitter is off)";
+                ctx.printf("Output:   %s%s; %u changes\n", d->isOutputOn() ? "on" : "off", s.dark ? off : "",
                            static_cast<unsigned>(s.darkSwitches));
                 return Shell::ExitSuccess;
         }
@@ -638,6 +688,7 @@ namespace {
                 if (std::strcmp(what, "try") == 0) return runTry(ctx, args);
                 if (std::strcmp(what, "fill") == 0) return runFill(ctx, args);
                 if (std::strcmp(what, "ppa") == 0) return detail::runDisplayPpa(ctx);
+                if (std::strcmp(what, "backlight") == 0) return runBacklight(ctx, args);
                 if (std::strcmp(what, "rows") == 0) return detail::runDisplayRows(ctx);
                 if (args.size() <= 3 && std::strcmp(what, "underrun") == 0) return runUnderrun(ctx, args);
                 return ctx.usage();
@@ -689,14 +740,17 @@ BMDS_SHELL_COMMAND(
         "WxH@HZ [lanes=N seconds=N settle=N dds=N min=MHZ vsync=N "
         "hsync=N hback=N]|fill X Y W H RRGGBB|"
         "ppa|rows N "
-        "[stripes] [irq K]|underrun [US]]",
-        "Show the HDMI bridge and the monitor; 'edid' decodes the monitor's EDID ('raw': its bytes), "
+        "[stripes] [irq K]|underrun [US]|backlight [HZ [PERMILLE]]]",
+        "Show the HDMI bridge and the monitor, or the panel and its backlight; 'edid' decodes the monitor's EDID "
+        "('raw': its bytes), "
         "'scan' lists the bus, 'start' shows surface 0 (sysconf's display/mode and display/buffering), "
-        "'output' turns the HDMI output off or on with the desktop running (display/output at start), "
+        "'output' turns the HDMI output (a panel's backlight) off or on with the desktop running (display/output at "
+        "start), "
         "'test' and 'fill' draw on it, 'try' shows a test picture in another mode for a while, "
         "'ppa' checks the PPA (its speed: 'bench run display'); 'link' sets the DSI link's options, 'dsi' shows the "
         "DSI host's and "
         "bridge's registers by field and sets them, 'chip' the HDMI bridge chip's, 'underrun' starves the bridge "
-        "for US microseconds (300) to test the resync (test aids)")
+        "for US microseconds (300) to test the resync, 'backlight' sets a panel's backlight PWM's frequency and "
+        "share (0: the board's, display/brightness's) (test aids)")
 
 BMDS_NAMESPACE_END

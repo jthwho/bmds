@@ -44,6 +44,11 @@ namespace {
 
         constexpr uint32_t     TimeoutClockMhz = 10; // IDF's: the host's timeout clock
         constexpr uint32_t     EscapeClockMhz = 18;  // TX escape clock, 2-20 MHz
+        // A panel's commands (dcsWrite(), dcsRead()): the host's own timeouts are off (startLink()),
+        // so each wait is bounded here. A long write is ~1 ms in low power; a read, the panel's turn.
+        constexpr int64_t      CommandTimeoutUs = 20'000;
+        constexpr size_t       MaxCommandParams = 1024;
+        constexpr size_t       MaxReadBytes = 64;
         constexpr unsigned int CheckMs = 100;        // the supervisor's look at the stream
         // No block sent for this long while running: a stuck stream raises no
         // further interrupt to act on.
@@ -432,6 +437,7 @@ Error Scanout::start(const Config &config, Surface &surface) {
         _running = true;
         surface.setScanning(true);
         Error err = startLink();
+        if (err.isOk()) err = linkUp(false);
         if (err.isOk()) err = startDpi();
         if (err.isOk()) {
                 Task::Config tc;
@@ -690,7 +696,106 @@ Error Scanout::startLink() {
         mipi_dsi_host_ll_set_timeout_count(host, 0, 0, 0, 0, 0, 0, 0);
         mipi_dsi_phy_ll_set_max_read_time(host, 6000);
         mipi_dsi_phy_ll_set_stop_wait_time(host, 0x3f);
+        // A panel's commands in low power, as ESP-IDF's DBI panel IO sends them (without its
+        // acknowledge: a write is only waited out, dcsWrite()).
+        mipi_dsi_host_ll_enable_te_ack(host, false);
+        mipi_dsi_host_ll_enable_cmd_ack(host, false);
+        for (uint8_t n = 0; n < 3; ++n) {
+                mipi_dsi_host_ll_set_gen_short_wr_speed_mode(host, n, MIPI_DSI_LL_TRANS_SPEED_LP);
+                mipi_dsi_host_ll_set_gen_short_rd_speed_mode(host, n, MIPI_DSI_LL_TRANS_SPEED_LP);
+        }
+        mipi_dsi_host_ll_set_gen_long_wr_speed_mode(host, MIPI_DSI_LL_TRANS_SPEED_LP);
+        mipi_dsi_host_ll_set_dcs_short_wr_speed_mode(host, 0, MIPI_DSI_LL_TRANS_SPEED_LP);
+        mipi_dsi_host_ll_set_dcs_short_wr_speed_mode(host, 1, MIPI_DSI_LL_TRANS_SPEED_LP);
+        mipi_dsi_host_ll_set_dcs_long_wr_speed_mode(host, MIPI_DSI_LL_TRANS_SPEED_LP);
+        mipi_dsi_host_ll_set_dcs_short_rd_speed_mode(host, 0, MIPI_DSI_LL_TRANS_SPEED_LP);
+        mipi_dsi_host_ll_set_mrps_speed_mode(host, MIPI_DSI_LL_TRANS_SPEED_LP);
         return Error::Ok;
+}
+
+// The link up, the video not yet: Config::onLinkUp's commands, all sent before the video starts.
+Error Scanout::linkUp(bool rebuilt) {
+        if (_config.onLinkUp == nullptr) return Error::Ok;
+        _commands = true;
+        Error err = _config.onLinkUp(_config.onRestartArg, rebuilt);
+        if (err.isOk()) err = waitSent();
+        _commands = false;
+        return err;
+}
+
+Error Scanout::waitSent() {
+        dsi_host_dev_t *host = _hw->hal.host;
+        const int64_t   deadline = esp_timer_get_time() + CommandTimeoutUs;
+        while (!mipi_dsi_host_ll_gen_is_cmd_fifo_empty(host) || !mipi_dsi_host_ll_gen_is_write_fifo_empty(host))
+                if (esp_timer_get_time() > deadline) return Error::Timeout;
+        return Error::Ok;
+}
+
+namespace {
+
+        // Waits while @p busy holds for the host (bounded: the host's timeouts are off).
+        bool waitWhile(dsi_host_dev_t *host, bool (*busy)(dsi_host_dev_t *)) {
+                const int64_t deadline = esp_timer_get_time() + CommandTimeoutUs;
+                while (busy(host))
+                        if (esp_timer_get_time() > deadline) return false;
+                return true;
+        }
+
+        // A packet header (a short packet whole; a long one's, after its payload).
+        bool sendHeader(dsi_host_dev_t *host, mipi_dsi_data_type_t type, uint8_t msb, uint8_t lsb) {
+                if (!waitWhile(host, mipi_dsi_host_ll_gen_is_cmd_fifo_full)) return false;
+                mipi_dsi_host_ll_gen_set_packet_header(host, 0, type, msb, lsb);
+                return true;
+        }
+
+} // namespace
+
+Error Scanout::dcsWrite(uint8_t command, ByteSpan params) {
+        if (!_commands) return Error::InvalidState;
+        if (params.size() > MaxCommandParams) return Error::Invalid;
+        dsi_host_dev_t *host = _hw->hal.host;
+        bool            sent = false;
+        if (params.size() <= 1) {
+                sent = sendHeader(host,
+                                  params.size() == 0 ? MIPI_DSI_DT_DCS_SHORT_WRITE_0 : MIPI_DSI_DT_DCS_SHORT_WRITE_1,
+                                  params.size() == 0 ? 0 : params[0], command);
+        } else {
+                // The payload in 32-bit words, little end first: the command, then the parameters.
+                const size_t total = params.size() + 1;
+                sent = true;
+                for (size_t at = 0; sent && at < total; at += 4) {
+                        uint32_t word = 0;
+                        for (size_t i = 0; i < 4 && at + i < total; ++i)
+                                word |= uint32_t(at + i == 0 ? command : params[at + i - 1]) << (8 * i);
+                        sent = waitWhile(host, mipi_dsi_host_ll_gen_is_write_fifo_full);
+                        if (sent) mipi_dsi_host_ll_gen_write_payload_fifo(host, word);
+                }
+                if (sent)
+                        sent = sendHeader(host, MIPI_DSI_DT_DCS_LONG_WRITE, uint8_t(total >> 8), uint8_t(total & 0xff));
+        }
+        if (!sent) return Error::Timeout;
+        return waitSent();
+}
+
+Result<size_t> Scanout::dcsRead(uint8_t command, WritableByteSpan out) {
+        if (!_commands) return makeError<size_t>(Error::InvalidState);
+        if (out.size() == 0 || out.size() > MaxReadBytes) return makeError<size_t>(Error::Invalid);
+        dsi_host_dev_t *host = _hw->hal.host;
+        // The most the panel may send back, then the read; the bus turned around for its answer.
+        bool ok = sendHeader(host, MIPI_DSI_DT_SET_MAXIMUM_RETURN_PKT, 0, uint8_t(out.size()));
+        mipi_dsi_host_ll_enable_bta(host, true);
+        mipi_dsi_host_ll_gen_set_rx_vcid(host, 0);
+        ok = ok && sendHeader(host, MIPI_DSI_DT_DCS_READ_0, 0, command);
+        ok = ok && waitWhile(host, mipi_dsi_host_ll_gen_is_read_cmd_busy);
+        ok = ok && waitWhile(host, mipi_dsi_host_ll_gen_is_read_fifo_empty);
+        size_t n = 0;
+        while (ok && !mipi_dsi_host_ll_gen_is_read_fifo_empty(host)) {
+                const uint32_t word = mipi_dsi_host_ll_gen_read_payload_fifo(host);
+                for (size_t i = 0; i < 4 && n < out.size(); ++i) out[n++] = uint8_t(word >> (8 * i));
+        }
+        mipi_dsi_host_ll_enable_bta(host, false);
+        if (!ok) return makeError<size_t>(Error::Timeout);
+        return makeResult(n);
 }
 
 // The DPI side: its clock, the bridge's interrupt, the DMA's circular list
@@ -1191,6 +1296,7 @@ Error Scanout::rebuild(bool recovery) {
         _sent.store(0, std::memory_order_relaxed);
         _primed = false;
         Error err = startLink();
+        if (err.isOk()) err = linkUp(true);
         if (err.isOk()) err = startDpi();
         if (err.isOk() && _config.onRestart != nullptr) _config.onRestart(_config.onRestartArg);
         if (err.isError()) ++_failures;

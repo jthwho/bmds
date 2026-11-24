@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <bmds/config.h>
 #include <bmds/displaylink.h>
+#include <bmds/dsipanel.h>
 #include <bmds/error.h>
 #include <bmds/lt8912b.h>
 #include <bmds/result.h>
@@ -25,8 +26,12 @@ BMDS_NAMESPACE_BEGIN
 
 /**
  * @brief A display: the scanout, what its DSI link drives (`DisplayLink`: an
- *        HDMI bridge, devplan/tab5.md §3.4), and surface 0, the picture it
- *        shows (`devplan/display.md` §5c).
+ *        HDMI bridge or a panel, devplan/tab5.md §3.4), and surface 0, the
+ *        picture it shows (`devplan/display.md` §5c).
+ *
+ * A panel takes its own timing only: `start()` shows it whatever mode is
+ * asked, and `show()` refuses a mode of another size (`NotSupported`) until
+ * the full-screen presenter scales into it (devplan/tab5.md step 6).
  *
  * Numbered: the board's is display 0. One user at a time may claim
  * it (the desktop), so commands don't pull the picture from under it.
@@ -164,6 +169,9 @@ class Display {
                 /** @brief Returns the HDMI bridge if the link is the LT8912B, else null. */
                 Lt8912b *bridge();
 
+                /** @brief Returns the panel if the link is one, else null. */
+                DsiPanel *panel();
+
                 /**
                  * @brief Claims the display for @p owner (a name that outlives the claim).
                  * @return `Ok`, or `Busy` (claimed by another).
@@ -180,7 +188,8 @@ class Display {
                 const char *owner() const { return _owner; }
 
         private:
-                static void onLinkRestart(void *arg);
+                static void  onLinkRestart(void *arg);
+                static Error onLinkUp(void *arg, bool rebuilt);
                 static void onDark(void *arg, bool dark);
                 static void readStats(void *arg, Span<int64_t> values);
                 static void adjustStats(void *arg, size_t index, Stat::Limits &limits);

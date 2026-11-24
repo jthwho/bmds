@@ -765,7 +765,9 @@ Plan: [`input.md`](input.md).
   (2026-11-23: rotation measured, the PPA chosen: changes turned in the present path); step 3
   (2026-11-23: the Tab5's board definition and document, `ioexp`); step 4 (2026-11-23: BMDS
   boots on the Tab5 to the serial shell; charging at 0.5 A keeps a laptop's USB up; SD without
-  UHS-I or card detect, `sd rescan`; not yet tried with a card).
+  UHS-I or card detect, `sd rescan`; not yet tried with a card); step 5 (2026-11-23: DSI commands, `DsiPanel` with the ILI9881C,
+  ST7123 and ST7121 sequences, the panel probed; the ST7121 shows the desktop in portrait; the
+  backlight on a board-held PWM channel, `display/brightness`).
 
 ## Phase 8 — Self-Hosting
 

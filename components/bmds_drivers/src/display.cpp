@@ -21,7 +21,8 @@ namespace {
         constinit StaticObject<Display> displays[Display::MaxDisplays];
 
         // The links the board's display can have (BoardDisplay::link): made with it.
-        constinit StaticObject<Lt8912b> lt8912b;
+        constinit StaticObject<Lt8912b>  lt8912b;
+        constinit StaticObject<DsiPanel> dsiPanel;
 
         // The output's policy (devplan/vnc.md §5a, R3), followed live.
         BMDS_SYSCONF(displayOutput, "display/output", Config::Type::Enum, "on",
@@ -238,6 +239,10 @@ Result<Display *> Display::display(size_t number) {
                                 lt8912b.create(*bus, d.i2cAddr);
                                 link = &*lt8912b;
                                 break;
+                        case BoardDisplayLink::Panel:
+                                dsiPanel.create(*bus);
+                                link = &*dsiPanel;
+                                break;
                 }
                 slot.create(*link, static_cast<uint8_t>(number));
                 if (number == 0) {
@@ -265,6 +270,11 @@ Lt8912b *Display::bridge() {
         if (_link.kind() != DisplayLink::Kind::HdmiBridge || board().display.link != BoardDisplayLink::Lt8912b)
                 return nullptr;
         return static_cast<Lt8912b *>(&_link);
+}
+
+DsiPanel *Display::panel() {
+        if (_link.kind() != DisplayLink::Kind::Panel || board().display.link != BoardDisplayLink::Panel) return nullptr;
+        return static_cast<DsiPanel *>(&_link);
 }
 
 void Display::readStats(void *arg, Span<int64_t> v) {
@@ -332,7 +342,8 @@ Result<VideoTiming> Display::fitMode(const VideoTiming &mode, uint8_t lanes, uin
 
 Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint32_t laneMbps) {
         stop();
-        auto [timing, ferr] = fitMode(mode);
+        const VideoTiming *fixed = _link.fixedTiming(); // a panel's: whatever was asked
+        auto [timing, ferr] = fitMode(fixed != nullptr ? *fixed : mode);
         if (ferr.isError()) return ferr;
         const BoardDisplay &d = board().display;
         Scanout::Config     c;
@@ -343,6 +354,7 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
         c.onRestart = onLinkRestart;
         c.onRestartArg = this;
         c.onDark = onDark;
+        c.onLinkUp = onLinkUp;
         c.laneMbps = laneMbps;
         _timing = timing;
         if (_number == 0) _outputOn = outputByPolicy(_viewers.load(std::memory_order_acquire));
@@ -391,8 +403,11 @@ void Display::onDark(void *arg, bool dark) {
 }
 
 Error Display::show(Surface &surface, const VideoTiming &mode, uint8_t lanes, uint32_t minKhz, unsigned int timeoutMs) {
-        const uint8_t n = lanes != 0 ? lanes : board().display.dsiLanes;
-        auto [timing, err] = fitMode(mode, n, minKhz);
+        const uint8_t      n = lanes != 0 ? lanes : board().display.dsiLanes;
+        const VideoTiming *fixed = _link.fixedTiming();
+        if (fixed != nullptr && (mode.hActive != fixed->hActive || mode.vActive != fixed->vActive))
+                return Error::NotSupported; // a panel's own size only (devplan/tab5.md step 6)
+        auto [timing, err] = fitMode(fixed != nullptr ? *fixed : mode, n, minKhz);
         if (err.isError()) return err;
         return _scanout.show(surface, timing, n, timeoutMs);
 }
@@ -422,7 +437,9 @@ Result<Edid> Display::monitor() {
 }
 
 void Display::stop() {
+        const bool running = _scanout.isRunning();
         _scanout.stop();
+        if (running) _link.stopped();
         _surface.stop();
         return;
 }
@@ -431,6 +448,12 @@ Error Display::claim(const char *owner) {
         if (_owner != nullptr && _owner != owner) return Error::Busy;
         _owner = owner;
         return Error::Ok;
+}
+
+// The DSI link up, the video not yet: the link's commands (a panel's setup).
+Error Display::onLinkUp(void *arg, bool rebuilt) {
+        auto &self = *static_cast<Display *>(arg);
+        return self._link.linkUp(self._scanout, rebuilt);
 }
 
 // A rebuilt DSI link: the link's chip set up again, as at the start (after a

@@ -73,17 +73,31 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
 - Three panels by production date, told apart at run time (esp-bsp and the UserDemo agree):
   release TP_RST, probe 0x14 (ACK: **ILI9881C + GT911**), else read 0x55's 16-bit register 0 (3:
   **ST7123**, 1: **ST7121**). The keyboard demo drives GPIO23 high and sets 0x43 first, and sends
-  DCS 0x01 before reading 0x55: copy that order.
+  DCS 0x01 before reading 0x55. **Found (step 5):** on ours 0x55 answers (version 1) with no DSI
+  link at all, after the power-on steps alone; BMDS probes over I²C only (`BoardDisplay::panels`).
+  The GT911 answers at 0x14 or 0x5D by GPIO23's level as it leaves reset: both are probed.
 
 | Panel | Timing (pixel clock, H pulse/back/front, V pulse/back/front) | Init sequence |
 |---|---|---|
-| ILI9881C (2025-05) | 60-80 MHz; 40/140/40, 4/20/20 | esp-bsp `disp_init_data.h` |
-| ST7123 (2025-10) | 70 MHz; 2/40/40, 2/8/220; lanes 965 Mbps | esp-bsp `disp_init_data_1.h` |
-| ST7121 (2026-04, ours) | 70 MHz; 2/40/40, 20/24/200 | esp-bsp `disp_init_data_st7121.h`, UserDemo `esp_lcd_st7121` |
+| ILI9881C (2025-05) | 60-80 MHz; 40/140/40, 4/20/20 (keyboard demo: 80 MHz, 40/144/40, 4/20/108) | esp-bsp `disp_init_data.h` |
+| ST7123 (2025-10) | 70 MHz; 2/40/40, 2/8/220; lanes 965 Mbps (keyboard demo: 80 MHz) | esp-bsp `disp_init_data_1.h` |
+| ST7121 (2026-04, ours) | 70 MHz; 2/40/40, 20/24/200 (keyboard demo: 80 MHz, 20/24/220) | esp-bsp `disp_init_data_st7121.h`, UserDemo `esp_lcd_st7121` |
 
   Our pixel clock comes from 240 or 160 MHz by an integer: 70 MHz isn't one, 80 MHz is (M5GFX
-  uses 80): 802×1524 at 80 MHz is 65.5 Hz, 960 Mbps a lane at 24 bpp over 2 lanes. The factory
-  firmware scans 24 bpp on the ST712x panels, so our RGB888 scan needs no change.
+  and M5Stack's keyboard demo use 80). BMDS takes the keyboard demo's timings and sequences
+  (`DsiPanel`, `dsipanel.cpp`): the ST7121 at 802×1544 is 64.6 Hz, its lanes at 1280 Mbps (960
+  needed at 24 bpp over 2 lanes, VideoModes' margin). The factory firmware scans 24 bpp on the
+  ST712x panels and so does BMDS: the ST7121 takes the format from the video's packets (no
+  COLMOD, as its vendor warns); the other two are sent COLMOD 77h. Each start sends DCS 01h (a
+  software reset, 120 ms) and the panel's sequence before the video. The ILI9881C and ST7123
+  entries are untested (`DsiPanelModel::tested`).
+- Backlight (step 5): the ME2212 is a white-LED boost (FB 200 mV over R25 3.9 Ω: ~51 mA),
+  dimmed by PWM on EN (its datasheet: 100 Hz to 200 kHz). It gets no darker under ~4 % of each
+  period, at 200 Hz, 1 kHz and 5 kHz alike; M5Stack's firmware (20 % steps, 44.1 kHz in M5GFX)
+  stops at the same level. `display/brightness` (1-100 %, default 80) is squared over 4 %-100 %
+  (`BoardDisplay::backlightMin` = 40 per mille) on LEDC channel 7 at 44.1 kHz, M5Stack's
+  (`BoardDisplay::backlightPwm`): `io/pwm7` is the board's on the Tab5 (`io` shows GPIO22 as the
+  system's "backlight"). Off while the output is off (`display output`).
 - Touch: interrupt **GPIO23**, reset TP_RST. ST712x at 0x55 (10 points; packet format in
   M5Stack's ST7123 protocol PDF, **unread**). GT911 at 0x14: its INT pull-up stops it scanning, so
   the vendors drive GPIO23 low and poll; only the old panel needs that.

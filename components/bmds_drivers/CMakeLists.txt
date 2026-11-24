@@ -1,6 +1,6 @@
 # bmds_drivers — hardware drivers (devplan/display.md): the I2C buses, the board's
-# lines and IO expanders (devplan/tab5.md §3.2), the LT8912B HDMI bridge, EDID, and
-# the `display` command.
+# lines and IO expanders (devplan/tab5.md §3.2), the LT8912B HDMI bridge, DSI panels
+# (§3.4), EDID, and the `display` command.
 #
 # EDID parsing is portable: it is also built as a plain CMake library for
 # the host tests (tests/host).
@@ -25,6 +25,7 @@ if(COMMAND idf_component_register)
                                     src/displaycommand.cpp
                                     src/displayppa.cpp
                                     src/displayregs.cpp
+                                    src/dsipanel.cpp
                                     src/i2cbus.cpp
                                     src/i2cclient.cpp
                                     src/i2ccommand.cpp

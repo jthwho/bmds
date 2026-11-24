@@ -181,6 +181,19 @@ without a DDC bus. The `display` command and `display regs` say so instead of as
 The scan takes 1280 lines. **Moved to step 5**, where a panel can test them: the DSI command path,
 `DsiPanel` and its board fields, the backlight, and the settings page's per-link text.
 
+**Built (step 5):** `Scanout::dcsWrite()`/`dcsRead()` in low power, from `Config::onLinkUp` (the
+link up, the video not; at a start and at every rebuild, told which), each wait bounded (the host's
+own timeouts are off). `DisplayLink` gained `linkUp()`, `stopped()` and `fixedTiming()`;
+`DsiPanel` (`BoardDisplayLink::Panel`) probes `BoardDisplay::panels` in order over I²C, sends DCS
+01h and its model's command stream (a rodata byte stream: `count, command, parameters`, or a
+pause), and lights the backlight once the video runs. A panel takes its own timing only:
+`Display::start()` uses it whatever `display/mode` says, `show()` of another size is
+`NotSupported` (the full-screen presenter: step 6). The backlight: `BoardDisplay::backlight`,
+`backlightHz`, `backlightPwm`, held through `SystemPwm` (bmds_io: a driver's hold on `io/pwmN`'s
+channel, refused to the setting and `/dev/pwmchip0` meanwhile); `display/brightness`. `display`
+shows the panel, its timing and the backlight. Recovery stays on the serial console on a panel
+of another size until step 8. The settings page's per-link text waits for step 6's desktop.
+
 ### 3.5 Rotation
 
 The panel is portrait; with the keyboard the Tab5 is used landscape. The 2D-DMA can't transpose,
@@ -407,7 +420,14 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   on this board (`BoardSdCard::uhs`: its pull-ups are on the fixed 3.3 V), `sd rescan`, and a card
   that stops answering a failed request's status taken as pulled out. Not yet run with a card in
   the slot (none to hand): `sd rescan`, mounting and pulling it out are to check when one is.)
-- [ ] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
+- [x] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
+  (2026-11-23: the probe finds the ST7121 at boot; `display start` at 720×1280, 64.6 Hz, lanes at
+  1280 Mbps, the portrait desktop up and right by eye; no underruns or DSI errors in the scan;
+  output follows. One underrun at the first `display output off` only, not seen again. The
+  Olimex's HDMI unchanged. The backlight dims only to ~4 % of each period: under it no darker, at
+  200 Hz, 1 kHz or 5 kHz alike (`display backlight HZ PERMILLE`, a test aid), and M5Stack's own
+  firmware stops there too; `display/brightness` spans that range (`BoardDisplay::backlightMin`).
+  Seen in portrait: the desktop's things are small for a finger: tablet mode's (§7).)
 - [ ] 6. Landscape desktop on the Tab5.
 - [ ] 7. The Tab5 Keyboard.
 - [ ] 8. Recovery on the Tab5; releases, installer and update by board (§3.10), the main
