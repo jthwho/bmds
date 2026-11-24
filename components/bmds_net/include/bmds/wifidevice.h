@@ -112,6 +112,7 @@ class WifiDevice final : public NetDevice {
                                           unsigned int timeoutMs) override;
                 Result<uint32_t> transmitInPlace(Span<const Span<const uint8_t>> pieces, uint32_t flags, void *token,
                                                  unsigned int timeoutMs) override;
+                bool             radio(Radio &out) const override;
 
                 struct Impl; // the driver's state (wifidevice.cpp)
 
@@ -126,6 +127,7 @@ class WifiDevice final : public NetDevice {
                 void  powerDown();
                 Error join(const char *ssid, const char *pass);
                 void  applyAntenna();
+                void  refreshSignal(); // the RSSI asked for while joined (the tray's bars)
 
                 Impl *_impl = nullptr;
 };

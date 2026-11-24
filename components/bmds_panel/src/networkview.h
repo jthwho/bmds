@@ -68,8 +68,22 @@ struct NetworkView {
                 /** @brief Returns the best state of @p interfaces but the loopback (`Off` if none). */
                 static State best(Span<const NetStatus::Info> interfaces);
 
-                /** @brief Draws @p state into @p out (rows top first). */
+                /** @brief Draws @p state into @p out (rows top first): a wired interface's socket. */
                 static void draw(State state, uint32_t (&out)[Side * Side]);
+
+                /** @brief Wi-Fi's bars (devplan/network.md §38.4): lit, unlit, and amber waiting for an address. */
+                static constexpr uint32_t BarColor = 0xff202020;
+                static constexpr uint32_t UnlitBarColor = 0xffa8a8a8;
+
+                /**
+                 * @brief Draws Wi-Fi in @p state with @p bars of 4 lit (`NetStatus::signalBars()`)
+                 *        into @p out: a dot and three arcs, fanning up from the bottom's middle;
+                 *        not joined (`NoLink`) unlit and crossed out in red, off unlit and dimmed.
+                 */
+                static void drawWifi(State state, int bars, uint32_t (&out)[Side * Side]);
+
+                /** @brief Draws @p info as its kind shows it (Wi-Fi's bars, else the socket). */
+                static void drawInterface(const NetStatus::Info &info, uint32_t (&out)[Side * Side]);
 
                 /**
                  * @brief Writes @p info's lines into @p out: its state ("eth0: connected, 100

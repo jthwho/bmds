@@ -119,7 +119,10 @@ namespace {
         BMDS_SYSCONF(panelTrayVolume, "panel/tray/volume", Config::Type::Bool, "true", "The volume control in the tray",
                      0, 0, nullptr, nullptr)
         BMDS_SYSCONF(panelTrayNetwork, "panel/tray/network", Config::Type::Bool, "true",
-                     "The network icon in the tray (devplan/network.md)", 0, 0, nullptr, nullptr)
+                     "The network icons in the tray, one an interface (devplan/network.md)", 0, 0, nullptr, nullptr)
+        BMDS_SYSCONF(panelTrayNetworkHidden, "panel/tray/network-hidden", Config::Type::String, "",
+                     "The interfaces whose tray icons are hidden, separated by spaces (\"wlan0\")", 0, 64, nullptr,
+                     nullptr)
         BMDS_SYSCONF(panelTrayNotifications, "panel/tray/notifications", Config::Type::Bool, "true",
                      "The notification centre's icon in the tray", 0, 0, nullptr, nullptr)
         BMDS_SYSCONF(panelSpacerWidth, "panel/spacer/width", Config::Type::Int, "0",
@@ -1761,6 +1764,7 @@ namespace {
                 setCpuMeter(boolSetting(bmdsConf_panelTrayCpu));
                 setVolumeControl(boolSetting(bmdsConf_panelTrayVolume));
                 setNetworkStatus(boolSetting(bmdsConf_panelTrayNetwork));
+                if (_network != nullptr) _network->hiddenChanged(); // panel/tray/network-hidden
                 if (_notify != nullptr) _notify->setCentreShown(boolSetting(bmdsConf_panelTrayNotifications));
                 return;
         }

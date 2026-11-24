@@ -237,8 +237,14 @@ _Static_assert(offsetof(bmds_net_info_t, rx_bytes) == 80 && offsetof(bmds_net_in
                        offsetof(bmds_net_info_t, rx_frames) == 96 && offsetof(bmds_net_info_t, tx_frames) == 100 &&
                        offsetof(bmds_net_info_t, rx_errors) == 104 && offsetof(bmds_net_info_t, tx_errors) == 108 &&
                        offsetof(bmds_net_info_t, rx_dropped) == 112 && offsetof(bmds_net_info_t, tx_dropped) == 116 &&
-                       sizeof(bmds_net_info_t) == 120,
+                       sizeof(bmds_net_info_t) == 160, /* 120 before 2026-11-24 */
                "ABI: bmds_net_info_t, counters");
+_Static_assert(offsetof(bmds_net_info_t, kind) == 120 && offsetof(bmds_net_info_t, rssi) == 121 &&
+                       offsetof(bmds_net_info_t, reserved2) == 122 && offsetof(bmds_net_info_t, network) == 124,
+               "ABI: bmds_net_info_t, the radio (appended 2026-11-24)");
+_Static_assert(BMDS_NET_KIND_OTHER == 0 && BMDS_NET_KIND_ETHERNET == 1 && BMDS_NET_KIND_WIFI == 2 &&
+                       BMDS_NET_KIND_LOOPBACK == 3,
+               "ABI: interface kinds");
 _Static_assert(BMDS_IMAGE_PNG == 0 && BMDS_IMAGE_JPEG == 1 && BMDS_IMAGE_BMP == 2, "ABI: image codecs");
 _Static_assert(BMDS_PIXEL_BGR24 == 0 && BMDS_PIXEL_RGB24 == 1 && BMDS_PIXEL_BGRA32 == 2 && BMDS_PIXEL_RGB565 == 3 &&
                        BMDS_PIXEL_GRAY8 == 4,

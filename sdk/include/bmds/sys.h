@@ -1479,6 +1479,12 @@ typedef struct bmds_msghdr_t {
 #define BMDS_NET_MODE_STATIC 1u /**< Set (`net/ethN/ipv4/address`). */
 #define BMDS_NET_MODE_OFF 2u    /**< None. */
 
+/** @brief `bmds_net_info_t::kind` (appended 2026-11-24). */
+#define BMDS_NET_KIND_OTHER 0u    /**< Not known. */
+#define BMDS_NET_KIND_ETHERNET 1u /**< Wired. */
+#define BMDS_NET_KIND_WIFI 2u     /**< Wi-Fi: `rssi` and `network`. */
+#define BMDS_NET_KIND_LOOPBACK 3u /**< `lo`. */
+
 /** @brief `bmds_net_info_t::dhcp`: DHCP's state. */
 #define BMDS_NET_DHCP_NONE 0u   /**< Not used. */
 #define BMDS_NET_DHCP_ASKING 1u /**< Asking (no lease yet, or renewing one lost). */
@@ -1515,6 +1521,11 @@ typedef struct bmds_net_info_t {
                 uint32_t tx_errors;    /**< Frames that failed to go. */
                 uint32_t rx_dropped;   /**< Frames dropped (no buffer). */
                 uint32_t tx_dropped;   /**< Frames dropped (the device was busy). */
+                /* Appended 2026-11-24 (devplan/network.md §38.4); 120 bytes before. */
+                uint8_t kind;         /**< `BMDS_NET_KIND_*`. */
+                int8_t  rssi;         /**< Wi-Fi: the signal in dBm while joined (0: not known). */
+                uint8_t reserved2[2]; /**< Zero. */
+                char    network[36];  /**< Wi-Fi: the network joined or being joined, NUL-terminated ("" none). */
 } bmds_net_info_t;
 
 /**

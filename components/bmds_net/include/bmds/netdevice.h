@@ -275,6 +275,24 @@ class NetDevice {
                         return transmit(pieces, flags & ~uint32_t(TxStamp), timeoutMs);
                 }
 
+                /** @brief A radio's state (`radio()`): the network and its signal. */
+                struct Radio {
+                                char   network[33] = {}; ///< The network joined or being joined ("" none).
+                                int8_t rssi = 0;         ///< The signal in dBm while joined (0: not known).
+                                bool   joined = false;
+                };
+
+                /**
+                 * @brief Fills @p out with its radio's state, if it has a radio (Wi-Fi). Called
+                 *        with the IP stack's lock held: cached, never asks the device.
+                 * @return True for a radio.
+                 * @nonblocking
+                 */
+                virtual bool radio(Radio &out) const {
+                        (void)out;
+                        return false;
+                }
+
                 /** @brief Stamps of frames queued for @p sink go nowhere from now on. @blocking Briefly. */
                 virtual void forgetStampSink(TxStampSink &sink) { (void)sink; }
 

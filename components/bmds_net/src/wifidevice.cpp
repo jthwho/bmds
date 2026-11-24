@@ -18,10 +18,13 @@
 #include <bmds/boardlines.h>
 #include <bmds/log.h>
 #include <bmds/memory.h>
+#include <bmds/netstack.h>
+#include <bmds/netstatus.h>
 #include <bmds/staticobject.h>
 #include <bmds/system.h>
 #include <bmds/wifidevice.h>
 #include "hostedlink.h"
+#include "netchanges.h"
 #include "protobuf.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -69,6 +72,7 @@ namespace {
         constexpr unsigned int ScanKeepsPowerMs = 120'000; // a scan asked for keeps it up this long
         constexpr unsigned int MaxBackoffMs = 30'000;
         constexpr size_t       MaxReaderErrors = 5; // in a row: the coprocessor restarted
+        constexpr unsigned int SignalMs = 10'000;   // the signal read this often while joined
         constexpr unsigned int ConnectTries = 5;
         constexpr unsigned int ConnectRetryMs = 300;
         constexpr int32_t      EspErrWifiConn = 0x3007; // ESP_ERR_WIFI_CONN
@@ -81,6 +85,7 @@ namespace {
         uint32_t nowMs() {
                 return uint32_t(System::uptimeUs() / 1000);
         }
+
 
         void copyText(char *out, size_t size, Span<const uint8_t> in) {
                 size_t n = in.size() < size - 1 ? in.size() : size - 1;
@@ -621,7 +626,10 @@ void WifiDevice::controlEntry(void *arg) {
                         const uint32_t w = ScanKeepsPowerMs - (now - asked);
                         if (wait == WaitForever || w < wait) wait = w;
                 }
+                if (m.associated.load(std::memory_order_acquire) && (wait == WaitForever || wait > SignalMs))
+                        wait = SignalMs; // the signal's next look
                 (void)m.controlWake.acquire(wait);
+                d.refreshSignal();
                 while (m.controlWake.tryAcquire().isOk()) {}
 
                 const Result<bool> enabled = SysConf::getBool(StringView(KeyEnabled));
@@ -763,6 +771,36 @@ Error WifiDevice::setAddress(const MacAddress &address) {
 
 Error WifiDevice::setMulticast(Span<const MacAddress>) {
         return Error::Ok; // the coprocessor passes up what its station receives
+}
+
+bool WifiDevice::radio(Radio &out) const {
+        Impl            &m = *_impl;
+        SpinLock::Locker l(m.statusLock);
+        std::snprintf(out.network, sizeof(out.network), "%s", m.status.ssid);
+        out.joined = m.associated.load(std::memory_order_acquire);
+        out.rssi = out.joined ? m.status.rssi : 0;
+        return true;
+}
+
+// The signal while joined, every SignalMs (it has no event): the status, and the interfaces'
+// watchers told when its bars would change.
+void WifiDevice::refreshSignal() {
+        Impl &m = *_impl;
+        if (!m.associated.load(std::memory_order_acquire)) return;
+        auto [p, err] = call(m, ReqWifiStaGetApInfo, none, RpcTimeoutMs);
+        if (err.isError()) return;
+        const int8_t rssi = int8_t(int32_t(uint32_t(Protobuf::Reader::value(Protobuf::Reader::bytes(p, 2), 5))));
+        int8_t       was;
+        {
+                SpinLock::Locker l(m.statusLock);
+                was = m.status.rssi;
+                m.status.rssi = rssi;
+        }
+        if (NetStatus::signalBars(was) != NetStatus::signalBars(rssi)) {
+                NetStatus::noteChange();
+                NetStack::wake();
+        }
+        return;
 }
 
 NetDevice::Link WifiDevice::link() const {

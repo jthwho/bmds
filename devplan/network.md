@@ -3399,8 +3399,15 @@ protobuf RPCs of which a station needs about twelve.
 5. [x] The antenna (§38.4): `BoardWifi::antenna`, `net/wlan0/antenna`, applied while the C6 is up.
    (2026-11-24: set as it changes (when it differs from the switch's) and after each power-up;
    `wifi` shows it. Measured: internal -67 dBm, external with nothing on the MMCX -92, back -68.)
-6. Several interfaces in the tray, Wi-Fi's with its signal (§38.4): `NetStatus` gains each
-   interface's kind and signal; one tray icon an interface.
+6. [x] Several interfaces in the tray, Wi-Fi's with its signal (§38.4): `NetStatus` gains each
+   interface's kind and signal; one tray icon an interface. (2026-11-24: `NetDevice::radio()`
+   (cached, read under the stack's lock), the signal read every 10 s while joined and the watchers
+   told when its bars change (`NetStatus::signalBars()`); `bmds_net_info_t` 120 → 160 bytes (kind,
+   rssi, network); `NetworkStatus` an icon an interface, Wi-Fi's a dot and three arcs. As built,
+   differing from the bullets below: an interface's icon is hidden by `panel/tray/network-hidden`
+   (its name in a list: one setting rather than a key an interface, which would need declaring as
+   interfaces appear); the menu's Connect / Disconnect and networks around wait for a programs'
+   Wi-Fi interface (the panel uses only what any program could): Network Settings meanwhile.)
 7. The Settings app's network pages (§38.4): every interface's settings, Wi-Fi's network chooser.
 8. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
 9. Inbound latency: the C6's power saving as a setting (`net/wlan0/powersave`, off on mains,

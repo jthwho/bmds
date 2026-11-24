@@ -974,6 +974,15 @@ int32_t bmds_k_net_info(uint32_t index, bmds_net_info_t *info) {
         out.tx_errors = k.txErrors;
         out.rx_dropped = k.rxDropped;
         out.tx_dropped = k.txDropped;
+        static_assert(BMDS_NET_KIND_OTHER == uint8_t(NetStatus::Kind::Other) &&
+                              BMDS_NET_KIND_ETHERNET == uint8_t(NetStatus::Kind::Ethernet) &&
+                              BMDS_NET_KIND_WIFI == uint8_t(NetStatus::Kind::Wifi) &&
+                              BMDS_NET_KIND_LOOPBACK == uint8_t(NetStatus::Kind::Loopback),
+                      "the ABI's interface kinds");
+        out.kind = static_cast<uint8_t>(k.kind);
+        out.rssi = k.rssi;
+        static_assert(sizeof(out.network) > sizeof(k.network), "the ABI's network name");
+        std::memcpy(out.network, k.network, sizeof(k.network));
         return bmds::detail::copyOut(out, info);
 }
 

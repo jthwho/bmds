@@ -96,6 +96,44 @@ void NetworkView::draw(State state, uint32_t (&out)[Side * Side]) {
         return;
 }
 
+void NetworkView::drawWifi(State state, int bars, uint32_t (&out)[Side * Side]) {
+        fill(out, 0, 0, Side, Side, 0); // transparent round it
+        // Each pixel by its distance from the fan's centre (the bottom row's middle): the dot,
+        // then three arcs, within 45 degrees of upright.
+        const bool             lit = state == State::Connected || state == State::Acquiring;
+        const uint32_t         on = state == State::Acquiring ? AmberLight : BarColor;
+        const int              litCount = bars > 0 ? bars : 1; // joined, its signal not read yet: the dot
+        static constexpr float Bands[4][2] = {{0.0f, 2.2f}, {4.0f, 6.0f}, {7.8f, 9.8f}, {11.6f, 13.6f}};
+        for (uint16_t y = 0; y < Side; ++y) {
+                for (uint16_t x = 0; x < Side; ++x) {
+                        const float dx = float(x) + 0.5f - 8.0f, dy = 14.5f - (float(y) + 0.5f);
+                        if (dy < 0.0f || (dx < 0 ? -dx : dx) > dy + 0.5f) continue;
+                        const float r2 = dx * dx + dy * dy;
+                        for (int b = 0; b < 4; ++b) {
+                                if (r2 < Bands[b][0] * Bands[b][0] || r2 > Bands[b][1] * Bands[b][1]) continue;
+                                out[y * Side + x] = lit && b < litCount ? on : UnlitBarColor;
+                        }
+                }
+        }
+        if (state == State::Off || state == State::NoLink)
+                for (uint32_t &p : out) p = halfAlpha(p);
+        if (state == State::NoLink) {
+                for (uint16_t i = 2; i < Side - 2; ++i) {
+                        fill(out, i, i, 1, 1, CrossColor);
+                        fill(out, uint16_t(Side - 1 - i), i, 1, 1, CrossColor);
+                }
+        }
+        return;
+}
+
+void NetworkView::drawInterface(const NetStatus::Info &info, uint32_t (&out)[Side * Side]) {
+        if (info.kind == NetStatus::Kind::Wifi)
+                drawWifi(stateOf(info), NetStatus::signalBars(info.rssi), out);
+        else
+                draw(stateOf(info), out);
+        return;
+}
+
 void NetworkView::formatSpan(uint32_t seconds, char (&out)[24]) {
         const uint32_t days = seconds / 86400, hours = seconds / 3600 % 24, minutes = seconds / 60 % 60;
         if (days > 0) {
@@ -120,13 +158,25 @@ size_t NetworkView::lines(const NetStatus::Info &info, bool leaseLeft, char (&ou
         size_t      n = 0;
         const State state = stateOf(info);
         const bool  dhcp = info.mode == NetStatus::Mode::Dhcp;
-        char        speed[32] = {};
-        if (info.link)
+        const bool  wifi = info.kind == NetStatus::Kind::Wifi;
+        char        speed[48] = {}; // after the state: the link's speed, or Wi-Fi's network and signal
+        if (wifi && info.link && info.rssi != 0)
+                std::snprintf(speed, sizeof(speed), ", %s, %d dBm", info.network, int(info.rssi));
+        else if (wifi && info.link)
+                std::snprintf(speed, sizeof(speed), ", %s", info.network);
+        else if (info.link)
                 std::snprintf(speed, sizeof(speed), ", %u Mbit/s %s duplex", unsigned(info.speedMbps),
                               info.fullDuplex ? "full" : "half");
         switch (state) {
                 case State::Off: put(out, n, "%s: off", info.name); break;
-                case State::NoLink: put(out, n, "%s: cable unplugged", info.name); break;
+                case State::NoLink:
+                        if (!wifi)
+                                put(out, n, "%s: cable unplugged", info.name);
+                        else if (info.network[0] != '\0')
+                                put(out, n, "%s: joining %s", info.name, info.network);
+                        else
+                                put(out, n, "%s: no network chosen", info.name);
+                        break;
                 case State::Acquiring:
                         put(out, n, "%s: no address yet%s", info.name, speed);
                         put(out, n, "%s", dhcp ? "DHCP: asking for an address" : "static, no address set");

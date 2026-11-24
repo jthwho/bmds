@@ -50,6 +50,23 @@ namespace NetStatus {
         };
 
         /** @brief One interface. Addresses are IPv4 in network order; 0 is none. */
+        /** @brief An interface's kind (`bmds_net_info_t::kind`'s values). */
+        enum class Kind : uint8_t {
+                Other = 0,
+                Ethernet = 1,
+                Wifi = 2,
+                Loopback = 3,
+        };
+
+        /**
+         * @brief The bars a signal of @p rssi dBm shows (devplan/network.md §38.4): 4 from -55,
+         *        3 from -66, 2 from -77, 1 from -88, else 0 (0 dBm: not known).
+         */
+        constexpr int signalBars(int8_t rssi) {
+                if (rssi == 0) return 0;
+                return rssi >= -55 ? 4 : rssi >= -66 ? 3 : rssi >= -77 ? 2 : rssi >= -88 ? 1 : 0;
+        }
+
         struct Info {
                         char     name[16] = {};      ///< "eth0", "lo".
                         uint32_t index = 0;          ///< Its interface index (`if_nametoindex`).
@@ -79,6 +96,9 @@ namespace NetStatus {
                         uint32_t txErrors = 0;
                         uint32_t rxDropped = 0; ///< No buffer, the FIFO full, or the stack had no memory.
                         uint32_t txDropped = 0;
+                        Kind     kind = Kind::Other;
+                        char     network[33] = {}; ///< Wi-Fi's network, joined or being joined ("" none).
+                        int8_t   rssi = 0;         ///< Wi-Fi's signal in dBm while joined (0: not known).
         };
 
         /**

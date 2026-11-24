@@ -5,38 +5,38 @@
  * SPDX-License-Identifier: MIT
  * See LICENSE file in the project root folder for license information.
  *
- * The tray's network icon (devplan/network.md §17, §20): the kernel's NetStatus, read when it
- * changes, as a picture, a tooltip and a menu.
+ * The tray's network icons (devplan/network.md §17, §20, §38.4): the kernel's NetStatus, read
+ * when it changes, as an icon an interface with its picture, tooltip and menu.
  */
 
 #include <cstdio>
 #include <cstring>
+#include <new>
 #include <bmds/ethernet.h>
 #include <bmds/guiclipboard.h>
 #include <bmds/icon.h>
+#include <bmds/memory.h>
 #include <bmds/menulayout.h>
+#include <bmds/string.h>
 #include <bmds/sysconf.h>
 
 #include "networkstatus.h"
 
 BMDS_NAMESPACE_BEGIN
 
-NetworkStatus::NetworkStatus(GuiApplication &app) : _app(app), _icon(app), _menu(app) {
-        _icon.setCategory(TrayIcon::Category::Hardware);
-        _icon.setActivated(activated, this);
-        _menu.setTriggered(chosen, this);
-}
+NetworkStatus::NetworkStatus(GuiApplication &app) : _app(app) {}
 
 NetworkStatus::~NetworkStatus() {
         _watcher.stop();        // a notification running has ended
         _app.cancelPosts(this); // a change or a Remove from Panel not taken yet
+        while (_slotCount > 0) drop(_slotCount - 1);
 }
 
 Error NetworkStatus::start() {
-        // No network stack: shown off, and nothing will change.
+        // No network stack: nothing shown, and nothing will change.
         if (!_watcher.isStarted()) (void)_watcher.start(changed, this);
-        refresh(); // the picture before it is shown
-        return _icon.show();
+        refresh();
+        return Error::Ok;
 }
 
 // On the network task, the core lock held: the loop told, once until it reads.
@@ -60,81 +60,151 @@ void NetworkStatus::read() {
         return;
 }
 
+bool NetworkStatus::isHidden(const char *name) const {
+        String list;
+        if (SysConf::get(StringView(HiddenKey), list).isError()) return false;
+        const StringView all = list.view();
+        const size_t     n = std::strlen(name);
+        size_t           at = 0;
+        while (at < all.size()) {
+                while (at < all.size() && all[at] == ' ') ++at;
+                size_t end = at;
+                while (end < all.size() && all[end] != ' ') ++end;
+                if (end - at == n && std::memcmp(all.data() + at, name, n) == 0) return true;
+                at = end;
+        }
+        return false;
+}
+
+NetworkStatus::Slot *NetworkStatus::slotFor(const char *name) {
+        for (size_t i = 0; i < _slotCount; ++i)
+                if (std::strcmp(_slots[i]->name, name) == 0) return _slots[i];
+        return nullptr;
+}
+
+void NetworkStatus::drop(size_t index) {
+        Slot *s = _slots[index];
+        s->~Slot(); // its icon leaves the tray
+        Memory::free(s);
+        for (size_t i = index + 1; i < _slotCount; ++i) _slots[i - 1] = _slots[i];
+        --_slotCount;
+        return;
+}
+
+// The icons for the interfaces now: each one's made, updated, or (its interface gone or hidden)
+// dropped.
 void NetworkStatus::refresh() {
         read();
-        const Span<const NetStatus::Info> all(_interfaces, _count);
-        NetworkView::draw(NetworkView::best(all), _pixels);
-        (void)_icon.setIcon(Icon{NetworkView::Side, NetworkView::Side, _pixels});
-        NetworkView::toolTip(all, Span<char>(_tip, sizeof(_tip)));
-        _icon.setToolTip(StringView(_tip));
-        return;
-}
-
-// A click, left or right: the menu, read now (the lease's time left is the moment's).
-void NetworkStatus::activated(void *arg, TrayIcon &icon, TrayIcon::Reason reason) {
-        auto *self = static_cast<NetworkStatus *>(arg);
-        if (reason != TrayIcon::Reason::Trigger && reason != TrayIcon::Reason::Context) return;
-        self->refresh();
-        self->fillMenu();
-        (void)self->_menu.popup(icon.geometry());
-        return;
-}
-
-void NetworkStatus::fillMenu() {
-        _menu.clear();
-        _address[0] = '\0';
-        bool any = false;
+        bool wanted[MaxIcons] = {};
         for (size_t i = 0; i < _count; ++i) {
                 const NetStatus::Info &info = _interfaces[i];
-                if (info.loopback) continue;
-                if (any) (void)_menu.addSeparator();
-                any = true;
-                char         lines[NetworkView::MaxLines][NetworkView::LineBytes];
-                const size_t n = NetworkView::lines(info, true, lines);
-                for (size_t l = 0; l < n; ++l) (void)_menu.addItem(StringView(lines[l]), 0, MenuLayout::Disabled);
-                if (_address[0] == '\0' && NetworkView::stateOf(info) == NetworkView::State::Connected) {
-                        uint8_t b[4];
-                        std::memcpy(b, &info.address, sizeof(b));
-                        std::snprintf(_address, sizeof(_address), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+                if (info.loopback || isHidden(info.name)) continue;
+                Slot *s = slotFor(info.name);
+                if (s == nullptr && _slotCount < MaxIcons) {
+                        void *mem = Memory::alloc(MemSpace::Psram, sizeof(Slot));
+                        if (mem == nullptr) continue;
+                        s = ::new (mem) Slot(_app, *this);
+                        std::snprintf(s->name, sizeof(s->name), "%s", info.name);
+                        s->icon.setCategory(TrayIcon::Category::Hardware);
+                        s->icon.setActivated(activated, s);
+                        s->menu.setTriggered(chosen, s);
+                        _slots[_slotCount++] = s;
+                        show(*s, info); // the picture before it is shown
+                        (void)s->icon.show();
                 }
+                if (s == nullptr) continue;
+                s->position = i;
+                show(*s, info);
+                for (size_t k = 0; k < _slotCount; ++k)
+                        if (_slots[k] == s) wanted[k] = true;
         }
-        if (!any) (void)_menu.addItem("No network interfaces", 0, MenuLayout::Disabled);
-        (void)_menu.addSeparator();
-        (void)_menu.addItem("&Copy Address", ChooseCopy, _address[0] != '\0' ? 0 : MenuLayout::Disabled);
-        for (size_t i = 0; i < _count; ++i) {
-                const NetStatus::Info &info = _interfaces[i];
-                if (info.dhcp != NetStatus::Dhcp::Bound) continue;
-                char text[NetworkView::LineBytes];
-                std::snprintf(text, sizeof(text), "&Renew %s's Lease", info.name);
-                (void)_menu.addItem(StringView(text), ChooseRenew + int(i));
+        for (size_t k = _slotCount; k-- > 0;)
+                if (!wanted[k]) drop(k);
+        return;
+}
+
+void NetworkStatus::show(Slot &slot, const NetStatus::Info &info) {
+        NetworkView::drawInterface(info, slot.pixels);
+        (void)slot.icon.setIcon(Icon{NetworkView::Side, NetworkView::Side, slot.pixels});
+        NetworkView::toolTip(Span<const NetStatus::Info>(&info, 1), Span<char>(slot.tip, sizeof(slot.tip)));
+        slot.icon.setToolTip(StringView(slot.tip));
+        return;
+}
+
+// A click, left or right: its interface's menu, read now (the lease's time left is the moment's).
+void NetworkStatus::activated(void *arg, TrayIcon &icon, TrayIcon::Reason reason) {
+        auto &slot = *static_cast<Slot *>(arg);
+        if (reason != TrayIcon::Reason::Trigger && reason != TrayIcon::Reason::Context) return;
+        NetworkStatus  &self = slot.owner;
+        NetStatus::Info info;
+        if (NetStatus::info(slot.position, info).isError() || std::strcmp(info.name, slot.name) != 0) {
+                self.refresh(); // the interfaces moved: this one's icon, if it is still there, next time
+                return;
         }
-        (void)_menu.addSeparator();
-        if (_openSettings != nullptr) (void)_menu.addItem("Network &Settings...", ChooseSettings);
-        (void)_menu.addItem("&Remove from Panel", ChooseRemove);
+        self.show(slot, info);
+        self.fillMenu(slot, info);
+        (void)slot.menu.popup(icon.geometry());
+        return;
+}
+
+void NetworkStatus::fillMenu(Slot &slot, const NetStatus::Info &info) {
+        Menu &menu = slot.menu;
+        menu.clear();
+        slot.address[0] = '\0';
+        char         lines[NetworkView::MaxLines][NetworkView::LineBytes];
+        const size_t n = NetworkView::lines(info, true, lines);
+        for (size_t l = 0; l < n; ++l) (void)menu.addItem(StringView(lines[l]), 0, MenuLayout::Disabled);
+        if (NetworkView::stateOf(info) == NetworkView::State::Connected) {
+                uint8_t b[4];
+                std::memcpy(b, &info.address, sizeof(b));
+                std::snprintf(slot.address, sizeof(slot.address), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+        }
+        (void)menu.addSeparator();
+        (void)menu.addItem("&Copy Address", ChooseCopy, slot.address[0] != '\0' ? 0 : MenuLayout::Disabled);
+        if (info.dhcp == NetStatus::Dhcp::Bound) (void)menu.addItem("&Renew Lease", ChooseRenew);
+        (void)menu.addSeparator();
+        if (_openSettings != nullptr) (void)menu.addItem("Network &Settings...", ChooseSettings);
+        (void)menu.addItem("&Remove from Panel", ChooseRemove);
         return;
 }
 
 void NetworkStatus::chosen(void *arg, int item) {
-        auto *self = static_cast<NetworkStatus *>(arg);
+        auto          &slot = *static_cast<Slot *>(arg);
+        NetworkStatus &self = slot.owner;
         if (item == ChooseCopy) {
-                GuiClipboard *clipboard = self->_app.clipboard();
-                if (clipboard != nullptr && self->_address[0] != '\0')
-                        (void)clipboard->copyText(Clipboard::Selection::Clipboard, StringView(self->_address));
+                GuiClipboard *clipboard = self._app.clipboard();
+                if (clipboard != nullptr && slot.address[0] != '\0')
+                        (void)clipboard->copyText(Clipboard::Selection::Clipboard, StringView(slot.address));
         } else if (item == ChooseRemove) {
-                // After the menu's call returns: the panel destroys the icon (and this menu).
-                if (self->_app.post(removeDue, self).isError()) removeDue(self);
+                // After the menu's call returns: the icon (and this menu) goes with the refresh.
+                std::snprintf(self._removing, sizeof(self._removing), "%s", slot.name);
+                if (self._app.post(removeDue, &self).isError()) removeDue(&self);
         } else if (item == ChooseSettings) {
-                if (self->_openSettings != nullptr) self->_openSettings(self->_openSettingsArg, "network");
-        } else if (item >= ChooseRenew) {
-                (void)NetStatus::renewLease(size_t(item - ChooseRenew)); // the watch tells what came of it
+                if (self._openSettings != nullptr) self._openSettings(self._openSettingsArg, "network");
+        } else if (item == ChooseRenew) {
+                (void)NetStatus::renewLease(slot.position); // the watch tells what came of it
         }
         return;
 }
 
-// Saved, and kept across a restart; the panel's menu shows it again.
+// Its interface added to the hidden ones; the last icon's turns the whole network icon off. Saved,
+// kept across a restart; the panel's menu shows them again.
 void NetworkStatus::removeDue(void *arg) {
-        (void)arg;
-        if (SysConf::set(StringView(ShownKey), "false").isOk()) (void)SysConf::save(StringView(ShownKey));
+        auto &self = *static_cast<NetworkStatus *>(arg);
+        if (self._removing[0] == '\0') return;
+        if (self._slotCount <= 1) {
+                (void)SysConf::set(StringView(HiddenKey), "");
+                if (SysConf::set(StringView(ShownKey), "false").isOk()) (void)SysConf::save(StringView(ShownKey));
+                (void)SysConf::save(StringView(HiddenKey));
+        } else {
+                String list;
+                (void)SysConf::get(StringView(HiddenKey), list);
+                if (!list.isEmpty()) (void)list.append(" ");
+                (void)list.append(StringView(self._removing));
+                if (SysConf::set(StringView(HiddenKey), list.view()).isOk()) (void)SysConf::save(StringView(HiddenKey));
+                self.refresh();
+        }
+        self._removing[0] = '\0';
         return;
 }
 

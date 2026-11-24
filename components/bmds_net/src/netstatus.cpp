@@ -62,9 +62,12 @@ namespace {
 
         constinit Changes changeState;
 
-        // True if @p a and @p b tell the same: all but the counters and the lease's time left.
+        // True if @p a and @p b tell the same: all but the counters, the lease's time left, and a
+        // signal within the same bars.
         bool sameState(const NetStatus::Info &a, const NetStatus::Info &b) {
-                return std::strncmp(a.name, b.name, sizeof(a.name)) == 0 && a.index == b.index && a.up == b.up &&
+                return a.kind == b.kind && std::strncmp(a.network, b.network, sizeof(a.network)) == 0 &&
+                       NetStatus::signalBars(a.rssi) == NetStatus::signalBars(b.rssi) &&
+                       std::strncmp(a.name, b.name, sizeof(a.name)) == 0 && a.index == b.index && a.up == b.up &&
                        a.link == b.link && a.fullDuplex == b.fullDuplex && a.loopback == b.loopback &&
                        a.broadcast == b.broadcast && a.multicast == b.multicast && a.speedMbps == b.speedMbps &&
                        a.mtu == b.mtu && std::memcmp(a.mac, b.mac, sizeof(a.mac)) == 0 && a.mode == b.mode &&
@@ -86,6 +89,7 @@ namespace {
                 info.index = netif_get_index(n);
                 info.up = netif_is_up(n);
                 info.loopback = ni == nullptr;
+                info.kind = ni == nullptr ? NetStatus::Kind::Loopback : NetStatus::Kind::Other;
                 info.broadcast = (n->flags & NETIF_FLAG_BROADCAST) != 0;
                 info.multicast = (n->flags & NETIF_FLAG_IGMP) != 0;
                 info.mtu = n->mtu;
@@ -98,6 +102,13 @@ namespace {
                         return Error::Ok;
                 }
                 std::memcpy(info.mac, n->hwaddr, sizeof(info.mac));
+                info.kind = ni->device().kind() == NetDevice::Kind::Wifi ? NetStatus::Kind::Wifi
+                                                                         : NetStatus::Kind::Ethernet;
+                NetDevice::Radio radio;
+                if (ni->device().radio(radio)) {
+                        std::memcpy(info.network, radio.network, sizeof(info.network));
+                        info.rssi = radio.rssi;
+                }
                 const NetDevice::Link link = ni->device().link();
                 info.link = link.up;
                 info.fullDuplex = link.fullDuplex;

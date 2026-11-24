@@ -6,7 +6,8 @@
  * See LICENSE file in the project root folder for license information.
  *
  * The tray's network icon (devplan/network.md §17, §20): an interface's state, the best of
- * several, the picture's lights, dimming and cross, the lines of each state, the tooltip, spans.
+ * several, the picture's lights, dimming and cross, the lines of each state, the tooltip, spans;
+ * Wi-Fi's bars, picture and lines (§38.4).
  */
 
 #include <doctest.h>
@@ -198,4 +199,77 @@ TEST_CASE("NetworkView: the tooltip and spans") {
                 NetworkView::formatSpan(seconds, s);
                 CHECK(std::string(s) == text);
         }
+}
+
+namespace {
+
+        NetStatus::Info wifi(const char *network = "home", int8_t rssi = -67) {
+                NetStatus::Info i = eth("wlan0");
+                i.kind = NetStatus::Kind::Wifi;
+                i.fullDuplex = false;
+                i.speedMbps = 0;
+                std::strncpy(i.network, network, sizeof(i.network) - 1);
+                i.rssi = rssi;
+                return i;
+        }
+
+} // namespace
+
+TEST_CASE("NetworkView: Wi-Fi's bars from the signal") {
+        CHECK(NetStatus::signalBars(0) == 0); // not known
+        CHECK(NetStatus::signalBars(-40) == 4);
+        CHECK(NetStatus::signalBars(-55) == 4);
+        CHECK(NetStatus::signalBars(-56) == 3);
+        CHECK(NetStatus::signalBars(-66) == 3);
+        CHECK(NetStatus::signalBars(-77) == 2);
+        CHECK(NetStatus::signalBars(-88) == 1);
+        CHECK(NetStatus::signalBars(-89) == 0);
+}
+
+TEST_CASE("NetworkView: Wi-Fi's picture: a dot and three arcs") {
+        Picture p;
+        // (8, 14) is the dot, (8, 9) the first arc, (8, 6) the second, (8, 2) the third.
+        NetworkView::drawWifi(State::Connected, 4, p);
+        CHECK(at(p, 0, 0) == 0); // transparent round it
+        CHECK(at(p, 8, 14) == NetworkView::BarColor);
+        CHECK(at(p, 8, 9) == NetworkView::BarColor);
+        CHECK(at(p, 8, 6) == NetworkView::BarColor);
+        CHECK(at(p, 8, 2) == NetworkView::BarColor);
+
+        NetworkView::drawWifi(State::Connected, 2, p);
+        CHECK(at(p, 8, 14) == NetworkView::BarColor);
+        CHECK(at(p, 8, 9) == NetworkView::BarColor);
+        CHECK(at(p, 8, 6) == NetworkView::UnlitBarColor);
+        CHECK(at(p, 8, 2) == NetworkView::UnlitBarColor);
+
+        NetworkView::drawWifi(State::Connected, 0, p); // joined, its signal not read yet: the dot
+        CHECK(at(p, 8, 14) == NetworkView::BarColor);
+        CHECK(at(p, 8, 9) == NetworkView::UnlitBarColor);
+
+        NetworkView::drawWifi(State::Acquiring, 3, p); // waiting for an address: amber
+        CHECK(at(p, 8, 14) == NetworkView::AmberLight);
+        CHECK(at(p, 8, 2) == NetworkView::UnlitBarColor);
+
+        NetworkView::drawWifi(State::NoLink, 4, p); // not joined: unlit, dimmed, crossed out
+        CHECK(at(p, 2, 2) == NetworkView::CrossColor);
+        CHECK((at(p, 8, 14) >> 24) < 0xff);
+
+        NetStatus::Info i = wifi();
+        Picture         q;
+        NetworkView::drawInterface(i, q); // -67: two bars
+        CHECK(at(q, 8, 9) == NetworkView::BarColor);
+        CHECK(at(q, 8, 6) == NetworkView::UnlitBarColor);
+        NetworkView::drawInterface(eth(), q); // the socket
+        CHECK(at(q, 1, 2) == NetworkView::EdgeColor);
+}
+
+TEST_CASE("NetworkView: Wi-Fi's lines") {
+        CHECK(all(wifi(), false) == "wlan0: connected, home, -67 dBm|172.20.200.221/16, gateway 172.20.0.1|"
+                                    "DHCP from 172.20.0.1, lease 2 h|DNS 172.20.0.2|MAC e8:f6:0a:e2:e2:22|");
+        NetStatus::Info i = wifi();
+        i.link = false;
+        CHECK(all(i, false) == "wlan0: joining home|MAC e8:f6:0a:e2:e2:22|");
+        i = wifi("");
+        i.link = false;
+        CHECK(all(i, false) == "wlan0: no network chosen|MAC e8:f6:0a:e2:e2:22|");
 }
