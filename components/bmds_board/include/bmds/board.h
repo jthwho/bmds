@@ -150,6 +150,7 @@ struct BoardSdCard {
                 BoardLine powerOn = {};    ///< Card VDD switch (asserted = card powered).
                 int8_t   ioLdo = NoLdo;   ///< On-chip LDO channel supplying the SD IO domain.
                 uint16_t ioLdoMv = 0;     ///< IO LDO voltage in mV.
+                bool      uhs = false; ///< UHS-I (1.8 V signalling) is safe: the lines' pull-ups are on `ioLdo` too.
 };
 
 /**

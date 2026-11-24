@@ -96,6 +96,9 @@ Result<bool> Pi4ioe5v6408::level(uint8_t pin, unsigned int timeoutMs) {
         Mutex::Locker lock(_lock, timeoutMs);
         if (!lock.isLocked()) return makeError<bool>(Error::Timeout);
         if (_device == nullptr) return makeError<bool>(Error::InvalidState);
+        // An output's input bit reads 0 whatever it drives (seen on the Tab5, 2026-11-23): its
+        // level is the output register's.
+        if ((_direction & (1u << pin)) != 0) return makeResult((_output & (1u << pin)) != 0);
         auto [value, err] = _device->readRegister(RegInput, timeoutMs);
         if (err.isError()) return makeError<bool>(err);
         return makeResult((value & (1u << pin)) != 0);

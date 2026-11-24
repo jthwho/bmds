@@ -9,15 +9,22 @@
  * lines and their order, and add new ones only at the end.
  */
 
+#include <cstring>
 #include <bmds/command.h>
+#include <bmds/deadline.h>
 #include <bmds/sdcard.h>
 #include <bmds/shell.h>
+#include <bmds/semaphore.h>
+#include <bmds/vfs.h>
+#include <bmds/waitlist.h>
 
 BMDS_NAMESPACE_BEGIN
 
 namespace {
 
         using Args = Span<char *const>;
+
+        constexpr unsigned int RescanTimeoutMs = 3000;
 
         const char *typeName(SdCard::Type type) {
                 switch (type) {
@@ -54,14 +61,33 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // sd rescan: looks for a card again and waits for the storage service's answer (a board
+        // without a card-detect switch notices no card put in on its own).
+        int rescan(CommandContext &ctx) {
+                SdCard &card = SdCard::instance();
+                if (card.isAttached()) return showInfo(ctx);
+                // The service settles the card (an attach takes up to ~300 ms), then ends the settling,
+                // which wakes the mounts' waiters: the answer is in by then.
+                Semaphore       woken(1, 0);
+                WaitList::Entry entry(Vfs::mountWaiters(), woken);
+                card.rescan();
+                const Deadline deadline(RescanTimeoutMs);
+                while (!card.isAttached()) {
+                        if (woken.acquire(deadline).isError() || !Vfs::isSettling()) break;
+                }
+                return card.isAttached() ? showInfo(ctx) : noCard(ctx, card);
+        }
+
         int runSd(CommandContext &ctx) {
                 const Args args = ctx.args();
                 if (args.size() == 1) return showInfo(ctx);
+                if (args.size() == 2 && std::strcmp(args[1], "rescan") == 0) return rescan(ctx);
                 return ctx.usage();
         }
 
 } // namespace
 
-BMDS_SHELL_COMMAND(sd, runSd, "", "Show the SD card (its speed: 'bench run storage.sd')")
+BMDS_SHELL_COMMAND(sd, runSd, "[rescan]",
+                   "Show the SD card; rescan: look for one again (its speed: 'bench run storage.sd')")
 
 BMDS_NAMESPACE_END

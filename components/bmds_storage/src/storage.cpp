@@ -103,6 +103,11 @@ namespace {
 
         void cardInserted(SdCard &card) {
                 const Error err = card.attach();
+                if (err == Error::NoMedia) {
+                        // A slot without a switch that nothing answered in: empty (`sd rescan`).
+                        bmdsInfo("Storage: no SD card");
+                        return;
+                }
                 if (err.isError()) {
                         // Retried on the next insertion.
                         bmdsWarn("Storage: SD card not usable: %s", err.desc());

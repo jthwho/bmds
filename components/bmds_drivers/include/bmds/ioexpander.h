@@ -74,7 +74,7 @@ class IoExpander {
                 virtual Error setInput(uint8_t pin, Pull pull, unsigned int timeoutMs) = 0;
 
                 /**
-                 * @brief Reads @p pin's level (an output's too: what the pin is at).
+                 * @brief Reads @p pin's level (an output's: the level it drives).
                  * @return The level, or as `setOutput()`.
                  * @blocking
                  */

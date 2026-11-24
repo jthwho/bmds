@@ -270,13 +270,30 @@ void SdCard::detectIsr(void *arg) {
 
 bool SdCard::isInserted() const {
         const BoardLine &detect = board().sdCard.cardDetect;
-        if (!detect.isValid()) return true; // No switch: assume a card.
+        // No switch: a card until one fails to start or stops answering (`rescan()` looks again).
+        if (!detect.isValid()) return !_gone.load(std::memory_order_acquire);
         auto [in, err] = BoardLines::isAsserted(detect, LineTimeoutMs);
         return err.isError() || in; // unreadable: as if there were a card
 }
 
 Error SdCard::waitForDetectChange(unsigned int timeoutMs) {
         return _detect.acquire(timeoutMs);
+}
+
+void SdCard::rescan() {
+        _gone.store(false, std::memory_order_release);
+        _detect.release(); // as a switch's edge: the storage service looks
+        return;
+}
+
+// After a failed request on a board without a card-detect switch: a card that doesn't answer its
+// status (CMD13) is taken as pulled out, and the storage service unmounts it. Under _lock.
+bool SdCard::lostWithoutSwitch() {
+        if (board().sdCard.cardDetect.isValid() || !isAttached()) return false;
+        if (sdmmc_get_status(card) == ESP_OK) return false;
+        _gone.store(true, std::memory_order_release);
+        _detect.release();
+        return true;
 }
 
 Error SdCard::attach() {
@@ -288,7 +305,7 @@ Error SdCard::attach() {
         // only at its own clock: ESP-IDF settles for the default speed when a mode is refused.
         esp_err_t err = ESP_OK;
         for (const int khz : Modes) {
-                if (khz != 0 && board().sdCard.ioLdo == NoLdo) continue;
+                if (khz != 0 && (board().sdCard.ioLdo == NoLdo || !board().sdCard.uhs)) continue;
                 stopHost();
                 powerCycle();
                 err = startHost(khz != 0);
@@ -311,6 +328,12 @@ Error SdCard::attach() {
                 (void)setPower(false);
                 // Pulled out while it was being set up.
                 if (!isInserted()) return Error::NoMedia;
+                // No switch, and no answer at all: an empty slot as far as anyone can tell (sd
+                // rescan looks again).
+                if (!board().sdCard.cardDetect.isValid() && err == ESP_ERR_TIMEOUT && khz == 0) {
+                        _gone.store(true, std::memory_order_release);
+                        return Error::NoMedia;
+                }
                 bmdsDebug("SdCard: %d kHz: %s", khz != 0 ? khz : CONFIG_BMDS_SD_MAX_KHZ, Error::fromEspErr(err).desc());
         }
         if (err != ESP_OK) return Error::fromEspErr(err);
@@ -407,7 +430,7 @@ Error SdCard::trim(uint64_t first, uint64_t count) {
         if (sdmmc_can_discard(card) != ESP_OK) return Error::NotSupported;
         err = espError(
                 sdmmc_erase_sectors(card, static_cast<size_t>(first), static_cast<size_t>(count), SDMMC_DISCARD_ARG));
-        if (err.isError() && !isInserted()) return Error::NoMedia;
+        if (err.isError() && (!isInserted() || lostWithoutSwitch())) return Error::NoMedia;
         return err;
 }
 
@@ -456,7 +479,7 @@ Error SdCard::transfer(uint64_t sector, uint8_t *buf, size_t bytes, bool write) 
                 }
         }
         if (espErr == ESP_OK) return Error();
-        if (!isInserted()) return Error::NoMedia;
+        if (!isInserted() || lostWithoutSwitch()) return Error::NoMedia;
         bmdsDebug("SdCard(%p): %s %u+%u failed: %s", this, write ? "write" : "read", static_cast<unsigned>(first),
                   static_cast<unsigned>(count), espError(espErr).desc());
         return espError(espErr);

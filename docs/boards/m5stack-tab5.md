@@ -113,7 +113,11 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
 ## Everything else
 
 - **SD card:** SDMMC slot 0, 4-bit: CLK 43, CMD 44, D0-D3 39-42; I/O from on-chip LDO 4 at 3.3 V.
-  **No card detect** and no card power switch.
+  **No card detect** (the socket's Detect pin is unconnected) and no card power switch. The 5.1k
+  pull-ups (CLK's too) and the ESD clamps are on the fixed SOC_3.3V, not on LDO 4: **no UHS-I**
+  (1.8 V signalling would meet 3.3 V pull-ups), so cards run at high speed, 3.3 V. Without a
+  switch BMDS looks for a card at boot and on `sd rescan`, and takes a card that stops answering
+  as pulled out.
 - **USB-C:** USB-Serial/JTAG (GPIO24/25), console and flashing; also the charging input.
   **USB-A:** HS OTG (UTMI PHY) as host, VBUS by USB5V_EN.
 - **Audio:** one I²S bus: MCLK 30, BCLK 27, LRCK 29, DOUT 26 (ES8388 playback), DIN 28 (ES7210
@@ -140,7 +144,8 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
 M5GFX's order (`tab5_power_on`): with the supplies set, the panel and touch held in reset for 10
 ms, then let go: LCD_RST as an input to its pull-up, TP_RST driven high. BMDS does the same from
 its `lines` boot stage, except that the speaker amplifier, the C6 and the camera stay off until
-their drivers turn them on, and USB-A's power is the USB host's. Charging is on, at 1 A.
+their drivers turn them on, and USB-A's power is the USB host's. Charging is on, at **0.5 A**:
+at M5Stack's 1 A the charger takes more than a laptop's USB port gives (Development Connection).
 
 ## Pin Map
 
@@ -234,5 +239,9 @@ their drivers turn them on, and USB-A's power is the USB host's. Charging is on,
 ## Development Connection
 
 USB-C is the console and the flashing port (USB-Serial/JTAG, `303a:1001`), and the charging input.
-Under the factory firmware the computer saw it drop and come back every 3-4 s without the board
-resetting (`devplan/tab5.md` §2.6).
+**Charging at 1 A from a computer's USB port drops the link every 3.6 s**: the charger takes more
+than the port gives and VBUS sags (the battery keeps the board up). M5Stack's firmware charges at
+1 A, so on a laptop it cycles from the moment it is plugged in; BMDS charges at 0.5 A
+(`devplan/tab5.md` §2.6). The expanders keep their state through the chip's own resets (only
+CHIP_PU resets them), so after M5Stack's firmware the link keeps cycling even in the ROM
+bootloader: flash from a port or charger that gives enough, or once BMDS has set 0.5 A.

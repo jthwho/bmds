@@ -42,13 +42,16 @@ carries over. (M5GFX already knows a "Tab5X" on v3 silicon; not ours.)
 Moved to the board's document, `docs/boards/m5stack-tab5.md` (step 3), with the pin map and the
 connectors.
 
-### 2.6 Open: the USB-C connection cycling
+### 2.6 Solved: the USB-C connection cycling (2026-11-23, step 4)
 
-With the factory firmware the computer sees `303a:1001` drop and come back every 3-4 s, with no
-boot output in between (so the board isn't resetting), from the moment it was plugged in. It isn't
-ModemManager (ignored by udev since 2026-11-23, no change), and not the charger (the IP2326's
-DM/DP pins aren't connected). Unexplained; the factory firmware is the remaining suspect. Check
-under BMDS in step 4; if it persists, it's the board's and the console needs to know.
+With the factory firmware the computer saw `303a:1001` drop and come back every 3.6 s (2.7 s up,
+0.9 s down), from the moment it was plugged in; it went on with the chip in its ROM bootloader
+and with BMDS, and stopped when a write to 0x44 set nCHG_QC_EN high. **The charger:** at 1 A
+the IP2326 (boosting 5 V to the 2S pack) draws more than a laptop's USB port gives, VBUS sags,
+the link drops, charging stops, VBUS recovers, again. The battery keeps the board running
+through it (no reset). M5Stack's firmware charges at 1 A; BMDS's power-on steps charge at 0.5 A
+(no drop in minutes since). Faster charging from a charger that can give it is the power service's
+(step 11). Not ModemManager, and not the charger's DM/DP (unconnected).
 
 ### 2.7 Every IC on the board
 
@@ -398,7 +401,12 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   power-on steps, the three I²C buses with the keyboard's on LP I²C; `docs/boards/m5stack-tab5.md`;
   `ioexp`; the main and recovery firmware build for both boards, recovery from
   `build-recovery-<board>`. Not yet run on the Tab5: step 4).
-- [ ] 4. Tab5 boots to the serial shell with its SD card; §2.6 checked.
+- [x] 4. Tab5 boots to the serial shell with its SD card; §2.6 checked. (2026-11-23: boots, 0
+  stages failed, the serial shell, programs from `/rom`, `/flash` formatted at first boot, the
+  expanders set, the keyboard answering on LP I²C; §2.6 solved (charging at 0.5 A). SD: no UHS-I
+  on this board (`BoardSdCard::uhs`: its pull-ups are on the fixed 3.3 V), `sd rescan`, and a card
+  that stops answering a failed request's status taken as pulled out. Not yet run with a card in
+  the slot (none to hand): `sd rescan`, mounting and pulling it out are to check when one is.)
 - [ ] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
 - [ ] 6. Landscape desktop on the Tab5.
 - [ ] 7. The Tab5 Keyboard.

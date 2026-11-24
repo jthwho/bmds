@@ -189,11 +189,13 @@ namespace Detail {
         // M5GFX's order (pmic_ops.hpp, tab5_power_on): the panel and touch held in reset with the
         // supplies set, 10 ms, then let go. Unlike M5Stack's, the speaker amplifier, the C6 and
         // the camera stay off (no drivers yet: audio, Wi-Fi, the camera turn them on), and USB-A's
-        // power is the USB host's to switch. The power-off line first, so nothing pulses it.
+        // power is the USB host's to switch. The power-off line first, so nothing pulses it. Charging
+        // at 0.5 A, not M5Stack's 1 A: from a laptop's USB port 1 A (boosted to 2S) takes more than
+        // the port gives, VBUS sags and the USB link drops every 3.6 s (devplan/tab5.md §2.6).
         inline constexpr BoardLineStep PowerOnSteps[] = {
-                {PowerOff, false, 0},        {ChargeOn, true, 0},    {ChargeFast, true, 0}, {WifiPower, false, 0},
-                {AntennaExternal, false, 0}, {SpeakerOn, false, 0},  {Ext5vOn, true, 0},    {CameraReset, true, 0},
-                {LcdReset, true, 0},         {TouchReset, true, 10}, {LcdReset, false, 0},  {TouchReset, false, 0},
+                {PowerOff, false, 0},        {ChargeOn, true, 0},    {ChargeFast, false, 0}, {WifiPower, false, 0},
+                {AntennaExternal, false, 0}, {SpeakerOn, false, 0},  {Ext5vOn, true, 0},     {CameraReset, true, 0},
+                {LcdReset, true, 0},         {TouchReset, true, 10}, {LcdReset, false, 0},   {TouchReset, false, 0},
         };
 
         inline constexpr Board BoardDefinition = {
@@ -232,6 +234,7 @@ namespace Detail {
                                 .powerOn = {},    // none: on the 3.3 V supply
                                 .ioLdo = 4,
                                 .ioLdoMv = 3300,
+                                .uhs = false, // the pull-ups and ESD clamps are on the fixed 3.3 V
                         },
                 // The panel (ST7121 on ours; ST7123 or ILI9881C + GT911 on others) comes with its
                 // driver (devplan/tab5.md step 5): until then, no display.

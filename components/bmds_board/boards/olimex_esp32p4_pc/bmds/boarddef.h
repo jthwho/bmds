@@ -158,6 +158,7 @@ namespace Detail {
                                 .powerOn = {.gpio = 45, .activeLow = true},
                                 .ioLdo = 4,
                                 .ioLdoMv = 3300,
+                                .uhs = true, // the pull-ups are on LDO VO4 too
                         },
                 .display =
                         {

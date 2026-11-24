@@ -103,6 +103,14 @@ class SdCard final : public BlockDevice {
                 Error waitForDetectChange(unsigned int timeoutMs);
 
                 /**
+                 * @brief Looks for a card again, as a card-detect switch's change would: for a board
+                 *        without a switch (`sd rescan`), where a card put in later isn't noticed on
+                 *        its own, and one that stopped answering was taken as pulled out.
+                 * @nonblocking The storage service does the looking.
+                 */
+                void rescan();
+
+                /**
                  * @brief Powers and initializes the inserted card.
                  *
                  * Starts a fresh SDMMC host, power-cycles the card, identifies
@@ -157,10 +165,12 @@ class SdCard final : public BlockDevice {
                 // singleton; these use it under _lock.
                 Error checkAttached() const;
                 Error transfer(uint64_t sector, uint8_t *buf, size_t bytes, bool write);
+                bool  lostWithoutSwitch(); // no switch: a failed request's card answers no more
 
                 mutable Mutex     _lock;
                 Semaphore         _detect;
                 std::atomic<bool> _attached = false;
+                std::atomic<bool> _gone = false; // no switch: the slot taken as empty
                 uint8_t          *_bounce;
 };
 

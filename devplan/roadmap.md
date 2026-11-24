@@ -763,7 +763,9 @@ Plan: [`input.md`](input.md).
   (2026-11-23: boards chosen by `BMDS_BOARD` with their own sdkconfig.defaults, `docs/boards/`,
   `BoardLine` and IO expanders, numbered I²C buses with LP I²C, `DisplayLink`); step 2
   (2026-11-23: rotation measured, the PPA chosen: changes turned in the present path); step 3
-  (2026-11-23: the Tab5's board definition and document, `ioexp`).
+  (2026-11-23: the Tab5's board definition and document, `ioexp`); step 4 (2026-11-23: BMDS
+  boots on the Tab5 to the serial shell; charging at 0.5 A keeps a laptop's USB up; SD without
+  UHS-I or card detect, `sd rescan`; not yet tried with a card).
 
 ## Phase 8 — Self-Hosting
 
