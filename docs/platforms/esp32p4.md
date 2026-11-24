@@ -309,6 +309,15 @@ until silicon v3; then test again.
   with PIE: 1 ms with the source cached, 6.6 ms from PSRAM). Design for fewer bytes: rows
   repeated by the scan's descriptors rather than written twice, damage rather than whole frames,
   sources brought into internal RAM by DMA rather than read by the CPU.
+- **A panel's scan leaves the 2D-DMA and the PPA less room** (2026-11-23, `devplan/tab5.md` §3.5):
+  the Tab5's ST7121 at 80 MHz reads 240 MB/s in its lines (the Olimex's 720p: 166). A 2D-DMA fill
+  (~380 MB/s at write level 6) and the PPA's turns together underran it; neither alone did. Halving
+  the 2D-DMA's write rate halved the underruns but also the PPA's turns (its writes go through the
+  same master): the regulator can't tell them apart. Regulating the 2D-DMA's reads as well made it
+  worse, and an interrupt watchdog fired.
+- **The DSI bridge's FIFO doesn't drain in the vertical blanking:** a stream restart waiting 1 ms
+  for it (enough at 720p's 30 lines) left a panel's (264 lines, 2.6 ms) frame out of step and
+  underran; the wait now spans the blanking.
 - **Memory-bound work doesn't scale across the two cores; compute-bound work does** (measured
   2026-11-06, `devplan/3d.md` §13): splitting libbmds3d's triangle rasterizing between the cores
   took 12.3 ms to 10.1, but splitting its vertex transforms and triangle queueing (reads and

@@ -36,6 +36,7 @@ if(COMMAND idf_component_register)
         endif()
         idf_component_register(SRCS ${BMDS_INPUT_PURE_SRCS}
                                     src/input.cpp
+                                    src/m5tab5keyboard.cpp
                                     src/padcommand.cpp
                                     src/pads.cpp
                                     src/usbcommand.cpp

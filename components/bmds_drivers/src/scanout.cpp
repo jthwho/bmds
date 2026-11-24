@@ -470,14 +470,14 @@ void Scanout::stop() {
 // lines when it is the mode's height; shorter, a descriptor per line, its rows repeated, each
 // interrupting (setLineInterrupts() to try fewer).
 Error Scanout::planFor(const Surface &surface, const VideoTiming &t, Plan &plan) const {
-        if (!surface.isStarted() || surface.width() != t.hActive || surface.height() == 0 ||
-            surface.height() > t.vActive)
+        if (!surface.isStarted() || surface.scanWidth() != t.hActive || surface.scanHeight() == 0 ||
+            surface.scanHeight() > t.vActive)
                 return Error::Invalid;
         Plan p;
         p.timing = t;
         p.lanes = _config.lanes;
-        p.stride = surface.stride();
-        p.rows = surface.height();
+        p.stride = surface.scanStride();
+        p.rows = surface.scanHeight();
         if (p.rows == t.vActive) {
                 uint32_t blocks = MaxBlocks;
                 while (t.vActive % blocks != 0) --blocks;
@@ -558,7 +558,7 @@ Error Scanout::buildList() {
         block.dst.axi_burst_len = 16;
         block.dst.width = DW_GDMA_TRANS_WIDTH_64;
         block.size = _blockBytes / 8;
-        const uint8_t *shown = _surface->shown();
+        const uint8_t *shown = _surface->scanned();
         for (uint32_t i = 0; i < _items; ++i) {
                 block.src.addr = _dark ? reinterpret_cast<uint32_t>(blackWord)
                                        : reinterpret_cast<uint32_t>(shown + ScanoutIsr::offset(*this, i));
@@ -585,7 +585,7 @@ Error Scanout::buildList() {
 Error Scanout::show(Surface &surface, unsigned int timeoutMs) {
         if (!_running) return Error::InvalidState;
         if (&surface == _surface) return Error::Ok;
-        if (!surface.isStarted() || surface.height() == 0) return Error::Invalid; // its size: planFor()'s
+        if (!surface.isStarted() || surface.scanHeight() == 0) return Error::Invalid; // its size: planFor()'s
         while (_switched.tryAcquire().isOk()) {}
         _requestHasTiming = false;
         _request.store(&surface, std::memory_order_release);
@@ -609,8 +609,8 @@ Error Scanout::forget(const Surface &surface) {
 
 Error Scanout::show(Surface &surface, const VideoTiming &timing, uint8_t lanes, unsigned int timeoutMs) {
         if (!_running) return Error::InvalidState;
-        if (!surface.isStarted() || surface.width() != timing.hActive || surface.height() == 0 ||
-            surface.height() > timing.vActive || timing.pixelKhz < 1000 || lanes > MIPI_DSI_LL_MAX_DATA_LANES)
+        if (!surface.isStarted() || surface.scanWidth() != timing.hActive || surface.scanHeight() == 0 ||
+            surface.scanHeight() > timing.vActive || timing.pixelKhz < 1000 || lanes > MIPI_DSI_LL_MAX_DATA_LANES)
                 return Error::Invalid;
         while (_switched.tryAcquire().isOk()) {}
         _requestTiming = timing;
@@ -1087,8 +1087,14 @@ bool Scanout::stopStream() {
                 stopped = (DW_GDMA.chen0.val & (1u << hw.channel)) == 0;
                 if (!stopped) esp_rom_delay_us(100);
         }
-        // A full FIFO (8 KB) drains in about 35 µs at 720p60.
-        for (int i = 0; i < 20 && mipi_dsi_brg_ll_get_fifo_depth(bridge) != 0; ++i) esp_rom_delay_us(50);
+        // A full FIFO (8 KB) drains in about 35 µs at 720p60, but nothing leaves it in the vertical
+        // blanking: the wait covers that too (a panel's is long: the ST7121's 264 lines, 2.6 ms;
+        // waiting 1 ms there restarted the frame out of step, an underrun at every switch).
+        const VideoTiming &t = _config.timing;
+        const uint32_t     blankUs =
+                uint32_t(uint64_t(t.vTotal() - t.vActive + 2) * t.hTotal() * 1000 / (t.pixelKhz != 0 ? t.pixelKhz : 1));
+        const uint32_t drainSteps = (blankUs + 1000) / 50;
+        for (uint32_t i = 0; i < drainSteps && mipi_dsi_brg_ll_get_fifo_depth(bridge) != 0; ++i) esp_rom_delay_us(50);
         mipi_dsi_brg_ll_enable_dpi_output(bridge, false);
         mipi_dsi_brg_ll_update_dpi_config(bridge);
         mipi_dsi_brg_ll_clear_interrupt_status(bridge, MIPI_DSI_BRG_LL_EVENT_UNDERRUN);
@@ -1112,7 +1118,7 @@ void Scanout::startStream() {
         _swapPhase = 0;
         _notifyPending = false;
         setSourceMode();
-        ScanoutIsr::pointAt(*this, _surface->shown(), 0, _items);
+        ScanoutIsr::pointAt(*this, _surface->scanned(), 0, _items);
         for (uint32_t k = 0; k < _items; ++k) ScanoutIsr::validate(*this, k);
         const VideoTiming &t = _config.timing;
         mipi_dsi_brg_ll_clear_interrupt_status(bridge, MIPI_DSI_BRG_LL_EVENT_UNDERRUN);

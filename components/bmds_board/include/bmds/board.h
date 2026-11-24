@@ -206,6 +206,21 @@ struct BoardDisplay {
                 uint32_t  backlightHz = 0;  ///< Its PWM frequency (0: on or off only).
                 uint8_t   backlightPwm = 0; ///< The PWM channel it takes (`io/pwmN`'s, then the board's).
                 uint16_t  backlightMin = 0; ///< The PWM share (per mille) under which it gets no darker.
+                uint16_t  rotation = 0;     ///< A panel's picture turned clockwise by default: 0, 90, 180, 270.
+};
+
+/** @brief Keyboards on a board's bus (not USB): their protocols. */
+enum class BoardKeyboardChip : uint8_t {
+        None,           ///< No such keyboard.
+        M5Tab5Keyboard, ///< M5Stack's Tab5 Keyboard (A164): an STM32 on I²C, a 5×14 key matrix.
+};
+
+/** @brief A keyboard on one of the board's I²C buses (devplan/tab5.md step 7). */
+struct BoardKeyboard {
+                BoardKeyboardChip chip = BoardKeyboardChip::None; ///< Its protocol.
+                uint8_t           i2c = 0;                        ///< Its bus (`Board::i2c`'s index).
+                uint8_t           address = 0;                    ///< Its 7-bit address.
+                BoardLine         interrupt = {}; ///< Asserted while it has events (a GPIO: its edges wake the driver).
 };
 
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
@@ -335,6 +350,7 @@ struct Board {
                 Span<const BoardPin>       pins; ///< Every pad the board connects, by GPIO (`devplan/io.md` §3.1).
                 Span<const BoardConnector> connectors;            ///< Where pads are brought out.
                 uint8_t           jpegCodecs = 0;        ///< JPEG codec blocks (`devplan/images.md` §3c): `jpeg0`...
+                BoardKeyboard              keyboard = {};         ///< A keyboard on a bus (attachable), if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {
@@ -397,6 +413,7 @@ namespace Detail {
                         b.sdCard.powerOn.gpio,
                         b.display.reset.gpio,
                         b.display.backlight.gpio,
+                        b.keyboard.interrupt.gpio,
                         b.usbHost.hubReset.gpio,
                         b.usbHost.vbusOn.gpio,
                         b.ethernet.phyReset.gpio,
@@ -438,9 +455,9 @@ namespace Detail {
 
         constexpr bool boardLinesValid(const Board &b) {
                 const BoardLine lines[] = {
-                        b.statusLed,         b.userButton,        b.sdCard.cardDetect, b.sdCard.powerOn,
-                        b.display.reset,     b.display.backlight, b.usbHost.hubReset,  b.usbHost.vbusOn,
-                        b.ethernet.phyReset, b.audio.powerOn,
+                        b.statusLed,      b.userButton,        b.sdCard.cardDetect,  b.sdCard.powerOn,
+                        b.display.reset,  b.display.backlight, b.keyboard.interrupt, b.usbHost.hubReset,
+                        b.usbHost.vbusOn, b.ethernet.phyReset, b.audio.powerOn,
                 };
                 for (const BoardLine &l : lines)
                         if (!boardLineValid(b, l)) return false;
@@ -459,6 +476,7 @@ namespace Detail {
                 }
                 if (b.display.link != BoardDisplayLink::None && b.display.i2c >= b.i2c.size()) return false;
                 if (b.display.link == BoardDisplayLink::Panel && b.display.panels.size() == 0) return false;
+                if (b.keyboard.chip != BoardKeyboardChip::None && b.keyboard.i2c >= b.i2c.size()) return false;
                 if (b.audio.codec != BoardAudioCodec::None && b.audio.i2c >= b.i2c.size()) return false;
                 return true;
         }

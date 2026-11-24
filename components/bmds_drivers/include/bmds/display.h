@@ -154,8 +154,18 @@ class Display {
                 /** @brief Returns true while showing. */
                 bool isRunning() const { return _scanout.isRunning(); }
 
-                /** @brief Returns surface 0's mode (as fitted; `scanout().timing()`: the one sent). */
-                const VideoTiming &timing() const { return _timing; }
+                /**
+                 * @brief Returns surface 0's mode as the desktop sees it (as fitted; a quarter-turned
+                 *        panel's with its sides swapped: 1280×720 for a 720×1280 panel turned).
+                 *        `scanout().timing()` is the one sent.
+                 */
+                const VideoTiming &timing() const { return _view; }
+
+                /** @brief Returns how surface 0 is turned onto the scan (a panel's `display/rotation`). */
+                Surface::Turn turn() const { return _surface.turn(); }
+
+                /** @brief Returns the turn `display/rotation` asks of a panel (the board's for `auto`). */
+                static Surface::Turn rotation();
 
                 /** @brief Returns surface 0. */
                 Surface &surface() { return _surface; }
@@ -197,7 +207,8 @@ class Display {
                 DisplayLink      &_link;
                 Scanout     _scanout;
                 Surface     _surface;
-                VideoTiming _timing;
+                VideoTiming       _timing; // as sent
+                VideoTiming       _view;   // as the desktop sees it (timing())
                 const char *_owner = nullptr;
                 uint8_t     _number;
                 bool        _attached = false;

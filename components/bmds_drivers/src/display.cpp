@@ -6,6 +6,7 @@
  * See LICENSE file in the project root folder for license information.
  */
 
+#include <cstdlib>
 #include <sdkconfig.h>
 #include <bmds/board.h>
 #include <bmds/display.h>
@@ -33,7 +34,28 @@ namespace {
                      "A key, button or pointer move on a local keyboard or mouse turns the output back on", 0, 0,
                      nullptr, nullptr)
 
+        BMDS_SYSCONF(displayRotation, "display/rotation", Config::Type::Enum, "auto",
+                     "A panel's picture turned clockwise (0, 90, 180, 270), or auto: the board's (the Tab5: 270, "
+                     "landscape); taken at 'display start'. No effect on HDMI",
+                     0, 0, "auto|0|90|180|270", nullptr)
+
         constinit StaticObject<SysConf::Watcher> outputWatcher;
+
+        // @p t with its sides swapped: a quarter turn's view of it.
+        VideoTiming swapped(const VideoTiming &t) {
+                VideoTiming v = t;
+                v.hActive = t.vActive;
+                v.hFront = t.vFront;
+                v.hSync = t.vSync;
+                v.hBack = t.vBack;
+                v.vActive = t.hActive;
+                v.vFront = t.hFront;
+                v.vSync = t.hSync;
+                v.vBack = t.hBack;
+                v.hSyncHigh = t.vSyncHigh;
+                v.vSyncHigh = t.hSyncHigh;
+                return v;
+        }
 
         enum class OutputPolicy : uint8_t {
                 On,
@@ -109,6 +131,10 @@ namespace {
                 StatDamageTiles,
                 StatDamageTilesMax,
                 StatDamageRuns,
+                StatTurnJobs,
+                StatTurnPixels,
+                StatTurnUs,
+                StatTurnUsMax,
                 StatCount
         };
 
@@ -220,6 +246,22 @@ namespace {
                  {},
                  "",
                  "Runs of changed tiles along their rows (the pieces a copy of the changes takes)"},
+                {"surface.turn_jobs",
+                 Unit::Count,
+                 Kind::Total,
+                 0,
+                 {},
+                 "",
+                 "PPA jobs turning presents' changes onto a turned panel (display/rotation)"},
+                {"surface.turn_pixels", Unit::Count, Kind::Total, 0, {}, "", "Their pixels"},
+                {"surface.turn_us", Unit::Micros, Kind::Total, 0, {}, "", "Time turning them, the presenter waiting"},
+                {"surface.turn_us_max",
+                 Unit::Micros,
+                 Kind::Peak,
+                 Stat::Adjusted,
+                 {Rule::Above, Health::Warning},
+                 "",
+                 "The longest present's turning (judged against two frames and four)"},
         };
         static_assert(sizeof(DisplayStats) / sizeof(DisplayStats[0]) == StatCount);
 
@@ -314,11 +356,15 @@ void Display::readStats(void *arg, Span<int64_t> v) {
         v[StatDamageTiles] = int64_t(f.damageTiles);
         v[StatDamageTilesMax] = f.damageTilesMax;
         v[StatDamageRuns] = int64_t(f.damageRuns);
+        v[StatTurnJobs] = f.turnJobs;
+        v[StatTurnPixels] = int64_t(f.turnPixels);
+        v[StatTurnUs] = int64_t(f.turnUs);
+        v[StatTurnUsMax] = f.turnUsMax;
         return;
 }
 
 void Display::adjustStats(void *arg, size_t index, Stat::Limits &limits) {
-        if (index != StatForwardUsMax && index != StatWaitUsMax) return;
+        if (index != StatForwardUsMax && index != StatWaitUsMax && index != StatTurnUsMax) return;
         const VideoTiming &t = static_cast<Display *>(arg)->_timing;
         const uint64_t     pixels = uint64_t(t.hTotal()) * t.vTotal();
         const int64_t      frameUs = t.pixelKhz == 0 ? 0 : int64_t(pixels * 1000 / t.pixelKhz);
@@ -357,14 +403,31 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
         c.onLinkUp = onLinkUp;
         c.laneMbps = laneMbps;
         _timing = timing;
+        // A panel turned (display/rotation): surface 0 is the picture as seen, scanned turned.
+        const Surface::Turn turn = fixed != nullptr ? rotation() : Surface::Turn::None;
+        const bool          quarter = turn == Surface::Turn::Cw90 || turn == Surface::Turn::Ccw90;
+        _view = quarter ? swapped(timing) : timing;
         if (_number == 0) _outputOn = outputByPolicy(_viewers.load(std::memory_order_acquire));
-        Error err = _surface.start(timing.hActive, timing.vActive, buffering, Memory::Lifetime::System);
+        Error err = _surface.start(_view.hActive, _view.vActive, buffering, Memory::Lifetime::System, turn);
         if (err.isOk()) err = _link.prepare(timing, d.dsiLanes);
         if (err.isOk()) err = _scanout.start(c, _surface);
         if (err.isOk()) err = _link.started();
         if (err.isOk() && !_outputOn) err = setOutput(false, StartTimeoutMs); // as it was before
         if (err.isError()) stop();
         return err;
+}
+
+Surface::Turn Display::rotation() {
+        String value;
+        int    degrees = board().display.rotation;
+        if (SysConf::get(bmdsConf_displayRotation.key, value).isOk() && value.view() != "auto")
+                degrees = std::atoi(value.cStr());
+        switch (degrees) {
+                case 90: return Surface::Turn::Cw90;
+                case 180: return Surface::Turn::Half;
+                case 270: return Surface::Turn::Ccw90;
+                default: return Surface::Turn::None;
+        }
 }
 
 Error Display::setOutput(bool on, unsigned int timeoutMs) {

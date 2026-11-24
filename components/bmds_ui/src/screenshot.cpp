@@ -66,7 +66,9 @@ namespace {
                 auto          *copy = static_cast<Copy *>(arg);
                 const Surface *shown = copy->scan != nullptr ? copy->scan->surface() : nullptr;
                 if (shown != nullptr && shown != &surface && shown->height() > 0) {
-                        const uint32_t lines = copy->scan->timing().vActive;
+                        // A turned one fills its own rows (scaled as it turns), not the scan's lines.
+                        const uint32_t lines = shown->turn() != Surface::Turn::None ? shown->shownHeight()
+                                                                                    : copy->scan->timing().vActive;
                         const size_t   stride = shown->stride();
                         const uint32_t rows = shown->height();
                         if (rows <= lines && stride * lines <= copy->bytes) {

@@ -87,10 +87,10 @@ class Ppa {
                 Ppa &operator=(const Ppa &) = delete;
 
                 /**
-                 * @brief Powers the PPA and takes a 2D-DMA pool; the palette is black. The PPA is
-                 *        one instance's until `stop()`: another's `start()` meanwhile is refused.
-                 * @return `Ok`, `InvalidState` (started), `Busy` (another instance has it), `NoMem`,
-                 *         or the driver's error.
+                 * @brief Powers the PPA (the first instance does) and takes a 2D-DMA pool; the
+                 *        palette is black at power-up. Instances share the engine, a job at a
+                 *        time, and its one palette (two expanding at once would clash).
+                 * @return `Ok`, `InvalidState` (started), `NoMem`, or the driver's error.
                  */
                 Error start();
 
@@ -155,6 +155,8 @@ class Ppa {
                         Expand,
                         ExpandBypass
                 };
+
+                Error enqueue(unsigned int timeoutMs); // the job described, queued when the engine is free
 
                 Hardware *_hw = nullptr;
                 Semaphore _done{1, 0};

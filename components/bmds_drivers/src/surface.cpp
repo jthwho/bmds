@@ -11,11 +11,13 @@
 
 #include <esp_cache.h>
 #include <cstring>
+#include <new>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <bmds/deadline.h>
 #include <bmds/memory.h>
 #include <bmds/placement.h>
+#include <bmds/ppa.h>
 #include <bmds/surface.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -51,25 +53,51 @@ void Surface::setPresentHook(PresentHook hook, void *arg) {
         return;
 }
 
-Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memory::Lifetime lifetime) {
+Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memory::Lifetime lifetime, Turn turn,
+                     uint16_t shownHeight) {
         if (isStarted()) return Error::InvalidState;
-        if (width == 0 || height == 0 || width % Align != 0) return Error::Invalid;
+        if (shownHeight == 0) shownHeight = height;
+        if (width == 0 || height == 0 || width % Align != 0 || shownHeight < height) return Error::Invalid;
+        if ((turn == Turn::Cw90 || turn == Turn::Ccw90) && shownHeight % Align != 0)
+                return Error::Invalid; // the scan's width
         _width = width;
         _height = height;
-        _buffering = buffering;
+        _turn = turn;
+        _shownHeight = shownHeight;
+        _buffering = turn != Turn::None ? Buffering::Double : buffering; // turned: shown at a frame's start
         const size_t bytes = stride() * height;
-        const int    count = buffering == Buffering::Double ? 2 : 1;
+        const int       count = _buffering == Buffering::Double && turn == Turn::None ? 2 : 1;
+        Memory::Options o;
+        o.alignBytes = BufferAlign;
+        o.lifetime = lifetime;
         for (int i = 0; i < count; ++i) {
-                Memory::Options o;
-                o.alignBytes = BufferAlign;
-                o.lifetime = lifetime;
                 _buffers[i] = static_cast<uint8_t *>(Memory::alloc(MemSpace::PsramDma, bytes, o));
                 if (_buffers[i] == nullptr) {
                         stop();
                         return Error::NoMem;
                 }
         }
-        if (count == 2) {
+        if (turn != Turn::None) {
+                for (uint8_t *&scan : _scan) {
+                        scan = static_cast<uint8_t *>(Memory::alloc(MemSpace::PsramDma, stride() * shownHeight, o));
+                        if (scan == nullptr) {
+                                stop();
+                                return Error::NoMem;
+                        }
+                }
+                void *memory = Memory::alloc(MemSpace::Psram, sizeof(Ppa));
+                if (memory == nullptr) {
+                        stop();
+                        return Error::NoMem;
+                }
+                _ppa = ::new (memory) Ppa();
+                const Error err = _ppa->start();
+                if (err.isError()) {
+                        stop();
+                        return err;
+                }
+        }
+        if (_buffering == Buffering::Double) {
                 const uint16_t columns = static_cast<uint16_t>((width + TileWidth - 1) / TileWidth);
                 _tileWords = static_cast<uint16_t>((columns + 31) / 32);
                 _tileRows = static_cast<uint16_t>((height + TileHeight - 1) / TileHeight);
@@ -106,6 +134,27 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
         _stats = Stats();
         // Black, by the DMA: the back buffer, then (double) the other too.
         err = fill(bounds(), 0x000000, WaitForever);
+        if (err.isOk() && turn != Turn::None) {
+                // Black: the scan buffers (the bands a scaled picture leaves too), by the 2D-DMA's
+                // fill as if each were the surface's, then the picture turned into them.
+                const uint16_t w = _width, h = _height;
+                uint8_t       *drawn = _buffers[0];
+                _width = scanWidth();
+                _height = scanHeight();
+                _buffering = Buffering::Single; // no damage marked: the tiles are the picture's, not these
+                const bool bands = Ppa::scaled(h, uint16_t(uint32_t(_shownHeight) * 16 / h)) != _shownHeight;
+                for (uint8_t *scan : _scan) {
+                        _buffers[0] = scan;
+                        if (err.isOk() && bands) err = fill(bounds(), 0x000000, WaitForever);
+                }
+                _buffering = Buffering::Double;
+                _buffers[0] = drawn;
+                _width = w;
+                _height = h;
+                const Deadline forever(WaitForever);
+                if (err.isOk()) err = turnAll(_scan[0], forever);
+                if (err.isOk()) err = turnAll(_scan[1], forever);
+        }
         if (err.isOk() && count == 2) {
                 _front.store(1, std::memory_order_release);
                 err = fill(bounds(), 0x000000, WaitForever);
@@ -124,10 +173,20 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
 void Surface::stop() {
         _chain.stop();
         _widen.stop();
+        if (_ppa != nullptr) {
+                _ppa->~Ppa(); // waits for a job under way
+                Memory::free(_ppa);
+                _ppa = nullptr;
+        }
         for (uint8_t *&buffer : _buffers) {
                 Memory::free(buffer);
                 buffer = nullptr;
         }
+        for (uint8_t *&scan : _scan) {
+                Memory::free(scan);
+                scan = nullptr;
+        }
+        _turn = Turn::None;
         Memory::free(_line);
         _line = nullptr;
         Memory::free(_lines);
@@ -151,7 +210,7 @@ void Surface::stop() {
 }
 
 uint8_t *Surface::back() const {
-        if (_buffering == Buffering::Single) return _buffers[0];
+        if (_buffering == Buffering::Single || _turn != Turn::None) return _buffers[0];
         return _buffers[_front.load(std::memory_order_acquire) ^ 1];
 }
 
@@ -175,7 +234,7 @@ Error Surface::prepare(const Deadline &deadline) {
                 const Error err = _widen.wait(remainingMs(deadline));
                 if (err.isError()) return err;
         }
-        if (_buffering == Buffering::Single) return Error::Ok;
+        if (_buffering == Buffering::Single || _turn != Turn::None) return Error::Ok; // drawn in place
         if (_asked.load(std::memory_order_acquire)) {
                 const int64_t start = esp_timer_get_time();
                 const Error   err = waitUntil([this] { return !_asked.load(std::memory_order_acquire); }, deadline);
@@ -194,7 +253,7 @@ Error Surface::prepare(const Deadline &deadline) {
 // redrawn every frame is never copied twice), the rest left for later drawing or the present.
 // More rectangles than kept: everything forwarded, as before.
 Error Surface::prepareFor(const Deadline &deadline, Span<const Rect> writes, Span<const Rect> reads) {
-        if (_buffering == Buffering::Single || !_forwardPending) return prepare(deadline);
+        if (_buffering == Buffering::Single || _turn != Turn::None || !_forwardPending) return prepare(deadline);
         // The swap first (prepare() would forward everything after it: not yet).
         _forwardPending = false;
         Error err = prepare(deadline);
@@ -334,31 +393,23 @@ void Surface::recordCopy(const Copy &c) {
 // The last present's tiles copied from the shown buffer into the one drawn
 // next: each row's runs of tiles, a run under one of the same columns
 // growing its rectangle down.
-Error Surface::copyForward(const uint32_t *tiles, const Deadline &deadline) {
+// The rectangles @p tiles marks, each tile run along a row merged with the runs of the same
+// columns below it (an outline's tall sides are a rectangle each): fewer jobs, the same pixels.
+template <typename Emit> void Surface::forEachTileRect(const uint32_t *tiles, Emit emit) const {
         struct Open {
                         uint16_t c0, c1, r0; // columns [c0, c1), from row r0
         };
-        constexpr size_t         MaxOpen = 64;
-        const int64_t            started = esp_timer_get_time();
-        const BlitChain::Picture from = picture(shown());
-        const BlitChain::Picture to = picture(back());
-        const uint16_t           columns = static_cast<uint16_t>((_width + TileWidth - 1) / TileWidth);
-        Open                     open[MaxOpen];
-        size_t                   opened = 0;
-        Error                    err;
-        auto                     emit = [&](const Open &o, uint16_t r1) {
+        constexpr size_t MaxOpen = 64;
+        const uint16_t   columns = static_cast<uint16_t>((_width + TileWidth - 1) / TileWidth);
+        Open             open[MaxOpen];
+        size_t           opened = 0;
+        auto             close = [&](const Open &o, uint16_t r1) {
                 const uint32_t right = uint32_t(o.c1) * TileWidth < _width ? uint32_t(o.c1) * TileWidth : _width;
                 const uint32_t bottom = uint32_t(r1) * TileHeight < _height ? uint32_t(r1) * TileHeight : _height;
-                const Rect     r{static_cast<uint16_t>(o.c0 * TileWidth), static_cast<uint16_t>(o.r0 * TileHeight),
-                             static_cast<uint16_t>(right - o.c0 * TileWidth),
-                             static_cast<uint16_t>(bottom - o.r0 * TileHeight)};
-                if (err.isOk()) err = _chain.add(from, r.x, r.y, to, r.x, r.y, r.width, r.height);
-                if (err == Error::Full) { // its pieces or rows (a batch's fills): the job so far run first
-                        err = runChain(deadline);
-                        if (err.isOk()) err = _chain.add(from, r.x, r.y, to, r.x, r.y, r.width, r.height);
-                }
-                ++_stats.forwards;
-                _stats.forwardPixels += r.area();
+                emit(Rect{static_cast<uint16_t>(o.c0 * TileWidth), static_cast<uint16_t>(o.r0 * TileHeight),
+                          static_cast<uint16_t>(right - o.c0 * TileWidth),
+                          static_cast<uint16_t>(bottom - o.r0 * TileHeight)});
+                return;
         };
         for (uint16_t row = 0; row <= _tileRows; ++row) {
                 // This row's runs; past the last row none, so everything closes.
@@ -389,10 +440,28 @@ Error Surface::copyForward(const uint32_t *tiles, const Deadline &deadline) {
                         if (!grown) next[nextCount++] = runs[i];
                 }
                 for (size_t k = 0; k < opened; ++k)
-                        if (open[k].c1 != 0) emit(open[k], row);
+                        if (open[k].c1 != 0) close(open[k], row);
                 for (size_t i = 0; i < nextCount; ++i) open[i] = next[i];
                 opened = nextCount;
         }
+        return;
+}
+
+Error Surface::copyForward(const uint32_t *tiles, const Deadline &deadline) {
+        const int64_t            started = esp_timer_get_time();
+        const BlitChain::Picture from = picture(shown());
+        const BlitChain::Picture to = picture(back());
+        Error                    err;
+        forEachTileRect(tiles, [&](const Rect &r) {
+                if (err.isOk()) err = _chain.add(from, r.x, r.y, to, r.x, r.y, r.width, r.height);
+                if (err == Error::Full) { // its pieces or rows (a batch's fills): the job so far run first
+                        err = runChain(deadline);
+                        if (err.isOk()) err = _chain.add(from, r.x, r.y, to, r.x, r.y, r.width, r.height);
+                }
+                ++_stats.forwards;
+                _stats.forwardPixels += r.area();
+                return;
+        });
         if (tiles == _forward) {
                 std::memset(_forward, 0, size_t(_tileWords) * _tileRows * sizeof(uint32_t));
                 _forwardPending = false;
@@ -1107,7 +1176,8 @@ Result<uint32_t> Surface::present(unsigned int timeoutMs) {
                 return makeResult(_presents);
         }
         const Deadline deadline(timeoutMs);
-        Error          err = prepare(deadline);
+        if (_turn != Turn::None) return presentTurned(deadline);
+        Error err = prepare(deadline);
         if (err.isOk()) err = flushBatch(deadline); // a started copy or a batch, finished before the swap
         if (err.isError()) return makeError<uint32_t>(err);
         const size_t      words = size_t(_tileWords) * _tileRows;
@@ -1142,6 +1212,134 @@ Result<uint32_t> Surface::present(unsigned int timeoutMs) {
         _asked.store(true, std::memory_order_seq_cst);
         if (!_scanning.load(std::memory_order_acquire)) swapNow();
         return makeResult(_presents);
+}
+
+// Turned (devplan/tab5.md §3.5): the drawing finished, the last swap made (the back scan buffer
+// free), then the tiles this present and the one before it changed turned into it by the PPA (the
+// back buffer last had the picture of two presents ago), and the swap asked for.
+Result<uint32_t> Surface::presentTurned(const Deadline &deadline) {
+        Error err = prepare(deadline); // a widening copy
+        if (err.isOk()) err = flushBatch(deadline);
+        if (err.isError()) return makeError<uint32_t>(err);
+        const size_t      words = size_t(_tileWords) * _tileRows;
+        const PresentHook hook = presentHook.load(std::memory_order_acquire);
+        if (hook != nullptr)
+                hook(presentHookArg.load(std::memory_order_acquire), *this, _damage, _pointerDamage, _frameCopies,
+                     _frameCopyCount, _tileWords, _tileRows);
+        uint32_t tiles = 0, runs = 0;
+        for (size_t r = 0, i = 0; r < _tileRows; ++r) {
+                uint32_t carry = 0;
+                for (size_t w = 0; w < _tileWords; ++w, ++i) {
+                        const uint32_t v = _damage[i] | _pointerDamage[i] | _copyDamage[i];
+                        _select[i] = v | _forward[i]; // this present's and the last one's
+                        _forward[i] = v;
+                        tiles += uint32_t(__builtin_popcount(v));
+                        runs += uint32_t(__builtin_popcount(v & ~((v << 1) | carry)));
+                        carry = v >> 31;
+                }
+        }
+        _stats.damageTiles += tiles;
+        _stats.damageRuns += runs;
+        if (tiles > _stats.damageTilesMax) _stats.damageTilesMax = tiles;
+        std::memset(_damage, 0, words * sizeof(uint32_t));
+        std::memset(_pointerDamage, 0, words * sizeof(uint32_t));
+        std::memset(_copyDamage, 0, words * sizeof(uint32_t));
+        _frameCopyCount = 0;
+        if (_asked.load(std::memory_order_acquire)) {
+                const int64_t start = esp_timer_get_time();
+                err = waitUntil([this] { return !_asked.load(std::memory_order_acquire); }, deadline);
+                const auto us = static_cast<uint32_t>(esp_timer_get_time() - start);
+                _stats.waitUs += us;
+                if (us > _stats.waitUsMax) _stats.waitUsMax = us;
+        }
+        if (err.isOk()) err = turnTiles(_select, _scan[_front.load(std::memory_order_acquire) ^ 1], deadline);
+        if (err.isError()) {
+                std::memcpy(_forward, _select, words * sizeof(uint32_t)); // all turned by the next present
+                return makeError<uint32_t>(err);
+        }
+        ++_presents;
+        ++_stats.presents;
+        _asked.store(true, std::memory_order_seq_cst);
+        if (!_scanning.load(std::memory_order_acquire)) swapNow();
+        return makeResult(_presents);
+}
+
+// The tiles @p tiles marks, turned by the PPA into scan buffer @p to; waits for the jobs.
+Error Surface::turnTiles(const uint32_t *tiles, uint8_t *to, const Deadline &deadline) {
+        const int64_t      started = esp_timer_get_time();
+        const Ppa::Picture from{_buffers[0], _width, _height, Ppa::Format::Rgb888};
+        const Ppa::Picture scan{to, scanWidth(), scanHeight(), Ppa::Format::Rgb888};
+        Ppa::Rotation      rotation = Ppa::Rotation::None;
+        switch (_turn) {
+                case Turn::Cw90: rotation = Ppa::Rotation::Cw90; break;
+                case Turn::Half: rotation = Ppa::Rotation::Half; break;
+                case Turn::Ccw90: rotation = Ppa::Rotation::Ccw90; break;
+                case Turn::None: break;
+        }
+        Error err;
+        if (_shownHeight != _height) {
+                // Scaled up (a program's full screen): all of it, one job, centred in the rows it fills.
+                uint16_t s16 = uint16_t(uint32_t(_shownHeight) * 16 / _height);
+                if (s16 > Ppa::MaxScale16) s16 = Ppa::MaxScale16;
+                const uint16_t rows = Ppa::scaled(_height, s16);
+                const uint16_t top = uint16_t((_shownHeight - rows) / 2);
+                uint16_t       x = 0, y = top;
+                switch (_turn) {
+                        case Turn::Cw90:
+                                x = uint16_t(_shownHeight - top - rows);
+                                y = 0;
+                                break;
+                        case Turn::Half: y = uint16_t(_shownHeight - top - rows); break;
+                        case Turn::Ccw90:
+                                x = top;
+                                y = 0;
+                                break;
+                        case Turn::None: break;
+                }
+                err = _ppa->transform(from, bounds(), scan, x, y, 16, s16, rotation, remainingMs(deadline));
+                ++_stats.turnJobs;
+                _stats.turnPixels += uint32_t(_width) * rows;
+                tiles = nullptr; // done
+        }
+        if (tiles != nullptr)
+                forEachTileRect(tiles, [&](const Rect &r) {
+                        if (err.isError()) return;
+                        // Where the block lands, turned: clockwise, (x, y) goes to (height - 1 - y, x).
+                        uint16_t x = r.x, y = r.y;
+                        switch (_turn) {
+                                case Turn::Cw90:
+                                        x = uint16_t(_height - r.y - r.height);
+                                        y = r.x;
+                                        break;
+                                case Turn::Half:
+                                        x = uint16_t(_width - r.x - r.width);
+                                        y = uint16_t(_height - r.y - r.height);
+                                        break;
+                                case Turn::Ccw90:
+                                        x = r.y;
+                                        y = uint16_t(_width - r.x - r.width);
+                                        break;
+                                case Turn::None: break;
+                        }
+                        err = _ppa->transform(from, r, scan, x, y, 16, 16, rotation, remainingMs(deadline));
+                        ++_stats.turnJobs;
+                        _stats.turnPixels += r.area();
+                        return;
+                });
+        if (err.isOk()) err = _ppa->wait(remainingMs(deadline));
+        const auto us = static_cast<uint32_t>(esp_timer_get_time() - started);
+        _stats.turnUs += us;
+        if (us > _stats.turnUsMax) _stats.turnUsMax = us;
+        return err;
+}
+
+// The whole picture turned into scan buffer @p to (at the start: both black).
+Error Surface::turnAll(uint8_t *to, const Deadline &deadline) {
+        const size_t words = size_t(_tileWords) * _tileRows;
+        std::memset(_select, 0xff, words * sizeof(uint32_t)); // tiles past the edge: forEachTileRect() stops at it
+        const Error err = turnTiles(_select, to, deadline);
+        std::memset(_select, 0, words * sizeof(uint32_t));
+        return err;
 }
 
 Error Surface::waitFrame(uint32_t seen, unsigned int timeoutMs) {

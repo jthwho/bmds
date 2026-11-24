@@ -206,6 +206,8 @@ class UsbHost {
                 uint32_t    service();    // repeats and re-arms: ms until the next is due
                 void        arm(Hid &h);  // asks for the next report
                 void        setLocks(uint8_t locks);
+                static void locksChanged(void *arg, uint8_t locks); // Input's: to the USB task
+                static void applyLocks(void *arg);                  // there: setLocks(Input::locks())
 
                 Mutex   _lock;
                 Device  _devices[MaxDevices]; // by address - 1

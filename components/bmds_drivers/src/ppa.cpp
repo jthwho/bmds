@@ -20,8 +20,11 @@
 #include <hal/dma2d_types.h>
 #include <hal/ppa_ll.h>
 #include <soc/dma2d_channel.h>
+#include <freertos/FreeRTOS.h>
 #include <bmds/memory.h>
 #include <bmds/ppa.h>
+#include <bmds/staticobject.h>
+#include <bmds/task.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -34,9 +37,15 @@ namespace {
         constexpr uint32_t     BlendRxA8 = 6;     // blend1_rx_cm: A8
         constexpr uint32_t     BlendTxRgb888 = 1; // blend_tx_cm
 
-        // The one PPA: its registers and CLUT are one user's from start() to stop() (a full-screen
-        // presenter, a benchmark); a second start() is refused rather than sharing them.
-        std::atomic<bool> claimed{false};
+        // The one PPA, shared (devplan/tab5.md §3.5: a turned desktop and a program's full screen):
+        // powered from the first start() to the last stop(), one job on it at a time (`engine`,
+        // taken when a job is queued, given back by its end's interrupt). The CLUT is everyone's:
+        // two users expanding through different palettes at once would clash (one at a time does).
+        constinit portMUX_TYPE            usersLock = portMUX_INITIALIZER_UNLOCKED;
+        constinit int                     users = 0;
+        constinit std::atomic<bool>       powered{false};
+        constinit StaticObject<Semaphore> engine;
+        constexpr unsigned int            PowerWaitMs = 100; // a second start() waiting for the first's
 
         uint32_t pbyte(Ppa::Format format) {
                 switch (Ppa::bytesPerPixel(format)) {
@@ -255,21 +264,18 @@ struct PpaIsr {
 
                 static bool done(dma2d_channel_handle_t, dma2d_event_data_t *, void *arg) {
                         static_cast<Ppa *>(arg)->_done.releaseFromIsr();
+                        engine->releaseFromIsr(); // the next job, anyone's
                         return false;
                 }
 };
 
 Error Ppa::start() {
         if (_hw != nullptr) return Error::InvalidState;
-        if (claimed.exchange(true, std::memory_order_acq_rel)) return Error::Busy;
         // A completion left from a job of an earlier start, cleared.
         while (_done.tryAcquire().isOk()) {}
         _busy = false;
         void *memory = Memory::alloc(MemSpace::Internal, sizeof(Hardware));
-        if (memory == nullptr) {
-                claimed.store(false, std::memory_order_release);
-                return Error::NoMem;
-        }
+        if (memory == nullptr) return Error::NoMem;
         _hw = new (memory) Hardware();
         Hardware &hw = *_hw;
         hw.descriptorBytes =
@@ -284,11 +290,28 @@ Error Ppa::start() {
                 stop();
                 return Error::NoMem;
         }
-        PERIPH_RCC_ATOMIC() {
-                ppa_ll_enable_bus_clock(true);
-                ppa_ll_reset_register();
+        portENTER_CRITICAL(&usersLock);
+        const bool first = users++ == 0;
+        portEXIT_CRITICAL(&usersLock);
+        hw.clock = true; // counted: stop() lets go
+        if (first) {
+                if (!engine.isCreated()) engine.create(1u, 1u);
+                PERIPH_RCC_ATOMIC() {
+                        ppa_ll_enable_bus_clock(true);
+                        ppa_ll_reset_register();
+                }
+                ppa_dev_t *dev = &PPA;
+                ppa_ll_enable_clut_mem(dev);
+                ppa_ll_configure_clut_access_mode(dev, false); // memory mode: entries by index
+                ppa_ll_reset_clut_fifo_ptr(dev, PPA_CLUT_BLEND_BG);
+                for (size_t i = 0; i < PaletteSize; ++i)
+                        ppa_ll_wr_clut_data_by_mem(dev, PPA_CLUT_BLEND_BG, static_cast<uint32_t>(i), 0xff000000u);
+                powered.store(true, std::memory_order_release);
+        } else {
+                // Another start() powering it up meanwhile (never seen: they are far apart).
+                for (unsigned int i = 0; !powered.load(std::memory_order_acquire) && i < PowerWaitMs; ++i)
+                        Task::sleep(1);
         }
-        hw.clock = true;
         dma2d_pool_config_t pool = {};
         pool.pool_id = 0;
         const esp_err_t err = dma2d_acquire_pool(&pool, &hw.pool);
@@ -296,12 +319,6 @@ Error Ppa::start() {
                 stop();
                 return Error::fromEspErr(err);
         }
-        ppa_dev_t *dev = &PPA;
-        ppa_ll_enable_clut_mem(dev);
-        ppa_ll_configure_clut_access_mode(dev, false); // memory mode: entries by index
-        ppa_ll_reset_clut_fifo_ptr(dev, PPA_CLUT_BLEND_BG);
-        for (size_t i = 0; i < PaletteSize; ++i)
-                ppa_ll_wr_clut_data_by_mem(dev, PPA_CLUT_BLEND_BG, static_cast<uint32_t>(i), 0xff000000u);
         hw.config.user_config = this;
         hw.config.on_job_picked = PpaIsr::picked;
         return Error::Ok;
@@ -313,9 +330,15 @@ void Ppa::stop() {
         Hardware &hw = *_hw;
         if (hw.pool != nullptr) (void)dma2d_release_pool(hw.pool);
         if (hw.clock) {
-                ppa_ll_disable_clut_mem(&PPA);
-                PERIPH_RCC_ATOMIC() {
-                        ppa_ll_enable_bus_clock(false);
+                portENTER_CRITICAL(&usersLock);
+                const bool last = --users == 0;
+                portEXIT_CRITICAL(&usersLock);
+                if (last) {
+                        powered.store(false, std::memory_order_release);
+                        ppa_ll_disable_clut_mem(&PPA);
+                        PERIPH_RCC_ATOMIC() {
+                                ppa_ll_enable_bus_clock(false);
+                        }
                 }
         }
         for (auto d : hw.tx) Memory::free(d);
@@ -324,7 +347,6 @@ void Ppa::stop() {
         hw.~Hardware();
         Memory::free(_hw);
         _hw = nullptr;
-        claimed.store(false, std::memory_order_release);
         return;
 }
 
@@ -369,10 +391,7 @@ Error Ppa::transform(const Picture &from, const Rect &block, const Picture &to, 
         hw.config.tx_channel_num = 1;
         hw.config.rx_channel_num = 1;
         hw.config.channel_flags = 0;
-        const esp_err_t err = dma2d_enqueue(hw.pool, &hw.config, hw.job);
-        if (err != ESP_OK) return Error::fromEspErr(err);
-        _busy = true;
-        return Error::Ok;
+        return enqueue(timeoutMs);
 }
 
 Error Ppa::expand(const Picture &from, const Rect &block, const Picture &to, uint16_t toX, uint16_t toY, bool bypass,
@@ -390,8 +409,17 @@ Error Ppa::expand(const Picture &from, const Rect &block, const Picture &to, uin
         hw.config.tx_channel_num = bypass ? 1 : 2;
         hw.config.rx_channel_num = 1;
         hw.config.channel_flags = 0;
-        const esp_err_t err = dma2d_enqueue(hw.pool, &hw.config, hw.job);
-        if (err != ESP_OK) return Error::fromEspErr(err);
+        return enqueue(timeoutMs);
+}
+
+// The job described, queued once the engine is free (another user's job ended).
+Error Ppa::enqueue(unsigned int timeoutMs) {
+        if (engine->acquire(timeoutMs).isError()) return Error::Timeout;
+        const esp_err_t err = dma2d_enqueue(_hw->pool, &_hw->config, _hw->job);
+        if (err != ESP_OK) {
+                engine->release();
+                return Error::fromEspErr(err);
+        }
         _busy = true;
         return Error::Ok;
 }

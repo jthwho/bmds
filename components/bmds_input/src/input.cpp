@@ -59,6 +59,15 @@ namespace {
 
         constinit std::atomic<Input::AttachKey> attachKeyHandler{nullptr};
 
+        // The locks, every keyboard's (setLocks()), and who is told of them.
+        struct LocksListener {
+                        std::atomic<Input::LocksChanged> fn{nullptr};
+                        void                            *arg = nullptr;
+        };
+        constinit std::atomic<uint8_t> systemLocks{0};
+        constinit LocksListener        locksListeners[Input::MaxLocksListeners];
+        constinit std::atomic<size_t>  locksListenerCount{0};
+
 } // namespace
 
 Error Input::init() {
@@ -115,6 +124,31 @@ void Input::setAttachKeyHandler(AttachKey handler) {
 void Input::attachKey(uint8_t usage) {
         const AttachKey handler = attachKeyHandler.load(std::memory_order_acquire);
         if (handler != nullptr) handler(usage);
+        return;
+}
+
+uint8_t Input::locks() {
+        return systemLocks.load(std::memory_order_acquire);
+}
+
+Error Input::addLocksListener(LocksChanged listener, void *arg) {
+        const size_t i = locksListenerCount.fetch_add(1, std::memory_order_acq_rel);
+        if (i >= MaxLocksListeners) {
+                locksListenerCount.fetch_sub(1, std::memory_order_acq_rel);
+                return Error::Full;
+        }
+        locksListeners[i].arg = arg;
+        locksListeners[i].fn.store(listener, std::memory_order_release); // read only once it is set
+        return Error::Ok;
+}
+
+void Input::setLocks(uint8_t locks) {
+        systemLocks.store(locks, std::memory_order_release);
+        const size_t n = locksListenerCount.load(std::memory_order_acquire);
+        for (size_t i = 0; i < n && i < MaxLocksListeners; ++i) {
+                const LocksChanged fn = locksListeners[i].fn.load(std::memory_order_acquire);
+                if (fn != nullptr) fn(locksListeners[i].arg, locks);
+        }
         return;
 }
 

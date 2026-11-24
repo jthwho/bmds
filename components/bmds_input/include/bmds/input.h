@@ -66,6 +66,31 @@ namespace Input {
         /** @brief Tells the `AttachKey` handler, if any, of @p usage (the keyboard's driver). */
         void attachKey(uint8_t usage);
 
+        /**
+         * @brief Returns the lock keys' state (`KeyEvent::Lock` bits): the system's, not a
+         *        keyboard's (caps lock pressed on one shows on every one's LEDs).
+         * @nonblocking
+         */
+        uint8_t locks();
+
+        /**
+         * @brief Told the locks changed (a keyboard's driver, for its LEDs and decoder): on the
+         *        task that changed them; mustn't block for long (move the work to its own task).
+         */
+        using LocksChanged = void (*)(void *arg, uint8_t locks);
+
+        /** @brief Listeners `addLocksListener()` takes. */
+        inline constexpr size_t MaxLocksListeners = 4;
+
+        /**
+         * @brief Adds a listener for the locks (each keyboard driver, once).
+         * @return `Ok`, or `Full`.
+         */
+        Error addLocksListener(LocksChanged listener, void *arg);
+
+        /** @brief Sets the locks (a keyboard's lock key changed them): every listener told. */
+        void setLocks(uint8_t locks);
+
 } // namespace Input
 
 BMDS_NAMESPACE_END

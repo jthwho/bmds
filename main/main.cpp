@@ -43,6 +43,7 @@
 #include <bmds/tmpfs.h>
 #include <bmds/update.h>
 #include <bmds/usbdevice.h>
+#include <bmds/m5tab5keyboard.h>
 #include <bmds/usbhost.h>
 #include <bmds/usbserialconsole.h>
 #include <bmds/vfs.h>
@@ -129,14 +130,15 @@ namespace {
                 {"controls", bmds::ProgramControls::init}, // programs' actions, changed live
                 {"gui", startGui},                         // programs' windows (gui_open), while the window system runs
                 {"usb", bmds::UsbHost::init},
-                {"usbdev", startUsbDevice},           // usb/device/mode: the console port as a USB device
-                {"net", bmds::EthernetDevice::init},  // eth0 (devplan/network.md)
-                {"ip", bmds::NetStack::init},         // lwIP, lo, and eth0's addresses from sysconf
-                {"ssh", startSsh},                    // dropbear from the card while net/ssh/server is on
-                {"guinet", bmds::GuiService::listen}, // remote programs on the loopback while gui/listen says so
-                {"netmounts", startNetMounts},        // net/mounts' filesystems, mounted once the network is up
-                {"netmidi", bmds::NetMidi::init},     // MIDI over the network while midi/net/enabled is on
-                {"iogpio", bmds::Io::startSetups},    // io/gpio's pins, after the drivers have claimed theirs
+                {"keyboard", bmds::M5Tab5Keyboard::init}, // a keyboard on the board's bus (the Tab5's)
+                {"usbdev", startUsbDevice},               // usb/device/mode: the console port as a USB device
+                {"net", bmds::EthernetDevice::init},      // eth0 (devplan/network.md)
+                {"ip", bmds::NetStack::init},             // lwIP, lo, and eth0's addresses from sysconf
+                {"ssh", startSsh},                        // dropbear from the card while net/ssh/server is on
+                {"guinet", bmds::GuiService::listen},     // remote programs on the loopback while gui/listen says so
+                {"netmounts", startNetMounts},            // net/mounts' filesystems, mounted once the network is up
+                {"netmidi", bmds::NetMidi::init},         // MIDI over the network while midi/net/enabled is on
+                {"iogpio", bmds::Io::startSetups},        // io/gpio's pins, after the drivers have claimed theirs
                 {"shell", startSerialShell},
                 {"healthy", bmds::Update::confirm}, // the boot got here: kept if it was on probation
         };

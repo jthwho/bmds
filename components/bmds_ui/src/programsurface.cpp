@@ -678,7 +678,11 @@ Error ProgramSurface::enterFullScreen(const VideoTiming &mode, bool own) {
                 return Error::NoMem;
         }
         _fs = ::new (memory) Surface();
-        Error err = _fs->start(mode.hActive, _layout.rows, Surface::Buffering::Double); // black
+        // On a turned panel (devplan/tab5.md §3.5) turned too: its rows scaled up to the screen's as
+        // they turn (the scan can't repeat rows across a turn).
+        const Surface::Turn turn = own ? Surface::Turn::None : d->turn();
+        Error err = _fs->start(mode.hActive, _layout.rows, Surface::Buffering::Double, Memory::Lifetime::Normal, turn,
+                               turn != Surface::Turn::None ? mode.vActive : 0); // black
         if (err.isOk()) {
                 Mutex::Locker locker(_lock, WaitForever);
                 _fullScreen = true;

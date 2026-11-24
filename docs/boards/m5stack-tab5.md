@@ -91,6 +91,9 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   COLMOD, as its vendor warns); the other two are sent COLMOD 77h. Each start sends DCS 01h (a
   software reset, 120 ms) and the panel's sequence before the video. The ILI9881C and ST7123
   entries are untested (`DsiPanelModel::tested`).
+- Landscape (step 6): `display/rotation` auto is 270 (clockwise) on the Tab5: with the keyboard the
+  glass's bottom is on the left (90 showed the desktop upside down). The desktop is 1280×720,
+  turned by the PPA as it presents (`devplan/tab5.md` §3.5).
 - Backlight (step 5): the ME2212 is a white-LED boost (FB 200 mV over R25 3.9 Ω: ~51 mA),
   dimmed by PWM on EN (its datasheet: 100 Hz to 200 kHz). It gets no darker under ~4 % of each
   period, at 200 Hz, 1 kHz and 5 kHz alike; M5Stack's firmware (20 % steps, 44.1 kHz in M5GFX)

@@ -14,6 +14,7 @@
 #include <driver/gpio.h>
 #include <esp_private/usb_phy.h>
 #include <tusb.h>
+#include <host/usbh_pvt.h>
 #include <bmds/board.h>
 #include <bmds/boardlines.h>
 #include <bmds/input.h>
@@ -211,7 +212,25 @@ Error UsbHost::init() {
         if (err.isError()) return err;
         err = h->start();
         if (err.isOk()) bmdsInfo("USB: host 0 started (high speed)");
+        // The locks are the system's (Input): a change from any keyboard reaches these ones' LEDs.
+        if (err.isOk()) (void)Input::addLocksListener(locksChanged, h);
         return err;
+}
+
+// Input's locks changed (by any keyboard, on its task): applied on the USB task, which owns TinyUSB.
+void UsbHost::locksChanged(void *arg, uint8_t locks) {
+        auto *self = static_cast<UsbHost *>(arg);
+        if (self->isOnTask()) {
+                self->setLocks(locks);
+        } else if (self->_running) {
+                usbh_defer_func(applyLocks, self, false);
+        }
+        return;
+}
+
+void UsbHost::applyLocks(void *arg) {
+        static_cast<UsbHost *>(arg)->setLocks(Input::locks());
+        return;
 }
 
 const char *UsbHost::speedName(Speed speed) {
@@ -511,11 +530,9 @@ void UsbHost::hidMounted(uint8_t address, uint8_t instance, Span<const uint8_t> 
         const MouseLayout layout = kind == Hid::Kind::Keyboard ? MouseLayout() : MouseLayout::parse(descriptor);
         if (kind == Hid::Kind::None && layout.isValid()) kind = Hid::Kind::Mouse; // in report protocol already
         Hid    *free = nullptr;
-        uint8_t locks = 0;
-        for (Hid &h : _hid) {
+        for (Hid &h : _hid)
                 if (h.kind == Hid::Kind::None && free == nullptr) free = &h;
-                if (h.kind == Hid::Kind::Keyboard) locks = h.keys.locks();
-        }
+        const uint8_t locks = Input::locks(); // the system's: as every keyboard has them
         uint8_t pad = 0;
         if (kind == Hid::Kind::None && free != nullptr) { // a pad, or something for later (devplan/input.md §8)
                 uint16_t       vendor = 0, product = 0;
@@ -612,7 +629,8 @@ void UsbHost::hidReport(uint8_t address, uint8_t instance, const uint8_t *data, 
                 if (now - h->attachedMs < Input::AttachKeyMs)
                         for (uint16_t i = 2; i < length && i < 8; ++i)
                                 if (data[i] >= HidKey::A) Input::attachKey(data[i]); // below: none, or errors
-                if (h->keys.report(Span<const uint8_t>(data, length), now, emitKey, this)) setLocks(h->keys.locks());
+                if (h->keys.report(Span<const uint8_t>(data, length), now, emitKey, this))
+                        Input::setLocks(h->keys.locks()); // every keyboard's LEDs, this host's too
         } else if (h != nullptr && h->kind == Hid::Kind::Pad) {
                 Pads::reportHid(h->pad, Span<const uint8_t>(data, length));
         } else if (h != nullptr && h->kind == Hid::Kind::Mouse && h->reportProtocol) {

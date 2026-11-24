@@ -24,6 +24,7 @@
 BMDS_NAMESPACE_BEGIN
 
 class Deadline;
+class Ppa;
 class Scanout;
 struct ScanoutIsr;
 
@@ -48,6 +49,14 @@ struct ScanoutIsr;
  * pictures with transparency (a pointer) are drawn the same way
  * (`patch()`).
  *
+ * Turned (`Turn`, devplan/tab5.md §3.5: a landscape desktop on a portrait
+ * panel), it is drawn into one buffer as it is seen and scanned from two
+ * others, turned: each present waits for the last swap, has the PPA turn
+ * the tiles it and the present before it changed into the back one, and
+ * asks for the swap. Drawing never waits for a swap; everything that reads
+ * the surface (`shown()`, `drawn()`) reads the picture as drawn. It holds
+ * the PPA while started.
+ *
  * @par Thread Safety
  * One drawing task at a time; `frames()` and `waitShown()` from any task.
  */
@@ -71,6 +80,10 @@ class Surface {
                                 uint64_t damageTiles = 0;    ///< Tiles changed, summed over presents (double buffered).
                                 uint32_t damageTilesMax = 0; ///< The most one present changed.
                                 uint64_t damageRuns = 0;     ///< Runs of changed tiles along a tile row, summed.
+                                uint32_t turnJobs = 0;       ///< PPA jobs turning changes into the scan (`Turn`).
+                                uint64_t turnPixels = 0;     ///< Their pixels.
+                                uint64_t turnUs = 0;         ///< A present's turning, summed.
+                                uint32_t turnUsMax = 0;
                 };
 
                 /**
@@ -90,6 +103,14 @@ class Surface {
                                 Rect     from;
                                 uint16_t toX = 0;
                                 uint16_t toY = 0;
+                };
+
+                /** @brief How a surface is turned onto the scan (`start()`): clockwise. */
+                enum class Turn : uint8_t {
+                        None,  ///< As drawn.
+                        Cw90,  ///< A quarter turn clockwise: the scan is `height()` wide, `width()` tall.
+                        Half,  ///< Upside down.
+                        Ccw90, ///< A quarter turn counter-clockwise.
                 };
 
                 /** @brief Bytes a pixel. */
@@ -133,14 +154,20 @@ class Surface {
                  * @brief Allocates the buffers (PSRAM, DMA-capable), black, and the
                  *        2D-DMA it draws with. @p lifetime `System` for surface 0's, kept
                  *        while the display runs (placed apart from blocks that come and go:
-                 *        `devplan/psramwindow.md` §3f).
+                 *        `devplan/psramwindow.md` §3f). @p turn: scanned turned (double
+                 *        buffered whatever @p buffering says: a buffer drawn, two scanned),
+                 *        and @p shownHeight tall on the screen (0: its own height): a shorter
+                 *        picture (a program's full screen) is scaled up as it is turned, by
+                 *        16ths, the whole of it each present, centred, black above and below.
                  * @return `Ok`, `Invalid` (a zero size, a width not a multiple of
-                 *         `Align`), `InvalidState` (started), `NoMem`, or the
+                 *         `Align`, or a quarter-turned height either), `InvalidState`
+                 *         (started), `NoMem`, `Busy` (turned: the PPA another's), or the
                  *         driver's error.
                  * @blocking
                  */
                 Error start(uint16_t width, uint16_t height, Buffering buffering,
-                            Memory::Lifetime lifetime = Memory::Lifetime::Normal);
+                            Memory::Lifetime lifetime = Memory::Lifetime::Normal, Turn turn = Turn::None,
+                            uint16_t shownHeight = 0);
 
                 /** @brief Frees everything. Not while a scanout shows it. Idempotent. */
                 void stop();
@@ -151,6 +178,9 @@ class Surface {
                 uint16_t  width() const { return _width; }
                 uint16_t  height() const { return _height; }
                 Buffering buffering() const { return _buffering; }
+                Turn      turn() const { return _turn; }
+                /** @brief Returns the rows it fills on the screen, turned (`start()`); else its height. */
+                uint16_t shownHeight() const { return _turn != Turn::None ? _shownHeight : _height; }
 
                 /** @brief Returns the bytes from one line to the next. */
                 size_t stride() const { return size_t(_width) * BytesPerPixel; }
@@ -379,14 +409,17 @@ class Surface {
                 /** @brief Returns the counts. */
                 Stats stats() const { return _stats; }
 
-                /** @brief Returns the buffer being shown. */
-                const uint8_t *shown() const { return _buffers[_front.load(std::memory_order_acquire)]; }
+                /** @brief Returns the buffer being shown (turned: the picture as drawn). */
+                const uint8_t *shown() const {
+                        return _turn != Turn::None ? _buffers[0] : _buffers[_front.load(std::memory_order_acquire)];
+                }
 
                 /**
                  * @brief Returns the buffer drawn into: double buffered, the one the next present asks
                  *        for (in a present's hook, the picture it presents); single, the shown one.
                  */
                 const uint8_t *drawn() const {
+                        if (_turn != Turn::None) return _buffers[0];
                         const uint32_t front = _front.load(std::memory_order_acquire);
                         return _buffers[_buffering == Buffering::Double ? front ^ 1 : front];
                 }
@@ -416,7 +449,14 @@ class Surface {
                 // For the scanout (its interrupt).
                 // While the flash is written (the cache off), @p notify false: the waiters, whose
                 // semaphores may be on stacks in PSRAM, are woken by notifyFromIsr() afterwards.
-                const uint8_t *askedFromIsr() const { return _buffers[_front.load(std::memory_order_relaxed) ^ 1]; }
+                const uint8_t *askedFromIsr() const { return scanBuffer(_front.load(std::memory_order_relaxed) ^ 1); }
+                // The scan's side: turned, the scan buffers and their (turned) size.
+                const uint8_t *scanBuffer(uint32_t i) const { return _turn != Turn::None ? _scan[i] : _buffers[i]; }
+                const uint8_t *scanned() const { return scanBuffer(_front.load(std::memory_order_acquire)); }
+                bool           isQuarterTurned() const { return _turn == Turn::Cw90 || _turn == Turn::Ccw90; }
+                uint16_t       scanWidth() const { return isQuarterTurned() ? shownHeight() : _width; }
+                uint16_t       scanHeight() const { return isQuarterTurned() ? _width : shownHeight(); }
+                size_t         scanStride() const { return size_t(scanWidth()) * BytesPerPixel; }
                 // A present waits to be swapped in, and no hold keeps it waiting.
                 bool swapDueFromIsr() const {
                         return _asked.load(std::memory_order_acquire) &&
@@ -439,6 +479,9 @@ class Surface {
                 Error              prepare(const Deadline &deadline); // the swap done, the last changes copied
                 Error prepareFor(const Deadline &deadline, Span<const Rect> writes, Span<const Rect> reads);
                 void  swapNow();
+                Result<uint32_t>   presentTurned(const Deadline &deadline);
+                Error turnTiles(const uint32_t *tiles, uint8_t *to, const Deadline &deadline); // into a scan buffer
+                Error turnAll(uint8_t *to, const Deadline &deadline);
                 bool  fits(const Rect &rect) const;   // inside, on 4-pixel columns
                 bool  inside(const Rect &rect) const; // inside
                 Error fillEdges(Span<const Rect> rects, uint32_t rgb, const Deadline &deadline);
@@ -447,6 +490,7 @@ class Surface {
                 bool               anyTiles(const uint32_t *bits, const Rect &rect) const;
                 void               recordCopy(const Copy &c); // a copy's destination: told, or damage
                 Error copyForward(const uint32_t *tiles, const Deadline &deadline);
+                template <typename Emit> void forEachTileRect(const uint32_t *tiles, Emit emit) const; // merged runs
                 Error runChain(const Deadline &deadline); // the job written run, waited for; fill lines free
                 struct FillLine;                          // below
                 const FillLine *fillLine(uint32_t rgb, uint16_t width); // a batched fill's lines, or null (no room)
@@ -459,6 +503,10 @@ class Surface {
                 template <typename Done> Error waitUntil(Done done, const Deadline &deadline);
 
                 uint8_t              *_buffers[2] = {};
+                uint8_t              *_scan[2] = {};  // turned: the scan's buffers
+                Ppa                  *_ppa = nullptr; // turned: the PPA that turns
+                Turn                  _turn = Turn::None;
+                uint16_t              _shownHeight = 0; // turned: the rows it fills, scaled up to them
                 uint8_t              *_line = nullptr;  // a fill's line, internal RAM
                 uint8_t              *_edges = nullptr; // fills' edge groups being patched, internal RAM
                 uint16_t              _width = 0;

@@ -149,7 +149,8 @@ namespace {
         // viewer sees what the monitor shows (Doom at 4:3 was squashed otherwise).
         uint16_t shownRows(const Surface &s) {
                 if (display != nullptr && display->isRunning() && display->scanout().surface() == &s) {
-                        const uint16_t lines = display->scanout().timing().vActive;
+                        const uint16_t lines =
+                                s.turn() != Surface::Turn::None ? s.shownHeight() : display->scanout().timing().vActive;
                         if (s.height() < lines) return lines;
                 }
                 return s.height();

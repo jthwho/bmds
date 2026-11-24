@@ -767,7 +767,13 @@ Plan: [`input.md`](input.md).
   boots on the Tab5 to the serial shell; charging at 0.5 A keeps a laptop's USB up; SD without
   UHS-I or card detect, `sd rescan`; not yet tried with a card); step 5 (2026-11-23: DSI commands, `DsiPanel` with the ILI9881C,
   ST7123 and ST7121 sequences, the panel probed; the ST7121 shows the desktop in portrait; the
-  backlight on a board-held PWM channel, `display/brightness`).
+  backlight on a board-held PWM channel, `display/brightness`); step 6 (2026-11-23: the desktop
+  landscape at 1280×720, turned by the PPA as it presents, `display/rotation`; full screen turned
+  and scaled; open: underruns as a full screen starts, step 18); step 7 (2026-11-23: the Tab5
+  Keyboard, BMDS's keymap with Aa and sym, its LEDs, hot-plugged; the locks the system's).
+
+- [ ] UI scale (`uiscale.md`, planned 2026-11-23, Tab5 step 8b): one scale from the display's
+  density for everything the system draws; sharp at any scale, programs' numbers kept.
 
 ## Phase 8 — Self-Hosting
 

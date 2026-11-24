@@ -447,6 +447,14 @@ namespace {
                                    static_cast<unsigned long long>(ss.forwardUs),
                                    static_cast<unsigned>(ss.forwardUsMax), static_cast<unsigned long long>(ss.waitUs),
                                    static_cast<unsigned>(ss.waitUsMax));
+                if (surface.turn() != Surface::Turn::None) {
+                        static constexpr const char *Turns[] = {"", "90", "180", "270"};
+                        ctx.printf("Turned:   %s degrees clockwise onto the panel; %u PPA jobs, %llu pixels, %llu us "
+                                   "(%u at most)\n",
+                                   Turns[static_cast<size_t>(surface.turn())], static_cast<unsigned>(ss.turnJobs),
+                                   static_cast<unsigned long long>(ss.turnPixels),
+                                   static_cast<unsigned long long>(ss.turnUs), static_cast<unsigned>(ss.turnUsMax));
+                }
                 ctx.printf("Buffer:   shown at %p, %u bytes\n", static_cast<const void *>(surface.shown()),
                            static_cast<unsigned>(surface.stride() * surface.height()));
                 ctx.printf("Detail:   block interrupt %u cycles at most; DMA on block %u; bridge FIFO %u\n",

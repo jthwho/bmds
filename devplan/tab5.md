@@ -262,6 +262,52 @@ by the PPA; screenshots and VNC turn back on read; and the 4-pixel column rule f
 desktop's rows. Measure first: the pixels each kind of write makes in the scenarios above, and
 how many writes miss the 4-pixel grid either way. Step 6 builds the separate turned buffer now.
 
+**Built (step 6, 2026-11-23):** `Surface::Turn` (90, 180, 270 clockwise): a turned surface is
+drawn into one buffer as seen and scanned from two turned ones; its presents wait for the last
+swap, then the PPA turns this present's tiles and the last one's into the back buffer (runs of
+tiles merged with those of the same columns below, `forEachTileRect()`, which the forward copy
+now shares), and the swap is asked for. Drawing never waits for a swap; `shown()` and `drawn()`
+(screenshots, VNC) read the picture as drawn. `display/rotation` (auto|0|90|180|270; the board's
+`BoardDisplay::rotation` for auto: the Tab5's is 270, the keyboard holding the glass's bottom on
+the left) turns a panel's surface 0, and `Display::timing()` is the desktop's view (1280×720), the
+scan keeping the panel's timing. The PPA is shared now (its instances count, one job on it at a
+time): the desktop's turn and a program's full screen use it together. A program's full screen on
+a turned panel is a turned surface too, its rows scaled up to the screen's as they turn (by 16ths,
+the whole picture each present: the scan can't repeat rows across a turn). `display stats` and the
+counters `surface.turn_jobs`, `_pixels`, `_us`, `_us_max` show the turning.
+
+Measured on the Tab5 (`win` driving the desktop, 2026-11-23), against step 2's estimates:
+
+| Use | Presents/s | PPA jobs a present | Pixels a present | Turning a present |
+|---|---|---|---|---|
+| Idle (the clock changes a minute) | 0 | | | |
+| Pointer moving | 5 | 1.7 | 2.5 k | 0.37 ms |
+| Typing in a terminal | 5 | 1.1 | 26 k | 1.2 ms |
+| A terminal scrolling | 4 | 1.7 | 26 k | 1.6 ms |
+| Dragging a window's outline | 40 | 3.7 | 128 k | 10 ms |
+| Moving a window (redrawn) | 4 | 3.5 | 425 k | 30 ms |
+| The whole screen | | | 922 k | 62-68 ms |
+
+A full-screen program: `surfdemo -F` (320×180 RGB888, 4×) 25 frames a second, none dropped (its
+window, at 2×, 32); the Olimex's full screen is unchanged (60, RGB888 and L8).
+
+**Open: underruns at a full screen's start on the Tab5.** Entering a program's full screen
+underruns the scan once or twice (each resynced at once; `scanout.underruns` counts them, a
+critical rule): while the program's surface is set up (a 2D-DMA fill of 2.7 MB at ~380 MB/s,
+two whole-picture turns) and ~140 ms later (the window manager redrawing, the first frames
+turning). The Tab5's scan reads 240 MB/s in its lines (80 MHz × 3 bytes) against the Olimex's
+166 MB/s at 720p, so less is left; neither alone underruns (window moves, the desktop's start,
+steady full-screen turning are clean), the fill and the PPA together do. Tried: the 2D-DMA's
+writes at half the rate (level 7): 2 underruns in 3 starts, but full screen 25 → 14.5 frames a
+second (the PPA writes through the same master); smaller bursts: no change; its reads regulated
+too: worse, and an interrupt watchdog. Fixed on the way: a restart's drain of the DSI bridge's
+FIFO now waits out the vertical blanking (the ST7121's 264 lines, 2.6 ms; 1 ms restarted the
+frame out of step: `display output off` underran), and a turned surface fills its scan buffers
+black only when a scaled picture leaves bands.
+
+Window defaults: the turned desktop is 1280×720, the Olimex's own size, so nothing assumes more
+room than there is; the panel's real constraint is its size for a finger (tablet mode, §7).
+
 ### 3.6 Input sources other than USB
 
 - The keyboard decoder takes HID usages from anywhere: an `I2cKeyboard`-style source feeds the
@@ -428,10 +474,22 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   200 Hz, 1 kHz or 5 kHz alike (`display backlight HZ PERMILLE`, a test aid), and M5Stack's own
   firmware stops there too; `display/brightness` spans that range (`BoardDisplay::backlightMin`).
   Seen in portrait: the desktop's things are small for a finger: tablet mode's (§7).)
-- [ ] 6. Landscape desktop on the Tab5.
-- [ ] 7. The Tab5 Keyboard.
+- [x] 6. Landscape desktop on the Tab5. (2026-11-23: the desktop at 1280×720 turned 270°, upright
+  with the keyboard; a full screen turned and scaled, 25 frames a second; measured (§3.5). Left
+  open, the user's call: an underrun or two as a full screen starts, step 18.)
+- [x] 7. The Tab5 Keyboard. (2026-11-23: `M5Tab5Keyboard` in normal mode with BMDS's keymap: Aa
+  Shift held, a tap the next key shifted, a double tap Caps Lock; sym the second legends and a Fn
+  layer (F1-F12, Home/End/PgUp/PgDn, Insert); the LEDs Caps Lock (dim: a shift waiting) and sym.
+  Woken by GPIO50's edges only (pulled down: a rising edge is the keyboard plugged in, a failed
+  read its going). The locks are the system's now (`Input::locks()`, listeners), so Caps Lock on
+  either kind of keyboard shows on both. `BoardKeyboard` in the board. Every check passed by hand,
+  plugging it in and out too.)
 - [ ] 8. Recovery on the Tab5; releases, installer and update by board (§3.10), the main
   build's recovery image by board (`BMDS_RECOVERY_BIN`).
+- [ ] 8b. UI scale (`devplan/uiscale.md`, planned 2026-11-23): the display's density sets one scale
+  (`display/scale`, auto ~175 % on the Tab5, 100 % on the Olimex's monitor) that fonts, frames,
+  menus, widgets, icons, the pointer and the terminal go through; programs' numbers kept (§8 of
+  that plan has the user's decisions). Before touch, whose targets build on it.
 - [ ] 9. Touch as a pointer (§5).
 - [ ] 10. `NetDevice` and the shared SDMMC host; Wi-Fi through the C6 (§6).
 - [ ] 11. Power and battery (`devplan/power.md`).
@@ -442,3 +500,5 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
 - [ ] 16. Later: the SC2356 camera, RS-485 as an `io` port, the Tab5X.
 - [ ] 17. After the panel and keyboard work: measure, then maybe draw into the turned buffer
   directly (§3.5, "Later").
+- [ ] 18. The underruns as a full screen starts on the Tab5 (§3.5, "Open"): fills and turns kept
+  apart while it starts, or the panel's refresh a little lower; then `scanout.underruns` stays 0.

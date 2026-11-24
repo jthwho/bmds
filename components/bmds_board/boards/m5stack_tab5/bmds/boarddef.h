@@ -265,6 +265,9 @@ namespace Detail {
                                 // Under ~4 % it gets no darker, at 200 Hz to 5 kHz alike, and M5Stack's
                                 // firmware can't dim further either (devplan/tab5.md step 5).
                                 .backlightMin = 40,
+                                // Landscape, as the keyboard holds it: the glass's bottom on the left
+                                // (90 showed it upside down, step 6).
+                                .rotation = 270,
                         },
                 .usbHost =
                         {
@@ -281,6 +284,15 @@ namespace Detail {
                 .pins = BoardPins,
                 .connectors = BoardConnectors,
                 .jpegCodecs = 1,
+                // The Tab5 Keyboard on the side header, on LP I2C; GPIO50 low while it has events
+                // (and while it is away: the driver's pull-down then holds it low).
+                .keyboard =
+                        {
+                                .chip = BoardKeyboardChip::M5Tab5Keyboard,
+                                .i2c = 2,
+                                .address = 0x6d,
+                                .interrupt = {.gpio = 50, .activeLow = true},
+                        },
         };
 
 } // namespace Detail
