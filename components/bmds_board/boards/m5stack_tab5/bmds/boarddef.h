@@ -302,6 +302,23 @@ namespace Detail {
                                 .address = 0x55,
                                 .interrupt = {.gpio = 23, .activeLow = true},
                         },
+                // The ESP32-C6 (esp-hosted, M5Stack's V1.4.1 slave) on SDMMC slot 1 through the GPIO
+                // matrix, 4-bit at 40 MHz as the vendors run it; EN on GPIO15 (active low).
+                .wifi =
+                        {
+                                .chip = BoardWifiChip::Hosted,
+                                .slot = 1,
+                                .busWidth = 4,
+                                .maxKhz = 40'000,
+                                .clk = 12,
+                                .cmd = 13,
+                                .d0 = 11,
+                                .d1 = 10,
+                                .d2 = 9,
+                                .d3 = 8,
+                                .reset = {.gpio = 15, .activeLow = true},
+                                .power = WifiPower,
+                        },
         };
 
 } // namespace Detail

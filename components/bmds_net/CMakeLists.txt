@@ -60,8 +60,15 @@ set(BMDS_LWIP_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/lwip ${BMDS_LWIP_DIR}/include)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/bmds.cmake)
 
 if(COMMAND idf_component_register)
+        # Wi-Fi through a hosted coprocessor on SDIO (devplan/network.md §38): a board that has one
+        # turns IDF's SDIO calls on (its sdkconfig.defaults); the others carry none of it.
+        set(BMDS_NET_HOSTED_SRCS)
+        if(CONFIG_SD_ENABLE_SDIO_SUPPORT)
+                set(BMDS_NET_HOSTED_SRCS src/hostedlink.cpp src/wificommand.cpp)
+        endif()
         idf_component_register(SRCS ${BMDS_NET_PORTABLE_SRCS}
                                     ${BMDS_LWIP_SRCS}
+                                    ${BMDS_NET_HOSTED_SRCS}
                                     src/ethernetdevice.cpp
                                     src/httptls.cpp
                                     src/netcommand.cpp
@@ -95,7 +102,7 @@ if(COMMAND idf_component_register)
                                INCLUDE_DIRS include
                                PRIV_INCLUDE_DIRS ${BMDS_LWIP_INCLUDES}
                                REQUIRES bmds_core bmds_kernel
-                               PRIV_REQUIRES bmds_bench bmds_board bmds_drivers bmds_fs bmds_io bmds_shell bmds_sysconf esp_driver_gpio esp_driver_gptimer esp_hal_emac esp_hw_support esp_mm
+                               PRIV_REQUIRES bmds_bench bmds_board bmds_drivers bmds_fs bmds_io bmds_shell bmds_sysconf esp_driver_gpio esp_driver_gptimer esp_driver_sdmmc sdmmc esp_hal_emac esp_hw_support esp_mm
                                              mbedtls
                                              hal soc
                                WHOLE_ARCHIVE)

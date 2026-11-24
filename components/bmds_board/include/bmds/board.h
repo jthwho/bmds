@@ -237,6 +237,28 @@ struct BoardTouch {
                 BoardLine      interrupt = {}; ///< Pulsed as it has a report (a GPIO: its edges wake the driver).
 };
 
+/** @brief Wi-Fi coprocessors: their protocols. */
+enum class BoardWifiChip : uint8_t {
+        None,   ///< No Wi-Fi.
+        Hosted, ///< An ESP32-C6 or C5 running Espressif's esp-hosted slave, on SDIO (devplan/network.md §38).
+};
+
+/** @brief A Wi-Fi coprocessor on the SDMMC host's other slot (devplan/tab5.md step 10). */
+struct BoardWifi {
+                BoardWifiChip chip = BoardWifiChip::None; ///< Its protocol.
+                uint8_t       slot = 1;                   ///< SDMMC host slot.
+                uint8_t       busWidth = 4;               ///< Data lines (1 or 4).
+                uint32_t      maxKhz = 40'000;            ///< The bus clock, at most.
+                GpioNum       clk = NoGpio;               ///< CLK GPIO.
+                GpioNum       cmd = NoGpio;               ///< CMD GPIO.
+                GpioNum       d0 = NoGpio;                ///< D0 GPIO.
+                GpioNum       d1 = NoGpio;                ///< D1 GPIO.
+                GpioNum       d2 = NoGpio;                ///< D2 GPIO.
+                GpioNum       d3 = NoGpio;                ///< D3 GPIO.
+                BoardLine     reset = {};                 ///< Its reset (EN; asserted = in reset).
+                BoardLine     power = {};                 ///< Its supply (asserted = powered).
+};
+
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
 struct BoardUsbHost {
                 uint8_t  portCount = 0;  ///< User-facing ports; 0 = no USB host.
@@ -366,6 +388,7 @@ struct Board {
                 uint8_t           jpegCodecs = 0;        ///< JPEG codec blocks (`devplan/images.md` §3c): `jpeg0`...
                 BoardKeyboard              keyboard = {};         ///< A keyboard on a bus (attachable), if any.
                 BoardTouch                 touch = {};            ///< A touch screen, if any.
+                BoardWifi                  wifi = {};             ///< A Wi-Fi coprocessor, if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {

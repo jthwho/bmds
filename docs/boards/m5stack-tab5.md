@@ -131,9 +131,17 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   the vendors). C6 reset (EN) **GPIO15**, active low. **GPIO14** to C6 IO2 **(unconfirmed: likely
   the hosted protocol's data-ready or wake line)**. Power by WLAN_PWR_EN; antenna by 0x43 P0.
 - It runs Espressif's **esp-hosted** slave (UserDemo: host `esp_hosted` 1.4.0 with
-  `esp_wifi_remote` 0.8.5; slave image `ESP32C6-WiFi-SDIO-Interface-V1.4.1` **(unconfirmed on
-  ours)**). Host and slave versions must match. Updated by esp-hosted's slave OTA, or the internal
-  6-pin C6_ISP header (UART, EN, IO9).
+  `esp_wifi_remote` 0.8.5; slave image `ESP32C6-WiFi-SDIO-Interface-V1.4.1`). **Ours answers
+  GetCoprocessorFwVersion with 1.4.1** (`wifi probe`, 2026-11-24). Updated by esp-hosted's slave
+  OTA, or the internal 6-pin C6_ISP header (UART, EN, IO9). BMDS drives it with its own host
+  (`HostedLink`, devplan/network.md §38).
+- **Bring-up, as measured:** 4-bit at 40 MHz (OCR a0ffff00, two functions). Its SDIO hardware
+  answers card init before its firmware runs, and the firmware resets the peripheral as it starts:
+  talked to straight after reset, enabling function 1 then times out (CMD52s answer nothing).
+  BMDS waits 1 s after letting EN go (SDIO up 1045 ms from power on). Its start-up event (private
+  interface, packet type 0x33, event 0x22): chip 0x0d, capabilities 0x0d, raw test off, receive
+  queue 20; no firmware-version tag (1.4.x has none). Then an RPC event, ESPInit (769), and it
+  answers requests: no host capabilities need sending first. Checksums are filled in.
 
 ## Everything else
 

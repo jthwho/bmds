@@ -3341,8 +3341,10 @@ protobuf RPCs of which a station needs about twelve.
   a plain 802.3 frame. Buffers 1536 bytes.
 - **Start:** the slave sends a private event (0x22) of TLVs (capabilities, chip, queue sizes); the
   host answers with its own (host capabilities 0x44, throttle thresholds).
-- **RPCs** on the serial interface: two TLVs (endpoint `"RPCReq"`, replies `"RPCRsp"`, events
-  `"RPCEvt"`; then the body), the body protobuf `Rpc{msg_type, msg_id, uid, payload}`. A station's:
+- **RPCs** on the serial interface: two TLVs (the endpoint's name, then the body; a 16-bit
+  little-endian length each). **The host names its requests `"RPCRsp"`** (esp-hosted's
+  `compose_tlv()`; `"RPCReq"` gets no answer), replies come as `"RPCRsp"`, events `"RPCEvt"`.
+  The body is protobuf `Rpc{msg_type, msg_id, uid, payload}`. A station's:
   WifiInit, SetMode, SetConfig, Start, Connect, Disconnect, ScanStart, ScanGetApRecords,
   StaGetApInfo, GetMacAddress, GetCoprocessorFwVersion; events StaConnected, StaDisconnected,
   ScanDone; later the OTA ones (Begin, Write, End; Activate from 2.x). Encoded by hand (varints
@@ -3373,8 +3375,12 @@ protobuf RPCs of which a station needs about twelve.
 
 ### 38.3 Steps
 
-1. Bring-up: power and reset the C6, slot 1 up, CMD52 reads; the start-up event's TLVs and
+1. [x] Bring-up: power and reset the C6, slot 1 up, CMD52 reads; the start-up event's TLVs and
    GetCoprocessorFwVersion logged (the real firmware's, before the driver is built against it).
+   (2026-11-24: `HostedLink` (power, reset, a 1 s wait for its firmware, slot 1, function 1,
+   frames read and split with their checksums, frames sent against the slave's tokens) and
+   `wifi probe`; ours is 1.4.1. Built only where `CONFIG_SD_ENABLE_SDIO_SUPPORT` is on: the
+   Tab5's defaults; the Olimex board carries none of it.)
 2. The transport: frames both ways, the checksum, throttling, the interrupt.
 3. The RPC client and `wlan0`: scan, connect (WPA2/WPA3), events as the link; DHCP through our stack.
 4. Settings, commands, the late interface; the C6 off while disabled.
