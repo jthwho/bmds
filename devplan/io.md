@@ -1601,3 +1601,32 @@ strip, a second chip, each when asked for.
   driven pad reads right (GPIO16 high, above). Not a fault; a source to stream wants a low
   impedance, or a buffer.
 
+
+### 15.10 The longer logic strip, in the I/O Manager (2026-11-21)
+
+Built in bmds-apps (its `devplan/ioman.md` §6), nothing new in BMDS: the I/O Manager's Logic tab
+draws every pad `io/gpio` watches as a lane of its edges (`BMDS_GPIO_EDGES`), the last minute of
+each kept by the program (BMDS's ring keeps 64 a pad: read ten times a second, ~600 edges a
+second before any are lost, and the tab says how many), live with now at the right or held to
+zoom and pan, recorded whatever is shown. Found on the way, the program's: a canvas drawn with
+`PutPixels` locally cost 100 ms a frame (guiprograms.md's measured 89; the canvas surface is the
+local road), and a GUI loop that drains events before `poll()` never polled while each event's
+work outlasted its timer.
+
+### 15.11 Pads shared by force, put back in any order (2026-11-22)
+
+Found after 15.10: GPIO17, free and no one's, still routed to `LEDC_LS_SIG_OUT0` (output off).
+The tests had `io/pwm0` and `io/adc0` on it together, both `force`: the PWM saved the plain pad,
+the ADC saved it routed to LEDC; the PWM let go first and put back the plain pad under the ADC,
+then the ADC put back the LEDC route. Each owner putting back what it found (§10.1) is right only
+in the reverse order of the saves, and nothing kept owners to that.
+
+Now `IoChipOps` keeps every pad's saves in order (`IoPadLayers`, 64 in PSRAM, made by
+`Io::init()`; host-tested). A save let go from the top is written back as before; one from under
+a later save writes nothing (the later owner has the pad) and hands what it found up to the save
+above, so the last owner out puts back the pad as it was before the first. Every owner (GPIO
+lines, `io/gpio`, the ports) goes through `savePad`/`restorePad` already, so none changed; the
+restart hooks, run in any order, end the same way. Past 64 saves at once a save isn't kept and is
+put back as its own copy says (the old way).
+
+Left of step 8: a second chip, when asked for.

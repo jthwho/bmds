@@ -51,6 +51,7 @@ namespace Io {
                 }
                 IoRegistry *r = theRegistry.create(chip);
                 if (r == nullptr) return Error::NoMem;
+                if (const Error err = IoChipOps::init(); err.isError()) return err;
                 // Watchers of lines told of every claim and release (devplan/io.md §12.3).
                 r->setChangeHook([](void *) { GpioChip::linesChanged(); }, nullptr);
                 for (const BoardPin &p : board().pins) {

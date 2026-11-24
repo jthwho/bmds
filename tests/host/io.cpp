@@ -14,6 +14,7 @@
 #include <cstring>
 #include <bmds/iochip.h>
 #include <bmds/iopad.h>
+#include <bmds/iopadlayers.h>
 #include <bmds/iopin.h>
 #include <bmds/ioregistry.h>
 #include <bmds/ioline.h>
@@ -1245,4 +1246,70 @@ TEST_CASE("IoAdcSetup: io/adc0's value") {
                 REQUIRE(y.parse(chip, "pins=20,16:12 atten=6", why).isOk());
                 CHECK_FALSE(x == y);
         }
+}
+
+// ---- IoPadLayers: owners sharing a pad (force) put back in any order
+
+namespace {
+
+        using Layers = bmds::IoPadLayers<int, 4>;
+
+        // Lets go of @p layer on @p pad; the pad's value afterwards (unchanged if not written).
+        int letGo(Layers &l, uint8_t pad, uint32_t layer, int saved, int now) {
+                int back = saved;
+                return l.pop(pad, layer, back) ? back : now;
+        }
+
+} // namespace
+
+TEST_CASE("IoPadLayers: in reverse order, each owner's save is written back") {
+        Layers         l;
+        int            pad = 0;               // the pad's registers: 0 plain
+        const uint32_t pwm = l.push(17, pad); // saves 0
+        pad = 1;                              // routed to LEDC
+        const uint32_t adc = l.push(17, pad); // saves 1
+        pad = 2;                              // analog
+        CHECK(l.depth(17) == 2);
+        pad = letGo(l, 17, adc, 1, pad);
+        CHECK(pad == 1); // the PWM's again
+        pad = letGo(l, 17, pwm, 0, pad);
+        CHECK(pad == 0);
+        CHECK(l.depth(17) == 0);
+}
+
+TEST_CASE("IoPadLayers: the first owner going first leaves the pad, the last puts back the first's") {
+        Layers         l;
+        int            pad = 0;
+        const uint32_t pwm = l.push(17, pad);
+        pad = 1;
+        const uint32_t adc = l.push(17, pad);
+        pad = 2;
+        pad = letGo(l, 17, pwm, 0, pad);
+        CHECK(pad == 2); // the ADC still has it
+        pad = letGo(l, 17, adc, 1, pad);
+        CHECK(pad == 0); // not the LEDC route the ADC found
+        CHECK(l.depth(17) == 0);
+}
+
+TEST_CASE("IoPadLayers: three deep, the middle one first; pads apart; full") {
+        Layers         l;
+        const uint32_t a = l.push(5, 10);
+        const uint32_t b = l.push(5, 11);
+        const uint32_t other = l.push(6, 50);
+        const uint32_t c = l.push(5, 12);
+        int            pad = 13;
+        pad = letGo(l, 5, b, 11, pad);
+        CHECK(pad == 13);
+        pad = letGo(l, 5, c, 12, pad);
+        CHECK(pad == 11); // c goes back to what b found
+        pad = letGo(l, 5, a, 10, pad);
+        CHECK(pad == 10);
+        CHECK(l.depth(6) == 1);
+        // Full: a save not kept is put back as its own copy says.
+        CHECK(l.push(7, 1) != Layers::NoLayer);
+        CHECK(l.push(7, 2) != Layers::NoLayer);
+        CHECK(l.push(7, 3) != Layers::NoLayer);
+        CHECK(l.push(7, 4) == Layers::NoLayer);
+        CHECK(letGo(l, 7, Layers::NoLayer, 4, 9) == 4);
+        CHECK(letGo(l, 6, other, 50, 9) == 50);
 }

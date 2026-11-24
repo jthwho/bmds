@@ -350,7 +350,9 @@ Plan: [`input.md`](input.md).
   fixed for the new driver's ring (A/B against the old ESP-IDF, §15.9). The I/O Manager's Ports
   tab has a tool for every port (bmds-apps' `ioman.md` §5: PWM, counters, the ADC, the RMT's and
   PARLIO's waveforms); on the way, three ADC stream faults fixed and a PARLIO clock too slow for
-  its divider refused instead of asserting (§15.9). Next: a longer logic strip, a second chip.
+  its divider refused instead of asserting (§15.9). The longer logic strip (§15.10): ioman's Logic
+  tab, the watched pads' edges as lanes, a minute kept, live or held. Pads shared by `force` put
+  back in any order (§15.11: each pad's saves kept in order). Next: a second chip, when asked for.
 
 ## Phase 6 — Graphics
 

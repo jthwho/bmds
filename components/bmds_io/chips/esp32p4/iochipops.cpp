@@ -17,6 +17,10 @@
 #include <soc/lp_iomux_struct.h>
 #include <soc/soc_caps.h>
 
+#include <bmds/iopadlayers.h>
+#include <bmds/psramobject.h>
+#include <bmds/spinlock.h>
+
 #include "iochipops.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -75,9 +79,46 @@ namespace IoChipOps {
                         return;
                 }
 
+                // Every pad's saves in order (owners sharing one by `force` go in any order):
+                // more than the pads, for the pads several owners share.
+                using Layers = IoPadLayers<Saved, 64>;
+                constinit PsramObject<Layers> layers;
+                constinit SpinLock            layersLock; // the layers and the pads' registers with them
+
+                void writePad(unsigned pad, const Saved &saved) {
+                        // The latch before the driver, the driver before the signal, the domain
+                        // last: the pad never drives what it didn't.
+                        gpio_ll_set_level(&GPIO, pad, saved.latch);
+                        GPIO.pin[pad].val = saved.pin;
+                        IO_MUX.gpio[pad].val = saved.ioMux;
+                        if (saved.enabled)
+                                gpio_ll_output_enable(&GPIO, pad);
+                        else
+                                gpio_ll_output_disable(&GPIO, pad);
+                        GPIO.func_out_sel_cfg[pad].val = saved.outSel;
+                        if (saved.usbPad >= 0) setUsbPadEnabled(pad, saved.usbPad != 0);
+                        if (lpReachable(pad)) LP_IOMUX.pad[pad].mux_sel = saved.lpIo;
+                        // A peripheral still reading it through the matrix (a monitor: another
+                        // owner's receiver on a pad this one drove) keeps its input: the saved word
+                        // may have it off.
+                        constexpr unsigned Signals = sizeof(GPIO.func_in_sel_cfg) / sizeof(GPIO.func_in_sel_cfg[0]);
+                        for (unsigned signal = 0; signal < Signals; ++signal)
+                                if (gpio_ll_get_in_signal_connected_io(&GPIO, signal) == int(pad)) {
+                                        gpio_ll_input_enable(&GPIO, pad);
+                                        break;
+                                }
+                        return;
+                }
+
         } // namespace
 
+        Error init() {
+                if (layers.isCreated()) return Error::Ok;
+                return layers.create() != nullptr ? Error::Ok : Error::NoMem;
+        }
+
         void savePad(unsigned pad, Saved &out) {
+                SpinLock::Locker lock(layersLock);
                 out.ioMux = IO_MUX.gpio[pad].val;
                 out.outSel = GPIO.func_out_sel_cfg[pad].val;
                 out.pin = GPIO.pin[pad].val;
@@ -86,30 +127,16 @@ namespace IoChipOps {
                 out.latch = ((pad < 32 ? GPIO.out.val : GPIO.out1.val) & bit) != 0;
                 out.lpIo = lpReachable(pad) && LP_IOMUX.pad[pad].mux_sel != 0;
                 out.usbPad = usbPadEnabled(pad);
+                out.layer = layers.isCreated() ? layers->push(uint8_t(pad), out) : Layers::NoLayer;
                 return;
         }
 
         void restorePad(unsigned pad, const Saved &saved) {
-                // The latch before the driver, the driver before the signal, the domain last: the
-                // pad never drives what it didn't.
-                gpio_ll_set_level(&GPIO, pad, saved.latch);
-                GPIO.pin[pad].val = saved.pin;
-                IO_MUX.gpio[pad].val = saved.ioMux;
-                if (saved.enabled)
-                        gpio_ll_output_enable(&GPIO, pad);
-                else
-                        gpio_ll_output_disable(&GPIO, pad);
-                GPIO.func_out_sel_cfg[pad].val = saved.outSel;
-                if (saved.usbPad >= 0) setUsbPadEnabled(pad, saved.usbPad != 0);
-                if (lpReachable(pad)) LP_IOMUX.pad[pad].mux_sel = saved.lpIo;
-                // A peripheral still reading it through the matrix (a monitor: another owner's
-                // receiver on a pad this one drove) keeps its input: the saved word may have it off.
-                constexpr unsigned Signals = sizeof(GPIO.func_in_sel_cfg) / sizeof(GPIO.func_in_sel_cfg[0]);
-                for (unsigned signal = 0; signal < Signals; ++signal)
-                        if (gpio_ll_get_in_signal_connected_io(&GPIO, signal) == int(pad)) {
-                                gpio_ll_input_enable(&GPIO, pad);
-                                break;
-                        }
+                SpinLock::Locker lock(layersLock);
+                Saved            back = saved;
+                if (layers.isCreated() && !layers->pop(uint8_t(pad), saved.layer, back))
+                        return; // a later save's owner has the pad
+                writePad(pad, back);
                 return;
         }
 

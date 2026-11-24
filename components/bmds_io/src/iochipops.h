@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/error.h>
 #include <bmds/iopad.h>
 #include <bmds/iosetup.h>
 
@@ -48,12 +49,27 @@ namespace IoChipOps {
                         bool     latch = false;
                         bool     lpIo = false;
                         int8_t   usbPad = -1; // a USB PHY's pad enable bit, or -1 (not a USB pad)
+                        uint32_t layer = 0;   // its place among the pad's saves (IoPadLayers)
         };
 
-        /** @brief Saves pad @p pad's registers. @nonblocking */
+        /**
+         * @brief The saves' layers made (Io::init()): before, a save is put back as its own
+         *        copy says. @return `NoMem` without.
+         */
+        Error init();
+
+        /**
+         * @brief Saves pad @p pad's registers, the new top of its saves (another owner may hold
+         *        it too, by `force`). Thread-safe. @nonblocking
+         */
         void savePad(unsigned pad, Saved &out);
 
-        /** @brief Writes pad @p pad's registers back as @p saved has them. @nonblocking */
+        /**
+         * @brief Lets go of @p saved: the pad's registers written back as they were before it
+         *        if it is the pad's latest save; else nothing written (a later owner has the
+         *        pad) and that later save now goes back to what this one would have
+         *        (`IoPadLayers`). Thread-safe. @nonblocking
+         */
         void restorePad(unsigned pad, const Saved &saved);
 
         /**
