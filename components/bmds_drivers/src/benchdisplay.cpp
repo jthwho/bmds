@@ -472,6 +472,147 @@ namespace {
                 return err;
         }
 
+        // ---- Turning the screen a quarter (devplan/tab5.md §3.5) ----
+
+        // A landscape desktop (1280×720) on a portrait panel (720×1280): what turning the changes
+        // costs, the PPA's scaler against the CPU, with a PSRAM copy of the bytes as the ceiling.
+        constexpr uint16_t LandW = 1280, LandH = 720; // the desktop; the panel is LandH × LandW
+
+        // A quarter turn clockwise of @p b (of a picture @p srcW wide) to (@p dx, @p dy) of one
+        // @p dstW wide: source (x, y) of the block lands at (dx + h - 1 - y, dy + x). In 16×16
+        // tiles, so each destination line is written 16 times in a row while it is in the cache.
+        void rotateCwCpu(const uint8_t *src, uint16_t srcW, const Rect &b, uint8_t *dst, uint16_t dstW, uint16_t dx,
+                         uint16_t dy) {
+                constexpr uint16_t T = 16;
+                const size_t       dstStride = size_t(dstW) * 3;
+                for (uint16_t ty = 0; ty < b.height; ty += T) {
+                        const uint16_t th = b.height - ty < T ? b.height - ty : T;
+                        for (uint16_t tx = 0; tx < b.width; tx += T) {
+                                const uint16_t tw = b.width - tx < T ? b.width - tx : T;
+                                for (uint16_t y = ty; y < ty + th; ++y) {
+                                        const uint8_t *in = src + (size_t(b.y + y) * srcW + b.x + tx) * 3;
+                                        uint8_t *out = dst + (size_t(dy + tx) * dstW + dx + (b.height - 1 - y)) * 3;
+                                        for (uint16_t x = 0; x < tw; ++x) {
+                                                out[0] = in[0];
+                                                out[1] = in[1];
+                                                out[2] = in[2];
+                                                in += 3;
+                                                out += dstStride;
+                                        }
+                                }
+                        }
+                }
+                return;
+        }
+
+        // Pixels of @p b (in @p src, @p srcW wide) not where a turn put them in @p dst (@p dstW
+        // wide, at @p dx, @p dy): clockwise (cw) or counter-clockwise.
+        uint32_t turnMismatches(const uint8_t *src, uint16_t srcW, const Rect &b, const uint8_t *dst, uint16_t dstW,
+                                uint16_t dx, uint16_t dy, bool cw) {
+                uint32_t bad = 0;
+                for (uint16_t y = 0; y < b.height; ++y) {
+                        for (uint16_t x = 0; x < b.width; ++x) {
+                                const uint8_t *in = src + (size_t(b.y + y) * srcW + b.x + x) * 3;
+                                const uint16_t ox = cw ? uint16_t(dx + b.height - 1 - y) : uint16_t(dx + y);
+                                const uint16_t oy = cw ? uint16_t(dy + x) : uint16_t(dy + b.width - 1 - x);
+                                const uint8_t *out = dst + (size_t(oy) * dstW + ox) * 3;
+                                if (std::memcmp(in, out, 3) != 0) ++bad;
+                        }
+                }
+                return bad;
+        }
+
+        Error runRotate(BenchContext &ctx) {
+                Pictures p;
+                Ppa      ppa;
+                Error    err = p.allocate();
+                if (err.isOk()) err = ppa.start();
+                if (err.isError()) return err;
+                fillRandom(p.src, p.srcBytes);
+                const Ppa::Picture land{p.src, LandW, LandH, Ppa::Format::Rgb888};
+                const Ppa::Picture port{p.out, LandH, LandW, Ppa::Format::Rgb888};
+                const auto         wait = [&] {
+                        return ppa.wait(JobTimeoutMs);
+                };
+
+                // Which way the scaler's quarter turns go, and that they are exact (a block that
+                // isn't square, at an offset either side).
+                const Rect check{100, 50, 256, 200};
+                for (const Ppa::Rotation r : {Ppa::Rotation::Cw90, Ppa::Rotation::Ccw90}) {
+                        std::memset(p.out, 0, p.outBytes);
+                        writeBack(p.out, p.outBytes);
+                        err = ppa.transform(land, check, port, 30, 40, 16, 16, r, JobTimeoutMs);
+                        if (err.isOk()) err = wait();
+                        if (err.isError()) return err;
+                        invalidate(p.out, p.outBytes);
+                        const bool     cw = r == Ppa::Rotation::Cw90;
+                        const uint32_t asNamed = turnMismatches(p.src, LandW, check, p.out, LandH, 30, 40, cw);
+                        const uint32_t reversed = turnMismatches(p.src, LandW, check, p.out, LandH, 30, 40, !cw);
+                        ctx.note("PPA %s: %u of %u pixels wrong as named, %u the other way", cw ? "Cw90" : "Ccw90",
+                                 unsigned(asNamed), unsigned(check.width) * check.height, unsigned(reversed));
+                        ctx.report(cw ? "ppa_cw90_wrong_pixels" : "ppa_ccw90_wrong_pixels", "px", BenchBetter::Lower,
+                                   double(asNamed));
+                }
+
+                struct Case {
+                                const char *metric;
+                                uint16_t    w, h;
+                };
+                // The whole screen; a window; squares; a run of tiles across the screen (a text
+                // line); one tile (32×16, the surface's damage unit).
+                const Case cases[] = {
+                        {"1280x720", 1280, 720}, {"640x480", 640, 480}, {"256x256", 256, 256},
+                        {"64x64", 64, 64},       {"1280x16", 1280, 16}, {"32x16", 32, 16},
+                };
+                char metric[48];
+                for (const Case &c : cases) {
+                        const Rect b{0, 0, c.w, c.h};
+                        std::snprintf(metric, sizeof(metric), "ppa_cw90_%s", c.metric);
+                        err = timeJob(
+                                ctx, metric,
+                                [&] {
+                                        return ppa.transform(land, b, port, 0, 0, 16, 16, Ppa::Rotation::Cw90,
+                                                             JobTimeoutMs);
+                                },
+                                wait);
+                        if (err.isError()) return err;
+                }
+                // The same with no turn (the scaler copying at 1×), for the turn's own cost.
+                err = timeJob(
+                        ctx, "ppa_copy_640x480",
+                        [&] { return ppa.scale(land, Rect{0, 0, 640, 480}, land, 640, 240, 16, 16, JobTimeoutMs); },
+                        wait);
+                if (err.isError()) return err;
+
+                // The CPU: a turn, written back for the scan's DMA to read.
+                for (const Case &c : cases) {
+                        const Rect b{0, 0, c.w, c.h};
+                        std::snprintf(metric, sizeof(metric), "cpu_cw90_%s", c.metric);
+                        err = ctx.measure(metric, "us", BenchBetter::Lower, [&](double &out) {
+                                Stopwatch watch;
+                                rotateCwCpu(p.src, LandW, b, p.out, LandH, 0, 0);
+                                writeBack(p.out, size_t(c.w) * LandH * 3);
+                                out = double(watch.elapsedUs());
+                                return Error(Error::Ok);
+                        });
+                        if (err.isError()) return err;
+                }
+                std::memset(p.out, 0, p.outBytes);
+                rotateCwCpu(p.src, LandW, check, p.out, LandH, 30, 40);
+                ctx.report("cpu_cw90_wrong_pixels", "px", BenchBetter::Lower,
+                           double(turnMismatches(p.src, LandW, check, p.out, LandH, 30, 40, true)));
+
+                // The ceiling: the screen's bytes copied PSRAM to PSRAM by the CPU, written back.
+                err = ctx.measure("cpu_memcpy_1280x720", "us", BenchBetter::Lower, [&](double &out) {
+                        Stopwatch watch;
+                        std::memcpy(p.out, p.src, p.outBytes);
+                        writeBack(p.out, p.outBytes);
+                        out = double(watch.elapsedUs());
+                        return Error(Error::Ok);
+                });
+                return err;
+        }
+
         // ---- Surface 0, while nothing else has it ----
 
         // Display 0's surface, if it shows and nobody (the desktop) has it.
@@ -823,6 +964,8 @@ BMDS_BENCH_WITH(displayBlitCost, "display.blitcost", runBlitCost, BenchQuick, Pp
                 "A surface's startBlit of 8-row strips, and a cache write-back (us each)")
 BMDS_BENCH(displayFillCost, "display.fillcost", runFillCost, BenchQuick,
            "A 1280x692 area of an off-screen surface filled: batched, tiled, and raw from PSRAM or internal RAM (us)")
+BMDS_BENCH_WITH(displayRotate, "display.rotate", runRotate, BenchQuick, PpaParams,
+                "A landscape screen's changes turned onto a portrait panel: the PPA against the CPU (us)")
 BMDS_BENCH(displayDraw, "display.draw", runDraw, BenchScreen,
            "The test picture drawn and presented on surface 0 (before the desktop starts)")
 BMDS_BENCH_WITH(displayFill, "display.fill", runFill, BenchScreen, PresentParams,

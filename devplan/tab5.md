@@ -284,6 +284,60 @@ so the scan can't rotate.
 - `display/rotation` (0, 90, 180, 270) in sysconf; touch coordinates go through the same
   transform. Portrait use waits for §8's decision.
 
+**Measured (step 2, 2026-11-23, the Olimex board, its 720p desktop scanning):**
+
+`bench run display.rotate` (results in `bench-results/e8f60ae2e222/`), RGB888, a 1280×720
+landscape picture turned into a 720×1280 one, PSRAM to PSRAM, medians of 20:
+
+| Block | PPA (SRM, 90°) | CPU (C, 16×16 tiles, written back) |
+|---|---|---|
+| 1280×720 (the screen) | 62.3 ms | 176.5 ms |
+| 640×480 (a window) | 20.7 ms (unturned copy: 20.7) | 40.7 ms |
+| 256×256 | 4.5 ms | 6.8 ms |
+| 1280×16 (a run of tiles) | 1.5 ms | 3.9 ms |
+| 64×64 | 0.31 ms | 0.26 ms |
+| 32×16 (one tile) | 0.075 ms | 0.046 ms |
+
+The PPA turns at its copy rate, 14.8 Mpixel/s, exactly (every pixel checked); a job costs ~40
+µs of its own. A CPU `memcpy` of the screen's bytes is 52 ms: the ceiling any CPU turn (PIE
+included) could reach, a fifth better than the PPA while taking a core, so PIE isn't pursued.
+
+How much the desktop changes (new counters `surface.damage_tiles`, `_tiles_max`, `_runs`:
+32×16 tiles each present changes, and their runs along tile rows), driven with `win`:
+
+| Use | Presents/s | Tiles a present | Runs a present | Pixels a present | PPA a present |
+|---|---|---|---|---|---|
+| Idle (the clock) | 1 | 6 | 4 | 3 k | ~0.4 ms |
+| Pointer moving | 13 | 3.5 | 2.4 | 1.8 k | ~0.2 ms |
+| Typing in a terminal | 9 | 46 | 2 | 23 k | ~1.7 ms |
+| A terminal scrolling | 2 | 82 | 4 | 42 k | ~3 ms |
+| Dragging a window's outline | 37 | 187 | 62 | 96 k | ~9 ms |
+| Moving a window (redrawn) | 2 | 929 | 29 | 475 k | ~33 ms |
+| The whole screen | | 1800 | 45 | 922 k | 62 ms |
+
+**Chosen:** the PPA, turning only what changed, in the present path. The desktop draws into one
+landscape 1280×720 buffer; each present turns its changed tiles, and the last present's (as the
+surface's forward copy does now), into the back one of two portrait scan buffers, which swap at a
+frame's start as today (8.3 MB of PSRAM against 5.5 MB). The CPU is free while the PPA turns. Runs
+of tiles stacked with the same columns are merged into one job first (an outline drag's 62 runs
+are two tall strips and two rows): the jobs' fixed cost is most of a drag's. Everything that reads
+the desktop (screenshots, VNC) keeps reading the landscape buffer.
+
+Costs this leaves: a whole-screen redraw shows ~4 frames later (62 ms), and a full-screen
+program's frame can't be turned at 60 Hz this way (at most ~16 a second at 1280×720). Step 6
+looks at the full-screen presenter turning while it scales (the SRM does both in one pass, ~30
+Mpixel/s written when scaling up), or programs drawing portrait frames themselves.
+
+**Later (decided with the user 2026-11-23): drawing into the turned buffer directly.** Once the
+panel and keyboard work, the surface itself may take an orientation: its API kept in the
+desktop's coordinates, mapped onto the portrait buffer. Fills and copies (scrolls, window moves,
+the double buffer's forward copies) then cost nothing extra; the painter's strip pieces (text,
+icons) need turned pixels (the PPA per piece, or rendered transposed into the strip); the
+`patch()` writers need turned variants; programs' windows and full-screen frames are still turned
+by the PPA; screenshots and VNC turn back on read; and the 4-pixel column rule falls on the
+desktop's rows. Measure first: the pixels each kind of write makes in the scenarios above, and
+how many writes miss the 4-pixel grid either way. Step 6 builds the separate turned buffer now.
+
 ### 3.6 Input sources other than USB
 
 - The keyboard decoder takes HID usages from anywhere: an `I2cKeyboard`-style source feeds the
@@ -428,7 +482,9 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   (2026-11-23: display, desktop on HDMI, audio, USB, SD card, Ethernet and `update` as before; a
   fresh configuration identical; host tests pass). The DSI command path, panels and backlight
   went to step 5, the expanders in `io` to step 3.
-- [ ] 2. Rotation measured and chosen (§3.5).
+- [x] 2. Rotation measured and chosen (§3.5; 2026-11-23): the PPA, turning only the changes, in
+  the present path. `Ppa::transform()` turns blocks; the SRM's DIG-734 workaround; the
+  `display.rotate` benchmark; the surface's damage counters.
 - [ ] 3. Tab5 board definition, hardware document; its sdkconfig.defaults; expander lines in `io`.
 - [ ] 4. Tab5 boots to the serial shell with its SD card; §2.6 checked.
 - [ ] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
@@ -444,3 +500,5 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
 - [ ] 14. IMU (BMI270): orientation, a sensor device for programs, wake on motion.
 - [ ] 15. Tablet support (`devplan/tablet.md`).
 - [ ] 16. Later: the SC2356 camera, RS-485 as an `io` port, the Tab5X.
+- [ ] 17. After the panel and keyboard work: measure, then maybe draw into the turned buffer
+  directly (§3.5, "Later").

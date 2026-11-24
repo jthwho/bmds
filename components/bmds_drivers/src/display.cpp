@@ -105,6 +105,9 @@ namespace {
                 StatWaitUs,
                 StatWaitUsMax,
                 StatSwitches,
+                StatDamageTiles,
+                StatDamageTilesMax,
+                StatDamageRuns,
                 StatCount
         };
 
@@ -201,6 +204,21 @@ namespace {
                  {},
                  "",
                  "Pictures switched to (a full screen, back to the desktop): the link rebuilt for each"},
+                {"surface.damage_tiles",
+                 Unit::Count,
+                 Kind::Total,
+                 0,
+                 {},
+                 "",
+                 "Tiles (32x16) presents changed, the pointer's included"},
+                {"surface.damage_tiles_max", Unit::Count, Kind::Peak, 0, {}, "", "The most tiles one present changed"},
+                {"surface.damage_runs",
+                 Unit::Count,
+                 Kind::Total,
+                 0,
+                 {},
+                 "",
+                 "Runs of changed tiles along their rows (the pieces a copy of the changes takes)"},
         };
         static_assert(sizeof(DisplayStats) / sizeof(DisplayStats[0]) == StatCount);
 
@@ -283,6 +301,9 @@ void Display::readStats(void *arg, Span<int64_t> v) {
         v[StatForwardUsMax] = f.forwardUsMax;
         v[StatWaitUs] = int64_t(f.waitUs);
         v[StatWaitUsMax] = f.waitUsMax;
+        v[StatDamageTiles] = int64_t(f.damageTiles);
+        v[StatDamageTilesMax] = f.damageTilesMax;
+        v[StatDamageRuns] = int64_t(f.damageRuns);
         return;
 }
 

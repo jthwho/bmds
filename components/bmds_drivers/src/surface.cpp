@@ -1115,8 +1115,23 @@ Result<uint32_t> Surface::present(unsigned int timeoutMs) {
         if (hook != nullptr)
                 hook(presentHookArg.load(std::memory_order_acquire), *this, _damage, _pointerDamage, _frameCopies,
                      _frameCopyCount, _tileWords, _tileRows);
-        // The other buffer gets the pointer's tiles and the copies' too.
-        for (size_t i = 0; i < words; ++i) _forward[i] = _damage[i] | _pointerDamage[i] | _copyDamage[i];
+        // The other buffer gets the pointer's tiles and the copies' too. Counted as they go: the
+        // tiles a present changes and their runs along each row, what a copy of the changes (a
+        // turned screen's, devplan/tab5.md §3.5) would move and in how many pieces.
+        uint32_t tiles = 0, runs = 0;
+        for (size_t r = 0, i = 0; r < _tileRows; ++r) {
+                uint32_t carry = 0; // the row's last tile so far (bit 0 is a word's leftmost)
+                for (size_t w = 0; w < _tileWords; ++w, ++i) {
+                        const uint32_t v = _damage[i] | _pointerDamage[i] | _copyDamage[i];
+                        _forward[i] = v;
+                        tiles += uint32_t(__builtin_popcount(v));
+                        runs += uint32_t(__builtin_popcount(v & ~((v << 1) | carry)));
+                        carry = v >> 31;
+                }
+        }
+        _stats.damageTiles += tiles;
+        _stats.damageRuns += runs;
+        if (tiles > _stats.damageTilesMax) _stats.damageTilesMax = tiles;
         std::memset(_damage, 0, words * sizeof(uint32_t));
         std::memset(_pointerDamage, 0, words * sizeof(uint32_t));
         std::memset(_copyDamage, 0, words * sizeof(uint32_t));

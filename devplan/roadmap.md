@@ -761,7 +761,8 @@ Plan: [`input.md`](input.md).
   in landscape and the Tab5 Keyboard, touch as a pointer, Wi-Fi through the ESP32-C6
   (esp-hosted on SDIO), power and battery, audio, and first-class tablet support. Done: step 1
   (2026-11-23: boards chosen by `BMDS_BOARD` with their own sdkconfig.defaults, `docs/boards/`,
-  `BoardLine` and IO expanders, numbered I²C buses with LP I²C, `DisplayLink`).
+  `BoardLine` and IO expanders, numbered I²C buses with LP I²C, `DisplayLink`); step 2
+  (2026-11-23: rotation measured, the PPA chosen: changes turned in the present path).
 
 ## Phase 8 — Self-Hosting
 

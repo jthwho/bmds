@@ -68,6 +68,9 @@ class Surface {
                                 uint32_t forwardUsMax = 0;
                                 uint64_t waitUs = 0; ///< Drawing waiting for a pending swap.
                                 uint32_t waitUsMax = 0;
+                                uint64_t damageTiles = 0;    ///< Tiles changed, summed over presents (double buffered).
+                                uint32_t damageTilesMax = 0; ///< The most one present changed.
+                                uint64_t damageRuns = 0;     ///< Runs of changed tiles along a tile row, summed.
                 };
 
                 /**

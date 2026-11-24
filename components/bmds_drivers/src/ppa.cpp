@@ -96,11 +96,54 @@ struct Ppa::Hardware {
                 ppa_srm_color_mode_t srmOut = PPA_SRM_COLOR_MODE_RGB888;
                 uint16_t             scaleX16 = 16;
                 uint16_t             scaleY16 = 16;
+                uint16_t             blockW = 0; // the source block, for the macro-block workaround
+                uint16_t             blockH = 0;
+                Ppa::Rotation        rotation = Ppa::Rotation::None;
                 Job                  kind = Job::Scale;
                 bool                 clock = false;
 };
 
 struct PpaIsr {
+                static ppa_srm_rotation_angle_t angle(Ppa::Rotation r) {
+                        switch (r) {
+                                case Ppa::Rotation::Ccw90: return PPA_SRM_ROTATION_ANGLE_90;
+                                case Ppa::Rotation::Half: return PPA_SRM_ROTATION_ANGLE_180;
+                                case Ppa::Rotation::Cw90: return PPA_SRM_ROTATION_ANGLE_270;
+                                default: return PPA_SRM_ROTATION_ANGLE_0;
+                        }
+                }
+
+                // ESP-IDF's workaround for the SRM's DIG-734 (its ppa_srm.c): a last piece of a block
+                // smaller than the 2D-DMA's FIFO can go uncounted, and the job never ends. Taking
+                // the macro blocks out of order leaves no such piece. As IDF works it out, for
+                // 16×16 macro blocks (before chip revision 3) or 32×32.
+                static bool bypassMacroBlockOrder(const Ppa::Hardware &hw) {
+                        const bool turned = hw.rotation == Ppa::Rotation::Ccw90 || hw.rotation == Ppa::Rotation::Cw90;
+                        const uint32_t inW = turned ? hw.blockH : hw.blockW;
+                        const uint32_t inH = turned ? hw.blockW : hw.blockH;
+                        const uint32_t sx = turned ? hw.scaleY16 : hw.scaleX16; // in 16ths
+                        const uint32_t sy = turned ? hw.scaleX16 : hw.scaleY16;
+                        const uint32_t wOut = inW * sx / 16;
+                        const bool     wide =
+                                hw.srmOut == PPA_SRM_COLOR_MODE_ARGB8888 || hw.srmOut == PPA_SRM_COLOR_MODE_RGB888;
+                        const uint32_t wDivisor = wide ? 32 : 64;
+                        uint32_t       wLeft = wOut % wDivisor;
+                        if (wLeft == 0) wLeft = wDivisor;
+                        const uint32_t mb = ppa_ll_srm_get_mb_size(&PPA) == PPA_LL_SRM_MB_SIZE_16_16 ? 16 : 32;
+                        uint32_t       hInLeft = inH % mb;
+                        if (hInLeft == 0) hInLeft = mb;
+                        const uint32_t hLeft = hInLeft * sy / 16;
+                        uint32_t       bits = 8; // the output pixel's bits
+                        switch (hw.srmOut) {
+                                case PPA_SRM_COLOR_MODE_ARGB8888: bits = 32; break;
+                                case PPA_SRM_COLOR_MODE_RGB888: bits = 24; break;
+                                case PPA_SRM_COLOR_MODE_RGB565: bits = 16; break;
+                                default: break;
+                        }
+                        constexpr uint32_t FifoBits = 12 * 128;
+                        return (wOut > wDivisor || inH > mb) && wLeft * hLeft * bits < FifoBits;
+                }
+
                 static void sync(Ppa::Hardware &hw, dma2d_descriptor_t *d) {
                         (void)esp_cache_msync(d, hw.descriptorBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
                         return;
@@ -178,11 +221,12 @@ struct PpaIsr {
                                 ppa_ll_srm_enable_rx_rgb_swap(dev, false);
                                 ppa_ll_srm_configure_rx_alpha(dev, PPA_ALPHA_NO_CHANGE, 0);
                                 ppa_ll_srm_set_tx_color_mode(dev, hw.srmOut);
-                                ppa_ll_srm_set_rotation_angle(dev, PPA_SRM_ROTATION_ANGLE_0);
+                                ppa_ll_srm_set_rotation_angle(dev, angle(hw.rotation));
                                 ppa_ll_srm_set_scaling_x(dev, hw.scaleX16 >> 4, hw.scaleX16 & 15);
                                 ppa_ll_srm_set_scaling_y(dev, hw.scaleY16 >> 4, hw.scaleY16 & 15);
                                 ppa_ll_srm_enable_mirror_x(dev, false);
                                 ppa_ll_srm_enable_mirror_y(dev, false);
+                                ppa_ll_srm_bypass_mb_order(dev, bypassMacroBlockOrder(hw));
                                 ppa_ll_srm_start(dev);
                         } else {
                                 dev->blend_color_mode.blend0_rx_cm = BlendRxL8;
@@ -294,13 +338,20 @@ void Ppa::setPalette(const uint32_t *rgb, size_t first, size_t count) {
 
 Error Ppa::scale(const Picture &from, const Rect &block, const Picture &to, uint16_t toX, uint16_t toY,
                  uint16_t scaleX16, uint16_t scaleY16, unsigned int timeoutMs) {
+        return transform(from, block, to, toX, toY, scaleX16, scaleY16, Rotation::None, timeoutMs);
+}
+
+Error Ppa::transform(const Picture &from, const Rect &block, const Picture &to, uint16_t toX, uint16_t toY,
+                     uint16_t scaleX16, uint16_t scaleY16, Rotation rotation, unsigned int timeoutMs) {
         if (_hw == nullptr) return Error::InvalidState;
         Hardware            &hw = *_hw;
         ppa_srm_color_mode_t in = PPA_SRM_COLOR_MODE_RGB888, out = PPA_SRM_COLOR_MODE_RGB888;
         if (!srmMode(from.format, in) || !srmMode(to.format, out)) return Error::Invalid;
         if (scaleX16 == 0 || scaleX16 > MaxScale16 || scaleY16 == 0 || scaleY16 > MaxScale16) return Error::Invalid;
-        if (!fits(from, block.x, block.y, block.width, block.height) ||
-            !fits(to, toX, toY, scaled(block.width, scaleX16), scaled(block.height, scaleY16)))
+        const bool     turned = rotation == Rotation::Ccw90 || rotation == Rotation::Cw90;
+        const uint16_t outW = turned ? scaled(block.height, scaleY16) : scaled(block.width, scaleX16);
+        const uint16_t outH = turned ? scaled(block.width, scaleX16) : scaled(block.height, scaleY16);
+        if (!fits(from, block.x, block.y, block.width, block.height) || !fits(to, toX, toY, outW, outH))
                 return Error::Invalid;
         // The last job's descriptors stay until it's done.
         if (_busy && wait(timeoutMs).isError()) return Error::Timeout;
@@ -311,6 +362,9 @@ Error Ppa::scale(const Picture &from, const Rect &block, const Picture &to, uint
         hw.srmOut = out;
         hw.scaleX16 = scaleX16;
         hw.scaleY16 = scaleY16;
+        hw.blockW = block.width;
+        hw.blockH = block.height;
+        hw.rotation = rotation;
         hw.kind = Job::Scale;
         hw.config.tx_channel_num = 1;
         hw.config.rx_channel_num = 1;

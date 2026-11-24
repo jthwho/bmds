@@ -251,6 +251,20 @@ until silicon v3; then test again.
   selects nearest neighbour, so pixel art blurs at any factor. ~30-34 Mpixel/s written when
   scaling up, 14.8 at 1× (a 1280×720 RGB888 copy: 62 ms). GRAY8 is chip revision 3 only. Fine
   for photos and video; not for a game's frame.
+- **The SRM's quarter turns are free and exact** (`devplan/tab5.md` §3.5, `bench run
+  display.rotate`, 2026-11-23, the Olimex board's 720p desktop scanning): a 640×480 RGB888 block
+  turned 90° took 20.7 ms, the same block copied unturned 20.7 ms, 14.8 Mpixel/s either way (a
+  whole 1280×720 screen 62 ms). Every pixel lands where a turn puts it (a 256×200 block at
+  offsets, both ways); IDF's `PPA_SRM_ROTATION_ANGLE_90` is counter-clockwise, `_270` clockwise.
+  A job's own cost is ~40 µs (a 32×16 tile: 75 µs). The CPU's best plain turn (16×16 tiles,
+  written back for the DMA) is 3.4× slower, 177 ms a screen, and even a `memcpy` of the screen's
+  bytes PSRAM to PSRAM takes 52 ms: the PPA is within a fifth of the memory's own copy rate and
+  leaves the CPU free, so a PIE turn (bounded by that copy) isn't worth writing.
+- **IDF works around an SRM bug BMDS's own PPA code didn't (DIG-734):** when the last piece of
+  a block is smaller than the 2D-DMA's FIFO (12 × 128 bits), its data can go uncounted and the job
+  never ends; IDF's `ppa_srm.c` then sets `ppa_ll_srm_bypass_mb_order()`. BMDS does the same since
+  2026-11-23 (`ppa.cpp`, `bypassMacroBlockOrder()`), for every SRM job. A likely cause of the
+  "a job that never completes" seen before, unproven.
 - **The blender's CLUT** (L8 through a 256-entry palette to RGB888; IDF leaves L8 out) is exact
   and ~39 Mpixel/s: 1.65 ms for 320×200. Its **bypass mode with only the background channel
   never completes**, and a 2D-DMA job that never completes stays in the pool: every later job

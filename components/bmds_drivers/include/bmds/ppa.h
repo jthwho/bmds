@@ -52,6 +52,14 @@ class Ppa {
                                 Format         format = Format::Rgb888;
                 };
 
+                /** @brief A turn the scaler (SRM) gives a block, counter-clockwise (IDF's angles). */
+                enum class Rotation : uint8_t {
+                        None,  ///< As it is.
+                        Ccw90, ///< A quarter turn counter-clockwise: the block's width becomes its height.
+                        Half,  ///< Upside down.
+                        Cw90,  ///< A quarter turn clockwise (270 counter-clockwise).
+                };
+
                 /** @brief Entries in the palette. */
                 static constexpr size_t PaletteSize = 256;
 
@@ -108,6 +116,16 @@ class Ppa {
                  */
                 Error scale(const Picture &from, const Rect &block, const Picture &to, uint16_t toX, uint16_t toY,
                             uint16_t scaleX16, uint16_t scaleY16, unsigned int timeoutMs);
+
+                /**
+                 * @brief As `scale()`, the block turned by @p rotation after scaling (devplan/tab5.md
+                 *        §3.5): a quarter turn makes the block written `scaled(height, scaleY16)`
+                 *        wide and `scaled(width, scaleX16)` tall at (@p toX, @p toY).
+                 * @return As `scale()`.
+                 * @nonblocking Except for the last job.
+                 */
+                Error transform(const Picture &from, const Rect &block, const Picture &to, uint16_t toX, uint16_t toY,
+                                uint16_t scaleX16, uint16_t scaleY16, Rotation rotation, unsigned int timeoutMs);
 
                 /**
                  * @brief Starts expanding @p block of @p from (`L8`) through the palette
