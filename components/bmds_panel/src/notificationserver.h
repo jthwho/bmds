@@ -26,8 +26,8 @@ class NotificationServer;
 
 /**
  * @brief A notification's balloon (`devplan/notifications.md` §3.4): its
- *        icon, the application's name, the title, the body wrapped (four lines
- *        at most), a close box and the action buttons; a red edge if critical.
+ *        icon, the application's name, the title (two lines at most) and the body
+ *        (four, "…" ending one cut) wrapped in its font, a close box and the action buttons; a red edge if critical.
  *        A click on it runs its target, the close box dismisses it, a button
  *        is its action. Its time waits while the pointer is over it.
  *
@@ -59,7 +59,8 @@ class NotificationBalloon final : public GuiWindow {
                 void pointerLeft() override;
 
         private:
-                static constexpr size_t MaxLines = 4;
+                static constexpr size_t MaxLines = 4; // the body's
+                static constexpr size_t MaxTitleLines = 2;
 
                 static void actionClicked(void *arg, Button &button);
                 Rect        closeRect() const; // in the window
@@ -69,8 +70,12 @@ class NotificationBalloon final : public GuiWindow {
                 uint32_t            _id = 0;
                 uint64_t            _changed = 0;
                 const Icon         *_icon = nullptr;
-                StringView          _lines[MaxLines];
+                StringView          _lines[MaxLines + 1]; // one more: whether it was cut
                 size_t              _lineCount = 0;
+                bool                _cut = false;
+                StringView          _titleLines[MaxTitleLines + 1];
+                size_t              _titleCount = 0;
+                bool                _titleCut = false;
                 Button             *_buttons[Notification::MaxActions] = {};
                 uint16_t            _height = 0;
                 bool                _hovered = false;

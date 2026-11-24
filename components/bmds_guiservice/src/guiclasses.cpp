@@ -11,6 +11,7 @@
  * one doesn't compile.
  */
 
+#include <esp_cache.h>
 #include <climits>
 #include <cstddef>
 #include <cstring>
@@ -47,7 +48,9 @@
 #include "../../../sdk/include/bmds/tray.h"
 #include "canvassurface.h"
 #include "guiatoms.h"
+#include "canvasscaler.h"
 #include "guiconnection.h"
+#include "guipixels.h"
 #include "guiservicepriv.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -248,14 +251,14 @@ namespace {
 
         GuiStatus set_Window_margin(GuiObject &o, const Value &v) {
                 if (v.number < 0 || v.number > 256) return BadValue;
-                const uint16_t m = uint16_t(v.number);
+                const GuiLength m = GuiLength::pixels(uint16_t(v.number)); // converted (GuiPixels)
                 o.window->column()->setMargins(m, m, m, m);
                 o.connection->touched(o.window);
                 return Ok;
         }
         GuiStatus set_Window_spacing(GuiObject &o, const Value &v) {
                 if (v.number < 0 || v.number > 256) return BadValue;
-                o.window->column()->setSpacing(uint16_t(v.number));
+                o.window->column()->setSpacing(GuiLength::pixels(uint16_t(v.number)));
                 o.connection->touched(o.window);
                 return Ok;
         }
@@ -285,9 +288,20 @@ namespace {
 
         // `X Y W H`, then `maximized` (WindowPlacement's text): before it is shown, where it opens;
         // shown, it moves there.
+        // A placement's rectangle in device pixels from its program's (@p toDevice), or back.
+        bmds::Rect placementPixels(const GuiObject &o, const bmds::Rect &r, bool toDevice) {
+                const uint16_t percent = GuiConnection::percentOf(o);
+                const auto     f = [&](int n) {
+                        const int64_t v = toDevice ? GuiPixels::in(n, percent) : GuiPixels::out(n, percent);
+                        return uint16_t(v < 0 ? 0 : (v > 4095 ? 4095 : v));
+                };
+                return bmds::Rect{f(r.x), f(r.y), f(r.width), f(r.height)};
+        }
+
         GuiStatus set_Window_placement(GuiObject &o, const Value &v) {
                 WindowPlacement p;
                 if (!WindowPlacement::parse(v.text, p)) return BadValue;
+                p.normal = placementPixels(o, p.normal, true);
                 ClientWindow &win = *o.window;
                 win.placementWanted = p;
                 if (!win.isShown()) return Ok;
@@ -301,10 +315,20 @@ namespace {
         }
         Value get_Window_placement(GuiObject &o) {
                 const ClientWindow   &win = *o.window;
-                const WindowPlacement p =
-                        win.isShown() || win.lastRect().width != 0 ? win.placement() : win.placementWanted;
+                WindowPlacement p = win.isShown() || win.lastRect().width != 0 ? win.placement() : win.placementWanted;
+                p.normal = placementPixels(o, p.normal, false);
                 o.text = p.normal.width != 0 ? p.format() : String(MemSpace::Psram);
                 return Value::string(o.text.view());
+        }
+
+        // Its numbers in device pixels (devplan/uiscale.md §6): before it is shown.
+        GuiStatus set_Window_devicePixels(GuiObject &o, const Value &v) {
+                if (o.window->isShown() && o.window->devicePixels != (v.number != 0)) return BadAccess;
+                o.window->devicePixels = v.number != 0;
+                return Ok;
+        }
+        Value get_Window_devicePixels(GuiObject &o) {
+                return Value::boolean(o.window->devicePixels);
         }
 
         GuiStatus set_Window_icon(GuiObject &o, const Value &v) {
@@ -493,13 +517,13 @@ namespace {
         }
         GuiStatus set_Box_spacing(GuiObject &o, const Value &v) {
                 if (v.number < 0 || v.number > 256) return BadValue;
-                box(o)->setSpacing(uint16_t(v.number));
+                box(o)->setSpacing(GuiLength::pixels(uint16_t(v.number)));
                 o.connection->touched(o.owner);
                 return Ok;
         }
         GuiStatus set_Box_margin(GuiObject &o, const Value &v) {
                 if (v.number < 0 || v.number > 256) return BadValue;
-                const uint16_t m = uint16_t(v.number);
+                const GuiLength m = GuiLength::pixels(uint16_t(v.number)); // converted (GuiPixels)
                 box(o)->setMargins(m, m, m, m);
                 o.connection->touched(o.owner);
                 return Ok;
@@ -1331,7 +1355,7 @@ namespace {
                 return Value::string(button(o)->text());
         }
         GuiStatus set_ToolButton_icon(GuiObject &o, const Value &v) {
-                if (!o.icon.set(o.connection->application().icons(), v.text, 16)) return BadValue;
+                if (!o.icon.set(o.connection->application().icons(), v.text, GuiStyle::IconSize)) return BadValue;
                 button(o)->setIcon(o.icon.icon());
                 o.icon.dropPrevious();
                 o.connection->touched(o.owner);
@@ -1431,7 +1455,8 @@ namespace {
                         GuiImage *image = o.images[i];
                         bool      used = false;
                         for (size_t r = 0; r < model(o)->count() && !used; ++r)
-                                used = model(o)->icon(r, 16) == &image->icon || model(o)->icon(r, 32) == &image->icon;
+                                used = image->owns(model(o)->icon(r, GuiStyle::IconSize)) ||
+                                       image->owns(model(o)->icon(r, GuiStyle::LargeIconSize));
                         for (size_t k = 0; k < i && used; ++k) used = o.images[k] != image; // kept once
                         if (used) continue;
                         GuiImage::unref(o.images[i]);
@@ -1564,8 +1589,8 @@ namespace {
                 if (args[0].number < 0 || args[0].number >= int64_t(model(o)->count())) return BadValue;
                 const Icon *small = nullptr, *large = nullptr;
                 if (!args[1].text.isEmpty()) {
-                        small = o.connection->icon(args[1].text, 16);
-                        large = o.connection->icon(args[1].text, 32);
+                        small = o.connection->icon(args[1].text, GuiStyle::IconSize);
+                        large = o.connection->icon(args[1].text, GuiStyle::LargeIconSize);
                         if (small == nullptr && large == nullptr) return BadValue;
                 }
                 model(o)->setIcons(size_t(args[0].number), small, large);
@@ -2239,9 +2264,10 @@ namespace {
                                 const ItemData *item = dataOf<ItemData>(*child);
                                 const uint8_t   flags = uint8_t((item->enabled ? 0 : MenuLayout::Disabled) |
                                                                 (item->checked ? MenuLayout::Checked : 0));
-                                const Icon     *icon = child->image != nullptr ? &child->image->icon
-                                                       : item->icon.isEmpty()  ? nullptr
-                                                                              : o.connection->icon(item->icon.view(), 16);
+                                const Icon     *icon = child->image != nullptr ? child->image->at(GuiStyle::IconSize)
+                                                       : item->icon.isEmpty()
+                                                               ? nullptr
+                                                               : o.connection->icon(item->icon.view(), GuiStyle::IconSize);
                                 // Numbered by its id: the toolkit tells the top menu of the tree the
                                 // number chosen, a submenu's too.
                                 (void)menu.addItem(item->text.view(), int(id & ItemNumberMask), flags,
@@ -3048,7 +3074,7 @@ namespace {
                 GuiStatus s = Ok;
                 GuiImage *image = imageOf(o, uint32_t(v.number), s);
                 if (s != Ok) return s;
-                static_cast<Button *>(o.widget)->setIcon(image != nullptr ? &image->icon : nullptr);
+                static_cast<Button *>(o.widget)->setIcon(image != nullptr ? image->at(GuiStyle::IconSize) : nullptr);
                 holdImage(o, image, uint32_t(v.number));
                 o.connection->touched(o.owner);
                 return Ok;
@@ -3078,7 +3104,7 @@ namespace {
                 return Value::id(o.imageId);
         }
 
-        // A row's icon: an image, shown at its own size (16 × 16 for lists, 32 × 32 for icons).
+        // A row's icon: an image, shown at the icon size (enlarged by a whole factor to fit: uiscale.md §6).
         GuiStatus call_ItemView_setIconImage(GuiObject &o, Args args, Value &) {
                 if (args[0].number < 0 || args[0].number >= int64_t(model(o)->count())) return BadValue;
                 GuiStatus s = Ok;
@@ -3088,14 +3114,25 @@ namespace {
                         GuiImage::unref(image);
                         return NoMem;
                 }
-                model(o)->setIcons(size_t(args[0].number), image != nullptr ? &image->icon : nullptr,
-                                   image != nullptr ? &image->icon : nullptr);
+                model(o)->setIcons(size_t(args[0].number), image != nullptr ? image->at(GuiStyle::IconSize) : nullptr,
+                                   image != nullptr ? image->at(GuiStyle::LargeIconSize) : nullptr);
                 pruneImages(o);
                 itemView(o)->update();
                 return Ok;
         }
 
         // ---- Step 3b: Canvas, a picture the client draws (PutPixels), its input as events
+
+        // @p bytes at @p data out of the CPU's cache for a DMA to read, in pieces (a cache operation
+        // runs with interrupts off).
+        void writeBack(const void *data, size_t bytes) {
+                constexpr size_t Chunk = 64 * 1024;
+                auto            *p = static_cast<uint8_t *>(const_cast<void *>(data));
+                for (size_t off = 0; off < bytes; off += Chunk)
+                        (void)esp_cache_msync(p + off, bytes - off < Chunk ? bytes - off : Chunk,
+                                              ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+                return;
+        }
 
         class CanvasWidget final : public Widget {
                 public:
@@ -3106,6 +3143,7 @@ namespace {
                         ~CanvasWidget() override {
                                 if (_surface != nullptr) _surface->detach(); // not update(): its window may be going
                                 Memory::free(_pixels);
+                                Memory::free(_shown);
                         }
 
                         GuiSize sizeHint() const override { return GuiSize{preferredWidth, preferredHeight}; }
@@ -3126,6 +3164,10 @@ namespace {
 
                         void paint(Painter &painter) override {
                                 const Rect g = geometry();
+                                if (_scale16 != 16) {
+                                        paintStretched(painter, g);
+                                        return;
+                                }
                                 if (_surface != nullptr) {
                                         // The newest present at the top left; around it (or without one), white.
                                         const uint16_t w = _surface->width() < g.width ? _surface->width() : g.width;
@@ -3172,7 +3214,8 @@ namespace {
                         void changed(const Rect &r) {
                                 GuiWindow *w = window();
                                 const Rect g = geometry();
-                                const Rect in = r.intersected(Rect{0, 0, g.width, g.height});
+                                _stale = true;
+                                const Rect in = shownRect(r).intersected(Rect{0, 0, g.width, g.height});
                                 if (w != nullptr && !in.isEmpty())
                                         w->invalidate(
                                                 Rect{uint16_t(g.x + in.x), uint16_t(g.y + in.y), in.width, in.height});
@@ -3211,30 +3254,97 @@ namespace {
                                 return e.usage != HidKey::Tab && !e.hasAlt();
                         }
 
+                        // Picture coordinates @p r on the screen (from its top left): a logical
+                        // picture's stretched, rounded out.
+                        Rect shownRect(const Rect &r) const {
+                                if (_scale16 == 16) return r;
+                                const uint32_t x0 = uint32_t(r.x) * _scale16 / 16, y0 = uint32_t(r.y) * _scale16 / 16;
+                                const uint32_t x1 = (uint32_t(r.right()) * _scale16 + 15) / 16;
+                                const uint32_t y1 = (uint32_t(r.bottom()) * _scale16 + 15) / 16;
+                                return Rect{uint16_t(x0), uint16_t(y0), uint16_t(x1 - x0), uint16_t(y1 - y0)};
+                        }
+
+                        // A logical picture (its own, or its surface's newest) stretched into the
+                        // device copy when it changed, and that painted; around it, white.
+                        void paintStretched(Painter &painter, const Rect &g) {
+                                const uint16_t sw = Ppa::scaled(_width, _scale16), sh = Ppa::scaled(_height, _scale16);
+                                const Ppa::Picture to{reinterpret_cast<const uint8_t *>(_shown), sw, sh,
+                                                      Ppa::Format::Rgb565};
+                                bool               shown = false;
+                                if (_shown != nullptr && _surface != nullptr) {
+                                        shown = _surface->stretch(to, _width, _height, _scale16);
+                                } else if (_shown != nullptr && _pixels != nullptr) {
+                                        shown = true;
+                                        if (_stale) {
+                                                const size_t bytes = size_t(_width) * _height * 2;
+                                                writeBack(_pixels, bytes); // the PPA reads it
+                                                shown = CanvasScaler::stretch(
+                                                                Ppa::Picture{reinterpret_cast<const uint8_t *>(_pixels),
+                                                                             _width, _height, Ppa::Format::Rgb565},
+                                                                _width, _height, to, _scale16)
+                                                                .isOk();
+                                        }
+                                }
+                                if (!shown) {
+                                        (void)painter.fill(g, 0xffffff);
+                                        return;
+                                }
+                                _stale = false;
+                                const uint16_t w = sw < g.width ? sw : g.width, h = sh < g.height ? sh : g.height;
+                                (void)painter.pixels565(g.x, g.y, reinterpret_cast<const uint8_t *>(_shown),
+                                                        size_t(sw) * 2, w, h);
+                                if (w < g.width)
+                                        (void)painter.fill(
+                                                bmds::Rect{uint16_t(g.x + w), g.y, uint16_t(g.width - w), g.height},
+                                                0xffffff);
+                                if (h < g.height)
+                                        (void)painter.fill(
+                                                bmds::Rect{g.x, uint16_t(g.y + h), w, uint16_t(g.height - h)},
+                                                0xffffff);
+                                return;
+                        }
+
                         uint16_t preferredWidth = 0; // its size hint (0: none)
                         uint16_t preferredHeight = 0;
 
                 protected:
                         // A new size: a new picture, white until the client draws it (told `resized`);
-                        // none while a surface shows (the client makes another at the new size).
+                        // none while a surface shows (the client makes another at the new size). A
+                        // logical window's picture is its logical size (devplan/uiscale.md §6), shown
+                        // stretched by the PPA from a device-sized copy.
                         void resized() override {
-                                const Rect g = geometry();
-                                if (g.width == _width && g.height == _height) return;
+                                const Rect     g = geometry();
+                                const uint16_t percent = GuiConnection::percentOf(_object);
+                                const uint16_t scale16 = percent == 100 ? 16 : CanvasScaler::scale16(percent);
+                                const uint16_t w = uint16_t(uint32_t(g.width) * 16 / scale16);
+                                const uint16_t h = uint16_t(uint32_t(g.height) * 16 / scale16);
+                                if (w == _width && h == _height && scale16 == _scale16) return;
                                 Memory::free(_pixels);
+                                Memory::free(_shown);
                                 _pixels = nullptr;
+                                _shown = nullptr;
                                 _width = _height = 0;
-                                const size_t count = size_t(g.width) * g.height;
+                                _scale16 = scale16;
+                                const size_t count = size_t(w) * h;
+                                const bool   stretched = scale16 != 16 && count != 0;
+                                if (stretched) {
+                                        _shown = static_cast<uint16_t *>(
+                                                Memory::alloc(MemSpace::PsramDma, size_t(Ppa::scaled(w, scale16)) *
+                                                                                          Ppa::scaled(h, scale16) * 2));
+                                }
                                 if (count != 0 && _surface != nullptr) {
-                                        _width = g.width;
-                                        _height = g.height;
-                                } else if (count != 0) {
-                                        _pixels = static_cast<uint16_t *>(Memory::alloc(MemSpace::Psram, count * 2));
+                                        _width = w;
+                                        _height = h;
+                                } else if (count != 0 && (!stretched || _shown != nullptr)) {
+                                        _pixels = static_cast<uint16_t *>(Memory::alloc(
+                                                stretched ? MemSpace::PsramDma : MemSpace::Psram, count * 2));
                                         if (_pixels != nullptr) {
                                                 std::memset(_pixels, 0xff, count * 2);
-                                                _width = g.width;
-                                                _height = g.height;
+                                                _width = w;
+                                                _height = h;
                                         }
                                 }
+                                _stale = true;
                                 const Value v[] = {Value::integer(_width), Value::integer(_height)};
                                 _object.connection->emit(_object, "resized", Args(v, 2));
                                 return;
@@ -3245,10 +3355,12 @@ namespace {
                                 static_cast<CanvasWidget *>(arg)->changed(r);
                                 return;
                         }
+                        // The mouse at its picture's point (a logical one's: devplan/uiscale.md §6).
                         void mouse(const char *event, const WindowManager::MouseEvent &e, uint8_t buttons) {
                                 const Rect  g = geometry();
-                                const Value v[] = {Value::integer(e.x - g.x), Value::integer(e.y - g.y),
-                                                   Value::integer(buttons)};
+                                const int   x = (int(e.x) - int(g.x)) * 16 / int(_scale16);
+                                const int   y = (int(e.y) - int(g.y)) * 16 / int(_scale16);
+                                const Value v[] = {Value::integer(x), Value::integer(y), Value::integer(buttons)};
                                 _object.connection->emit(_object, event, Args(v, 3));
                                 return;
                         }
@@ -3279,8 +3391,11 @@ namespace {
                         GuiObject     &_object;
                         CanvasSurface *_surface = nullptr; // a local client's (CANVAS-SURFACE): shown instead
                         uint16_t  *_pixels = nullptr; // RGB565, _width × _height
-                        uint16_t   _width = 0;
+                        uint16_t      *_shown = nullptr;  // a logical picture's device copy (PPA-stretched)
+                        uint16_t       _width = 0;        // the picture's (a logical window's: logical)
                         uint16_t   _height = 0;
+                        uint16_t       _scale16 = 16; // its stretch onto the screen (16: none)
+                        bool           _stale = true; // the copy is behind the picture
         };
 
         CanvasWidget *canvas(GuiObject &o) {
@@ -4576,7 +4691,7 @@ namespace {
 
         // Properties.
 #define GUI_CLASS(C, P, K)
-#define GUI_PROP(C, N, T, A) {#C, #N, T, GUI_SET_##A(C, N), GUI_GET_##A(C, N)},
+#define GUI_PROP(C, N, T, A) {#C, #N, T, GUI_SET_##A(C, N), GUI_GET_##A(C, N), GuiPixels::mask(#C, #N)},
         constexpr GuiProperty Properties[] = {
 #include "../../../sdk/gui/classes.def"
         };
@@ -4594,7 +4709,8 @@ namespace {
 
         // Methods.
 #define GUI_VALUES(C, N, ...)
-#define GUI_METHOD(C, N, R, ...) {#C, #N, R, {__VA_ARGS__}, countOf(__VA_ARGS__), call_##C##_##N},
+#define GUI_METHOD(C, N, R, ...)                                                                                       \
+        {#C, #N, R, {__VA_ARGS__}, countOf(__VA_ARGS__), call_##C##_##N, GuiPixels::mask(#C, #N)},
         constexpr GuiMethod Methods[] = {
 #include "../../../sdk/gui/classes.def"
         };
@@ -4603,7 +4719,7 @@ namespace {
 
         // Events.
 #define GUI_METHOD(C, N, R, ...)
-#define GUI_EVENT(C, N, D, ...) {#C, #N, GUI_DEFAULT_##D, {__VA_ARGS__}, countOf(__VA_ARGS__)},
+#define GUI_EVENT(C, N, D, ...) {#C, #N, GUI_DEFAULT_##D, {__VA_ARGS__}, countOf(__VA_ARGS__), GuiPixels::mask(#C, #N)},
         constexpr GuiEvent Events[] = {
 #include "../../../sdk/gui/classes.def"
         };
@@ -4623,12 +4739,11 @@ namespace {
 
 Result<FileHandle::Ptr> guiCanvasSurface(GuiObject &o, const GuiOpener::SurfaceConfig &config) {
         if (!isClassNamed(&o, "Canvas")) return makeError<FileHandle::Ptr>(Error::Invalid);
-        CanvasWidget    &c = *canvas(o);
-        const bmds::Rect g = c.geometry();
-        uint16_t         w = config.width, h = config.height;
-        if (w == 0 && h == 0) {
-                w = g.width;
-                h = g.height;
+        CanvasWidget &c = *canvas(o);
+        uint16_t      w = config.width, h = config.height;
+        if (w == 0 && h == 0) { // the canvas's picture's size (a logical window's: logical)
+                w = c.width();
+                h = c.height();
                 if (w == 0 || h == 0) return makeError<FileHandle::Ptr>(Error::NotReady); // not laid out yet
         }
         auto [handle, err] =
@@ -4700,6 +4815,43 @@ GuiImage *GuiImage::make(uint16_t width, uint16_t height) {
         return image;
 }
 
+const Icon *GuiImage::at(uint16_t side) {
+        const uint16_t w = icon.width, h = icon.height;
+        const uint16_t factor = w == 0 || h == 0 ? 1 : uint16_t(side / (w > h ? w : h));
+        if (factor <= 1) return &icon;
+        Copy *copy = nullptr;
+        for (Copy &c : _copies) {
+                if (c.pixels != nullptr && c.icon.width == w * factor) {
+                        copy = &c;
+                        break;
+                }
+                if (c.pixels == nullptr && copy == nullptr) copy = &c;
+        }
+        if (copy == nullptr) return &icon; // all kept for other sides
+        if (copy->pixels == nullptr) {
+                copy->pixels = static_cast<uint32_t *>(
+                        Memory::alloc(MemSpace::Psram, size_t(w) * factor * h * factor * sizeof(uint32_t)));
+                if (copy->pixels == nullptr) return &icon;
+                copy->icon = Icon{uint16_t(w * factor), uint16_t(h * factor), copy->pixels};
+                copy->version = version - 1;
+        }
+        if (copy->version != version) {
+                const size_t ow = size_t(w) * factor;
+                for (size_t y = 0; y < size_t(h) * factor; ++y)
+                        for (size_t x = 0; x < ow; ++x)
+                                copy->pixels[y * ow + x] = pixels[(y / factor) * w + x / factor];
+                copy->version = version;
+        }
+        return &copy->icon;
+}
+
+bool GuiImage::owns(const Icon *i) const {
+        if (i == &icon) return true;
+        for (const Copy &c : _copies)
+                if (c.pixels != nullptr && i == &c.icon) return true;
+        return false;
+}
+
 GuiImage *GuiImage::ref(GuiImage *image) {
         if (image != nullptr) ++image->refs;
         return image;
@@ -4707,6 +4859,7 @@ GuiImage *GuiImage::ref(GuiImage *image) {
 
 void GuiImage::unref(GuiImage *&image) {
         if (image != nullptr && --image->refs == 0) {
+                for (Copy &c : image->_copies) Memory::free(c.pixels);
                 image->~GuiImage();
                 Memory::free(image);
         }
@@ -4818,7 +4971,7 @@ void ClientWindow::activeChanged() {
 }
 
 bool ClientWindow::setIconNamed(StringView name) {
-        if (!_icon.set(application().icons(), name, 16)) return false;
+        if (!_icon.set(application().icons(), name, GuiStyle::IconSize)) return false;
         setIcon(_icon.icon()); // the window manager has the new one before the old goes
         _icon.dropPrevious();
         GuiImage::unref(_object.image); // a name replaces an image
@@ -4829,7 +4982,7 @@ bool ClientWindow::setIconNamed(StringView name) {
 void ClientWindow::setIconImage(GuiImage *image) {
         GuiImage *old = _object.image;
         _object.image = GuiImage::ref(image);
-        setIcon(image != nullptr ? &image->icon : _icon.icon()); // none: its name's, if it has one
+        setIcon(image != nullptr ? image->at(GuiStyle::IconSize) : _icon.icon()); // none: its name's, if it has one
         GuiImage::unref(old);
         return;
 }

@@ -512,3 +512,9 @@ GUI_EVENT(Label, clicked, Off, Int)
  * icon kept; the view's scroll, current row and selection stay (a rebuild with clear and addRow
  * scrolls to the top). A monitor that changes rows ten times a second uses it */
 GUI_METHOD(DetailsView, setRow, None, Int, List)
+
+/* ---- 2026-11-24 (devplan/uiscale.md §6): the UI scale. A program's pixel numbers (sizes, margins,
+ * points, geometry, a canvas's picture) are logical, the look at 100 %, and the system scales them;
+ * a window that says devicePixels (set before show) has its numbers, and its widgets', in the
+ * screen's own pixels, and its canvases drawn sharp. Hello's display values add "scale" (percent) */
+GUI_PROP(Window, devicePixels, Bool, RW)

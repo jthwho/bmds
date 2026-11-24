@@ -59,6 +59,7 @@ struct GuiProperty {
                 GuiProtocol::Tag tag;
                 GuiSetter        set; ///< Null: read-only.
                 GuiGetter        get; ///< Null: write-only.
+                uint8_t          pixels; ///< 1: its value is pixels (`GuiPixels`).
 };
 
 /** @brief A method: its result's tag and its arguments' (checked before it runs). */
@@ -69,6 +70,7 @@ struct GuiMethod {
                 GuiProtocol::Tag args[GuiMaxArgs];
                 uint8_t          count;
                 GuiCaller        call;
+                uint8_t          pixels; ///< The arguments that are pixels, and `GuiPixels::Result`.
 };
 
 /** @brief An event. */
@@ -78,6 +80,7 @@ struct GuiEvent {
                 bool             byDefault; ///< Sent unless the client turns it off (`Listen`).
                 GuiProtocol::Tag values[GuiMaxArgs];
                 uint8_t          count;
+                uint8_t          pixels; ///< The values that are pixels (`GuiPixels`).
 };
 
 /** @brief An Atom property's names ("across, down"). */
@@ -93,9 +96,23 @@ struct GuiValues {
  *        while shown. One block: the header, then the pixels (ARGB8888). The loop's thread only.
  */
 struct GuiImage {
+                /** @brief Enlarged copies `at()` keeps (sides). */
+                static constexpr size_t MaxCopies = 4;
+
                 uint32_t  refs = 1;
                 Icon      icon; ///< Its pixels as the toolkit takes them.
                 uint32_t *pixels = nullptr;
+                uint32_t  version = 0; ///< Counted up as `PutImage` writes it: its copies are made again.
+
+                /**
+                 * @brief Returns it for an icon @p side pixels (`GuiStyle::IconSize`: devplan/uiscale.md
+                 *        §6): itself, or a copy enlarged by the largest whole factor that fits (nearest),
+                 *        kept until it goes (the toolkit may be drawing one); itself if none can be made.
+                 */
+                const Icon *at(uint16_t side);
+
+                /** @brief Returns true if @p icon is it or one of its copies. */
+                bool owns(const Icon *icon) const;
 
                 /** @brief A new image of @p width × @p height (pixels cleared), one reference, or null. */
                 static GuiImage *make(uint16_t width, uint16_t height);
@@ -105,6 +122,14 @@ struct GuiImage {
 
                 /** @brief Drops @p image's reference (null: none), freeing it with the last; @p image is null then. */
                 static void unref(GuiImage *&image);
+
+        private:
+                struct Copy {
+                                Icon      icon;
+                                uint32_t *pixels = nullptr;
+                                uint32_t  version = 0;
+                };
+                Copy _copies[MaxCopies];
 };
 
 /**
@@ -162,6 +187,7 @@ class ClientWindow final : public GuiWindow {
                 uint32_t        ownerId = 0;     ///< The window it belongs to (0: none).
                 bool            modal = false;
                 bool            above = false;
+                bool            devicePixels = false; ///< Its numbers device pixels (uiscale.md §6), not logical.
 
         protected:
                 void closedByManager() override;
@@ -293,6 +319,12 @@ class GuiConnection {
 
                 /** @brief Sends @p event of @p object with @p values, if the client listens to it. */
                 void emit(GuiObject &object, const char *event, Span<const GuiProtocol::Value> values);
+
+                /**
+                 * @brief Returns the scale @p object's numbers are at for its program: 100 for a
+                 *        `devicePixels` window's, else the UI scale (devplan/uiscale.md §6).
+                 */
+                static uint16_t percentOf(const GuiObject &object);
 
                 /** @brief True if the client listens to @p object's @p event. */
                 bool listens(const GuiObject &object, const char *event) const;

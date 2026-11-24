@@ -15,6 +15,7 @@
 #include <bmds/guiapplication.h>
 #include <bmds/memory.h>
 #include <bmds/painter.h>
+#include "canvasscaler.h"
 
 BMDS_NAMESPACE_BEGIN
 
@@ -143,6 +144,25 @@ bool CanvasSurface::paint(Painter &painter, int x, int y, uint16_t width, uint16
         }
         release(index);
         return index >= 0;
+}
+
+bool CanvasSurface::stretch(const Ppa::Picture &to, uint16_t width, uint16_t height, uint16_t scale16) {
+        int8_t index;
+        {
+                Mutex::Locker locker(_lock, WaitForever);
+                index = beginReadLocked();
+        }
+        bool done = false;
+        if (index >= 0) {
+                const bool         rgb565 = _format == Format::Rgb565;
+                const Ppa::Picture from{_buffers[index], uint16_t(_stride / (rgb565 ? 2 : 3)), _height,
+                                        rgb565 ? Ppa::Format::Rgb565 : Ppa::Format::Rgb888};
+                const uint16_t     w = width < _width ? width : _width;
+                const uint16_t     h = height < _height ? height : _height;
+                done = CanvasScaler::stretch(from, w, h, to, scale16).isOk();
+        }
+        release(index);
+        return done;
 }
 
 SwapChain::Info CanvasSurface::info() {

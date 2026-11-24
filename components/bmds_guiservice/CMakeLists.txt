@@ -6,7 +6,8 @@
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/bmds.cmake)
 
 if(COMMAND idf_component_register)
-        idf_component_register(SRCS src/canvassurface.cpp
+        idf_component_register(SRCS src/canvasscaler.cpp
+                                    src/canvassurface.cpp
                                     src/guiatoms.cpp
                                     src/guiclasses.cpp
                                     src/guiconnection.cpp
@@ -14,6 +15,6 @@ if(COMMAND idf_component_register)
                                     src/guiservice.cpp
                                INCLUDE_DIRS include
                                REQUIRES bmds_core bmds_kernel
-                               PRIV_REQUIRES bmds_fs bmds_gui bmds_loader bmds_net bmds_sysconf bmds_ui)
+                               PRIV_REQUIRES bmds_drivers bmds_fs esp_mm bmds_gui bmds_loader bmds_net bmds_sysconf bmds_ui)
         bmds_target_options(${COMPONENT_LIB})
 endif()

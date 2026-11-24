@@ -4143,3 +4143,7 @@ void Label::onClicked(IntCallback@)
 
 # 2026-11-20 (devplan/gui.md §4x): a details view's row replaced in place.
 void DetailsView::setRow(int, const string[]&in)
+
+# 2026-11-24 (devplan/uiscale.md §6): a window whose numbers are device pixels.
+bool Window::get_devicePixels() const
+void Window::set_devicePixels(bool)

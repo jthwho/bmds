@@ -11,7 +11,7 @@
  */
 
 #include <bmds/guiapplication.h>
-#include <bmds/lineeditmodel.h>
+#include <bmds/textwrap.h>
 #include <bmds/log.h>
 #include <bmds/mutex.h>
 #include <bmds/spinlock.h>

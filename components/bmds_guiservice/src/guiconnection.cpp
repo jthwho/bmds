@@ -10,6 +10,7 @@
  */
 
 #include "guiconnection.h"
+#include "guipixels.h"
 
 #include <cstring>
 #include <new>
@@ -519,18 +520,24 @@ void GuiConnection::hello(GP::Reader &body) {
                 w.u32(0);
                 w.u32(0);
         }
-        // The display, as named values (more are appended).
+        // The display, as named values (more are appended): its rectangles in logical pixels, which
+        // a program's numbers are (devplan/uiscale.md §6), and the scale.
         WindowManager &wm = _app->windowManager();
         const Rect     screen = wm.screen(), work = wm.workArea();
-        w.u32(2);
+        const uint16_t percent = UiScale::percent();
+        w.u32(3);
         GP::Value r;
         r.tag = Tag::Rect;
         w.string("screen");
         r.rect = {screen.x, screen.y, screen.width, screen.height};
+        GuiPixels::convert(r, percent, false);
         w.value(r);
         w.string("workArea");
         r.rect = {work.x, work.y, work.width, work.height};
+        GuiPixels::convert(r, percent, false);
         w.value(r);
+        w.string("scale");
+        w.value(GP::Value::integer(percent));
         w.end();
         _helloDone = true;
         return;
@@ -632,6 +639,26 @@ static bool readAssignments(GP::Reader &body, const GuiClass *cls, List<Assignme
         return true;
 }
 
+// Each of @p props set on @p o, its pixels from its program's (logical unless its window says
+// otherwise: devplan/uiscale.md §6). `devicePixels` first: the rest are read by it.
+static bool applyAssignments(GuiObject &o, List<Assignment> &props, ErrorCode &code, uint32_t &bad) {
+        for (int pass = 0; pass < 2; ++pass) {
+                for (Assignment &a : props) {
+                        const bool first = std::strcmp(a.property->name, "devicePixels") == 0;
+                        if (first != (pass == 0)) continue;
+                        Value v = a.value;
+                        if (a.property->pixels != 0) GuiPixels::convert(v, GuiConnection::percentOf(o), true);
+                        const GuiStatus s = a.property->set(o, v);
+                        if (s != 0) {
+                                code = ErrorCode(s);
+                                bad = a.atom;
+                                return false;
+                        }
+                }
+        }
+        return true;
+}
+
 void GuiConnection::create(GP::Reader &body) {
         const uint32_t id = body.u32();
         const uint32_t clsAtom = body.u32();
@@ -696,13 +723,7 @@ void GuiConnection::create(GP::Reader &body) {
                 fail(made != 0 ? ErrorCode(made) : ErrorCode::NoMem, id);
                 return;
         }
-        for (const Assignment &a : props) {
-                const GuiStatus s = a.property->set(*o, a.value);
-                if (s != 0) {
-                        fail(ErrorCode(s), a.atom);
-                        return;
-                }
-        }
+        if (!applyAssignments(*o, props, code, bad)) fail(code, bad);
         return;
 }
 
@@ -731,13 +752,7 @@ void GuiConnection::set(GP::Reader &body) {
                 fail(code, bad);
                 return;
         }
-        for (const Assignment &a : props) {
-                const GuiStatus s = a.property->set(*o, a.value);
-                if (s != 0) {
-                        fail(ErrorCode(s), a.atom);
-                        return;
-                }
-        }
+        if (!applyAssignments(*o, props, code, bad)) fail(code, bad);
         return;
 }
 
@@ -765,7 +780,9 @@ void GuiConnection::get(GP::Reader &body) {
                         fail(p == nullptr ? ErrorCode::BadName : ErrorCode::BadAccess, atom);
                         return;
                 }
-                w.value(p->get(*o));
+                Value v = p->get(*o);
+                if (p->pixels != 0) GuiPixels::convert(v, percentOf(*o), false);
+                w.value(v);
         }
         w.end();
         return;
@@ -796,6 +813,9 @@ void GuiConnection::call(GP::Reader &body, uint16_t flags) {
                         fail(body.ok() ? ErrorCode::BadValue : ErrorCode::BadLength, methodAtom);
                         return;
                 }
+        const uint16_t percent = m->pixels != 0 ? percentOf(*o) : 100;
+        for (uint32_t i = 0; i < count; ++i)
+                if ((m->pixels & (1u << i)) != 0) GuiPixels::convert(args[i], percent, true);
         Value           result;
         const GuiStatus s = m->call(*o, Span<const Value>(args, count), result);
         if (s != 0) {
@@ -805,6 +825,7 @@ void GuiConnection::call(GP::Reader &body, uint16_t flags) {
         if ((flags & GP::WantResult) == 0) return;
         GP::Writer w(_out);
         w.beginAnswer(GP::Kind::Reply, uint16_t(Opcode::Call), _sequence);
+        if ((m->pixels & GuiPixels::Result) != 0) GuiPixels::convert(result, percent, false);
         w.value(result);
         w.end();
         return;
@@ -939,6 +960,7 @@ void GuiConnection::putImage(GP::Reader &body) {
         }
         const ByteSpan pixels = body.bytes(size_t(count) * 4);
         std::memcpy(image->pixels + offset, pixels.data(), pixels.size()); // little-endian, as the wire
+        ++image->version;                                                  // its enlarged copies made again
         return;
 }
 
@@ -982,17 +1004,29 @@ bool GuiConnection::listens(const GuiObject &object, const char *event) const {
 
 void GuiConnection::emit(GuiObject &object, const char *event, Span<const Value> values) {
         if (_stopping.load(std::memory_order_acquire) || !listens(object, event)) return;
-        const uint32_t atom = GuiAtoms::intern(event);
-        GP::Writer w(_out);
+        const uint32_t  atom = GuiAtoms::intern(event);
+        const GuiEvent *e = guiEvent(object.cls, atom);
+        const uint8_t   pixels = e != nullptr ? e->pixels : 0;
+        const uint16_t  percent = pixels != 0 ? percentOf(object) : 100;
+        GP::Writer      w(_out);
         w.beginAnswer(GP::Kind::Event, 0, _sequence);
         w.u32(object.id);
         w.u32(atom);
         w.u32(uint32_t(System::uptimeUs() / 1000));
         w.u32(uint32_t(values.size()));
-        for (const Value &v : values) w.value(v);
+        for (size_t i = 0; i < values.size(); ++i) {
+                Value v = values[i];
+                if (i < 8 && (pixels & (1u << i)) != 0) GuiPixels::convert(v, percent, false);
+                w.value(v);
+        }
         w.end();
         send(); // a handler's event goes at once
         return;
+}
+
+uint16_t GuiConnection::percentOf(const GuiObject &object) {
+        if (object.owner != nullptr && object.owner->devicePixels) return 100;
+        return UiScale::percent();
 }
 
 void GuiConnection::send() {

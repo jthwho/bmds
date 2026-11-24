@@ -2416,6 +2416,18 @@ Error WindowManager::resize(uint8_t id, uint16_t width, uint16_t height) {
         return resizeLocked(id, to, w.decorations);
 }
 
+Error WindowManager::setReserve(uint8_t id, uint16_t reserve) {
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_surface == nullptr) return Error::InvalidState;
+        if (_stack.rectOf(id).isError()) return Error::NotFound;
+        Window &w = _windows[id - 1];
+        if (w.reserve == 0) return Error::InvalidState; // a panel's only
+        if (w.reserve == reserve) return Error::Ok;
+        w.reserve = reserve;
+        workAreaChanged();
+        return Error::Ok;
+}
+
 Error WindowManager::raise(uint8_t id) {
         Mutex::Locker lock(_lock, WaitForever);
         if (_surface == nullptr) return Error::InvalidState;

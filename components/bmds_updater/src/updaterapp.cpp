@@ -30,7 +30,7 @@
 #include <bmds/guiapplication.h>
 #include <bmds/guiwindow.h>
 #include <bmds/inputevent.h>
-#include <bmds/lineeditmodel.h>
+#include <bmds/textwrap.h>
 #include <bmds/list.h>
 #include <bmds/memory.h>
 #include <bmds/painter.h>

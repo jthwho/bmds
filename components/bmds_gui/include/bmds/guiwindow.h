@@ -158,6 +158,13 @@ class GuiWindow : public Widget {
                  */
                 Error setLevel(WindowManager::Level level, uint16_t reserve);
 
+                /**
+                 * @brief Sets the strip a panel's window reserves, shown or not (a panel grown with
+                 *        the UI scale).
+                 * @return `Ok`, `InvalidState` (not a panel's), or the window manager's error.
+                 */
+                Error setReserve(uint16_t reserve);
+
                 /** @brief Returns its level. */
                 WindowManager::Level level() const { return _config.level; }
 

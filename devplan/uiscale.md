@@ -142,6 +142,27 @@ What programs were promised stays true; the scale is something they can ask abou
 - **Tray icons** (`BMDS_TRAY_ICON_SIDE` 16, ARGB): drawn ×whole factor.
 - `docs/ABI.md` and the SDK docs say all this; ABI lock tests for the appended names.
 
+**As built (2026-11-24, step 5):**
+
+- **One table, one place.** The service keeps which values of which entries are pixels (`guipixels`:
+  class, entry, the values or arguments that are lengths or points; a `Rect` whole), and converts
+  where requests and events pass: `Create`/`Set` (in: `px()`), `Get` and method results (out:
+  device ÷ scale, rounded), method arguments (in), events (out). Each class's code sees device
+  pixels only; the toolkit's own logical lengths (`GuiLength`) are handed `GuiLength::pixels()`.
+  `Window.placement`'s text (`X Y W H`) is converted in its own code. `ScreenShare`'s injected
+  pointer stays the screen's (device) pixels: it is the screen's.
+- **Whose numbers:** an object's window's (`GuiObject::owner`). **`Window.devicePixels`** (Bool,
+  appended), set before `show`, makes that window's numbers, and its widgets', device pixels.
+  Objects outside a window (`Shell`) are logical, as Hello's `screen` and `workArea` are; a program
+  that wants device pixels there scales by **`scale`**, the display value appended to Hello.
+- **A canvas** of a logical window is a picture at its logical size (`width`, `height`, PutPixels
+  and its surface's, the mouse's points), shown stretched to its device size by the PPA (scale16 =
+  percent × 16 / 100: every 25 % step is a whole number of 16ths, 175 % is 28) into a device-sized
+  copy the 2D-DMA paints; at 100 % no copy and no PPA job. A `devicePixels` window's canvas is
+  device pixels, drawn as before: sharp.
+- **Program images** (`Image`: icons, `iconImage`) are drawn at the icon side asked (`PxIcon`), a
+  smaller picture enlarged by a whole factor (nearest), as the tray's 16 × 16 pictures are.
+
 ## 7. Steps
 
 1. **Density and the setting:** the panels' sizes, EDID's, `Display::ppi()`, `display/scale`
@@ -187,7 +208,8 @@ test `automatic(294, true) == 175` holds it).
 - [~] 3. Window manager and panel. (`WindowFrame`'s sizes at the scale (`applyScale`), windows
   re-framed around their client areas as it changes; the title-bar glyphs, the pointer (×
   `textWhole`, save-under sized for 3×), bevel rings `textWhole` thick, menus, the switcher.
-  `Settings → Display`: Size (the scale), Panel (rotation, brightness).)
+  `Settings → Display`: Size (the scale), Panel (rotation, brightness). 2026-11-24: the panel
+  grows and shrinks with a live change (`GuiWindow::setReserve`, `WindowManager::setReserve`).)
 - [~] 4. Toolkit and icons. (Layout constants as `UiScale::Px`/`PxColumn`/`PxText`/`PxIcon`, which
   read at the scale where used (about 100 of them); arrows, ticks and tree boxes in units of
   `textWhole`. Icons rendered at 16, 24, 32 and 48 (the pack 0.9 → 2.9 MB, the ROM 7.1 of 10 MB);
@@ -198,5 +220,13 @@ test `automatic(294, true) == 175` holds it).
   pictures, notifications, volume popup and wallpaper pattern, Settings' swatches and previews,
   folder windows, the monitor, patch bay, viewer, player and editor too. The Olimex at 100 %
   checked pixel-identical (a screenshot before and after). Left: the user's look on the Tab5.)
-- [ ] 5. Programs (after §8.1).
-- [ ] 6. Checks on both boards.
+- [x] 5. Programs. (2026-11-24, §6 "As built": a program's numbers logical through one table
+  (`GuiPixels`), `Window.devicePixels`, Hello's `scale`; a logical canvas stretched by the PPA;
+  program images enlarged to the icon size. The SDK's gallery at 175 % on the Olimex laid out as
+  at 100 %, its canvas drawn under the pointer. The gui and AngelScript locks appended.)
+- [~] 6. Checks on both boards. (2026-11-24, by screenshots of the Olimex at 175 %: the panel and
+  tray, the Apps menu, a long notification (title two lines, body wrapped in its font, "…" when
+  cut; it wrapped short and lost its title's end before), the gallery. Recovery's screen at the
+  text factor, its panel's texts wrapped (`TextWrap`, now bmds_core's) and the panel as tall as
+  its longest: built, on the Tab5, not yet seen. Left: message boxes, tooltips, the desktop
+  icons' names, and the Tab5 by eye.)

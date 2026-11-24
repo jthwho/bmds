@@ -34,6 +34,7 @@
 #include <bmds/inflate.h>
 #include <bmds/inireader.h>
 #include <bmds/lineeditmodel.h>
+#include <bmds/textwrap.h>
 #include <bmds/linelayout.h>
 #include <bmds/menulayout.h>
 #include <bmds/mnemonic.h>

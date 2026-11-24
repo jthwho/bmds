@@ -122,6 +122,7 @@ Made by `Create`.
 | `iconImage` | Id | read, written |  |
 | `level` | Atom | read, written | `normal`, `desktop`, `panel` |
 | `reserve` | Int | read, written |  |
+| `devicePixels` | Bool | read, written |  |
 
 | Method | Arguments | Result |
 |---|---|---|

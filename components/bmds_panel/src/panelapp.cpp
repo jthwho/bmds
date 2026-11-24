@@ -267,8 +267,14 @@ namespace {
                 public:
                         using Escaped = void (*)(void *arg);
 
-                        PanelWindow(GuiApplication &app, const Config &config, Escaped fn, void *arg)
-                            : GuiWindow(app, config), _escaped(fn), _escapedArg(arg) {}
+                        PanelWindow(GuiApplication &app, const Config &config, Escaped fn, Escaped restyled, void *arg)
+                            : GuiWindow(app, config), _escaped(fn), _restyled(restyled), _escapedArg(arg) {}
+
+                        // The fonts or the UI scale changed: the panel's height may have.
+                        void styleChanged() override {
+                                if (_restyled != nullptr) _restyled(_escapedArg);
+                                return;
+                        }
 
                         bool keyPressed(const KeyEvent &event) override {
                                 if (event.hasCtrl() || event.hasAlt()) return false;
@@ -283,7 +289,8 @@ namespace {
 
                 private:
                         Escaped _escaped;
-                        void   *_escapedArg;
+                        Escaped _restyled;
+                        void   *_escapedArg; // both's
         };
 
         // A window's button: they share the room equally.
@@ -443,6 +450,7 @@ namespace {
                         static void  desktopTabOut(void *arg, GuiWindow &window, bool forward);
                         static void  panelTabOut(void *arg, GuiWindow &window, bool forward);
                         static void  panelEscaped(void *arg);
+                        static void       panelRestyled(void *arg);
                         void         focusDesktop();
                         void         startRename(size_t item, StringView text);
                         void         createNew(int choice);
@@ -1467,6 +1475,20 @@ namespace {
                 return;
         }
 
+        // The panel's height follows its font and the UI scale (devplan/uiscale.md §5.2): resized at
+        // its edge, and the strip it reserves with it (the work area, the balloons).
+        void PanelApp::panelRestyled(void *arg) {
+                auto          *self = static_cast<PanelApp *>(arg);
+                const uint16_t height = panelHeight();
+                if (self->_panel == nullptr || !self->_panel->isShown() || self->_panel->reserve() == height) return;
+                const uint16_t y = self->_bottom ? uint16_t(self->_screen.height - height) : 0;
+                (void)self->_app.windowManager().resize(self->_panel->id(), self->_screen.width, height);
+                (void)self->_panel->move(0, y);
+                (void)self->_panel->setReserve(height);
+                if (self->_notify != nullptr) self->_notify->setPanel(self->_bottom, height);
+                return;
+        }
+
         void PanelApp::panelEscaped(void *arg) {
                 static_cast<PanelApp *>(arg)->focusDesktop();
                 return;
@@ -2071,7 +2093,7 @@ namespace {
                 pc.kind = "panel";
                 void *mem = Memory::alloc(MemSpace::Psram, sizeof(PanelWindow));
                 if (mem == nullptr) return Error::NoMem;
-                _panel = ::new (mem) PanelWindow(_app, pc, panelEscaped, this);
+                _panel = ::new (mem) PanelWindow(_app, pc, panelEscaped, panelRestyled, this);
                 _panel->setClosed(windowClosed, this);
                 _panel->setTabOut(panelTabOut, this);
                 auto *row = Widget::create<MenuArea<BoxLayout>>(_panel, BoxLayout::Direction::Horizontal);

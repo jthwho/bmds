@@ -228,7 +228,11 @@ int bmds_gui_canvas_surface_open(bmds_gui_t *gui, uint32_t canvas, const struct 
  */
 int bmds_gui_next_event(bmds_gui_t *gui, bmds_gui_event_t *out, int timeout_ms);
 
-/** @brief Reads the display's property @p name from the setup (`screen`, `workArea`). @return 0, or -1 (`ENOENT`). */
+/**
+ * @brief Reads the display's property @p name from the setup (`screen`, `workArea`: logical
+ *        pixels; `scale`: the UI scale in percent, docs/gui-protocol.md §10.8).
+ * @return 0, or -1 (`ENOENT`).
+ */
 int bmds_gui_display(const bmds_gui_t *gui, const char *name, bmds_gui_value_t *out);
 
 /** @brief Reads element @p index of list @p list (of `list->elements`). @return 0, or -1 (`ERANGE`). */

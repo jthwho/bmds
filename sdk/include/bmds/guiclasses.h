@@ -1502,6 +1502,12 @@ static inline int bmds_details_view_set_row(bmds_gui_t *gui, uint32_t id, int32_
         const bmds_gui_value_t args[] = {bmds_gui_int(a0), bmds_gui_strings(gui, a1, a1_count)};
         return bmds_gui_call_named(gui, id, "setRow", args, 2, NULL);
 }
+static inline int bmds_window_set_device_pixels(bmds_gui_t *gui, uint32_t id, int value) {
+        return bmds_gui_set_named(gui, id, "devicePixels", bmds_gui_bool(value));
+}
+static inline int bmds_window_get_device_pixels(bmds_gui_t *gui, uint32_t id, bmds_gui_value_t *out) {
+        return bmds_gui_get_named(gui, id, "devicePixels", out);
+}
 
 #ifdef __cplusplus
 }

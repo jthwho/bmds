@@ -56,6 +56,7 @@ set(BMDS_CORE_SRCS
         src/leapseconds.cpp
         src/textdocument.cpp
         src/texttemplate.cpp
+        src/textwrap.cpp
         src/bmp.cpp
         src/imageplan.cpp
         src/imagescaler.cpp

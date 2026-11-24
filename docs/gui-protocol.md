@@ -141,7 +141,8 @@ The answer is a reply (code 0) to sequence 0:
 - **The version:** the major never changes once shipped (a new major would be a new protocol); the
   minor grows as requests are appended. A client speaking a later minor works with an earlier
   server for what they share; it learns which by the server's minor and the extensions.
-- **The display's values** today: `screen` and `workArea`, both Rect. More are appended by name.
+- **The display's values** today: `screen` and `workArea`, both Rect, in logical pixels (§10.8),
+  and `scale`, Int: the UI scale in percent (100 to 300). More are appended by name.
 - **The extensions** are told by name (§11). Today all of them are classes, so their first opcode
   and event code are 0.
 
@@ -484,6 +485,22 @@ Children are placed in the order made. A `Splitter` takes two sides, and a third
   `category`, `visible`), up to four a connection. A `Menu` made under it opens at a right click.
   Events: `activated` (`trigger`, `doubleClick`, `middleClick`, `context`), `scrolled`,
   `availabilityChanged` (whether a tray is there).
+
+### 10.8. Pixels and the UI scale
+
+- **A program's pixel numbers are logical** (`devplan/uiscale.md` §6): the look at 100 %, which
+  the system scales to the display's UI scale (`scale`, §4.1; the Tab5's panel 175 %). That is every
+  size, margin, point and rectangle in the classes: a window's `width`, `height`, minimum size,
+  `margin`, `spacing`, `placement` and `resized`, a box's `margin` and `spacing`, a `Spacer`'s
+  `size`, a splitter's sizes, a status bar field's and a column's width, `Menu.popup`'s point,
+  `geometry`, the menu and drop events' points, the Shell's `workArea`, and Hello's rectangles.
+- **A canvas's picture is logical too:** its `width` and `height`, `PutPixels`, its surface and its
+  mouse's points; the system stretches it onto the screen (blurred, not sharp).
+- **A window that sets `devicePixels`** (before `show`) has its numbers, and its widgets' and
+  canvases', in the screen's own pixels, its canvases drawn sharp: a program that knows the
+  scale (it reads `scale`) and draws for it. At 100 % the two are the same.
+- **Not scaled:** an `Image`'s pixels (an icon is drawn at the icon size the scale asks for), a
+  terminal's cells, `ScreenShare`'s injected pointer (the screen's pixels).
 
 ## 11. Extensions
 

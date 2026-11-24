@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  * See LICENSE file in the project root folder for license information.
  *
- * Recovery's screen (devplan/update.md §12). Text goes through a strip of internal DMA RAM, one
- * row of cells high, and is copied to the surface; the bands and the bar are fills. One task
+ * Recovery's screen (devplan/update.md §12), at the UI scale (devplan/uiscale.md §5.6). Text goes
+ * through a strip of internal DMA RAM, one 1x row of cells high, and is copied to the surface (a
+ * scaled row in bands of it); the bands and the bar are fills. The panel's texts wrap. One task
  * draws what the terminal's changes, the update's progress and the start ask for.
  */
 
@@ -25,7 +26,10 @@
 #include <bmds/system.h>
 #include <bmds/terminalkeys.h>
 #include <bmds/terminalview.h>
+#include <bmds/textwrap.h>
 #include <bmds/thread.h>
+#include <bmds/uiscale.h>
+#include <bmds/utf8.h>
 #include <bmds/update.h>
 #include <bmds/videomodes.h>
 #include "recoveryscreen.h"
@@ -36,24 +40,13 @@ namespace {
 
         constexpr uint16_t Width = 1280;
         constexpr uint16_t Height = 720;
-        constexpr uint16_t CellWidth = 8;
-        constexpr uint16_t CellHeight = 16;
+        constexpr uint16_t StripRows = 16; // the strip: one 1x row of cells; scaled text in bands of it
         constexpr size_t   StripStride = size_t(Width) * 3;
-        constexpr uint16_t Margin = 16; // the text's left edge in the band and the panel
-        constexpr uint16_t TextWidth = Width - 2 * Margin;
-
-        // The band, the panel, a rule, then the terminal.
-        constexpr uint16_t BandHeight = 32;
-        constexpr uint16_t PanelTop = BandHeight;
-        constexpr uint16_t PanelHeight = 104;
-        constexpr uint16_t RuleTop = PanelTop + PanelHeight;
-        constexpr uint16_t RuleHeight = 2;
-        constexpr uint16_t TerminalX = 8;
-        constexpr uint16_t TerminalY = RuleTop + RuleHeight + 6;
-        constexpr uint16_t Columns = (Width - 2 * TerminalX) / CellWidth;
-        constexpr uint16_t Rows = (Height - TerminalY - 4) / CellHeight;
-        constexpr uint16_t BarWidth = 1000;
-        constexpr uint16_t BarHeight = 12;
+        constexpr uint16_t MaxRows = Height / 16;    // the terminal's, at 1x
+        constexpr uint16_t MaxLineCells = Width / 8; // a line of the panel's, at 1x
+        constexpr size_t   MaxWrapped = 8;           // the lines one of the panel's texts wraps into
+        constexpr size_t   MaxItems = 3;             // the panel's texts and its bar
+        constexpr size_t   TextBytes = 192;
 
         constexpr uint32_t BandBackground = 0x6a1010;
         constexpr uint32_t BandText = 0xffc040;
@@ -68,19 +61,14 @@ namespace {
 
         constexpr unsigned DrawTimeoutMs = 1000;
 
-        // Panel redraws the panel whole (a phase changed); Progress only the stage's line and the bar,
-        // which replace their pixels in one go: with one buffer, a fill first would flicker.
+        // Panel redraws the panel; Progress too, while an update runs. Each line replaces its pixels
+        // in one go (with one buffer, a fill first would flicker).
         enum Dirty : uint32_t {
                 Band = 1u << 0,
                 Panel = 1u << 1,
                 Progress = 1u << 2,
                 Terminal = 1u << 3
         };
-
-        // The panel's lines.
-        constexpr uint16_t Line0 = PanelTop + 12;
-        constexpr uint16_t Line1 = Line0 + 22;
-        constexpr uint16_t Line2 = Line1 + 24;
 
         enum class Phase : uint8_t {
                 Idle,
@@ -90,10 +78,174 @@ namespace {
                 FailedStaying
         };
 
+        // The screen's sizes at the UI scale's text factor (devplan/uiscale.md §5.6): the 8x16
+        // font's cells, and everything around them, that many times; the band, the panel (as tall
+        // as its longest texts wrap to: §5.7), a rule, then the terminal.
+        struct Layout {
+                        uint16_t factor = 1;
+                        uint16_t cellWidth = 8, cellHeight = 16;
+                        uint16_t margin = 16; // the text's left edge in the band and the panel
+                        uint16_t textWidth = 0, panelColumns = 0;
+                        uint16_t bandHeight = 32;
+                        uint16_t panelTop = 0, panelHeight = 0, panelLines = 0;
+                        uint16_t padding = 12, pitch = 22; // the panel's: above its first line, line to line
+                        uint16_t ruleTop = 0, ruleHeight = 2;
+                        uint16_t terminalX = 8, terminalY = 0, columns = 0, rows = 0;
+                        uint16_t barHeight = 12, barGap = 16, barWidth = 0, percentWidth = 0;
+
+                        static Layout at(uint16_t factor) {
+                                Layout l;
+                                l.factor = factor;
+                                l.cellWidth = uint16_t(8 * factor);
+                                l.cellHeight = uint16_t(16 * factor);
+                                l.margin = uint16_t(16 * factor);
+                                l.textWidth = uint16_t(Width - 2 * l.margin);
+                                l.panelColumns = uint16_t(l.textWidth / l.cellWidth);
+                                if (l.panelColumns > MaxLineCells) l.panelColumns = MaxLineCells;
+                                l.bandHeight = uint16_t(32 * factor);
+                                l.panelTop = l.bandHeight;
+                                l.padding = uint16_t(12 * factor);
+                                l.pitch = uint16_t(22 * factor);
+                                l.ruleHeight = uint16_t(2 * factor);
+                                l.terminalX = uint16_t(8 * factor);
+                                l.barHeight = uint16_t(12 * factor);
+                                l.barGap = uint16_t(16 * factor);
+                                l.percentWidth = uint16_t(5 * l.cellWidth);
+                                l.barWidth = uint16_t(l.textWidth - l.barGap - l.percentWidth);
+                                return l;
+                        }
+
+                        // With the panel's line count known: the panel's height and the terminal below.
+                        void place(uint16_t lines) {
+                                panelLines = lines;
+                                panelHeight = uint16_t(2 * padding + lines * pitch - (pitch - cellHeight));
+                                ruleTop = uint16_t(panelTop + panelHeight);
+                                terminalY = uint16_t(ruleTop + ruleHeight + 6 * factor);
+                                columns = uint16_t((Width - 2 * terminalX) / cellWidth);
+                                const int room = Height - terminalY - 4 * factor;
+                                rows = uint16_t(room > 0 ? room / cellHeight : 0);
+                                if (rows > MaxRows) rows = MaxRows;
+                                return;
+                        }
+
+                        uint16_t lineTop(uint16_t line) const { return uint16_t(panelTop + padding + line * pitch); }
+        };
+
+        // What the panel says: texts, and the bar where an update's progress shows.
+        struct PanelContent {
+                        struct Item {
+                                        const char *text = nullptr; // null: the bar
+                                        uint32_t    color = 0;
+                        };
+
+                        Item   items[MaxItems];
+                        size_t count = 0;
+                        char   buffers[MaxItems][TextBytes] = {};
+
+                        void add(const char *text, uint32_t color) {
+                                if (count < MaxItems) items[count++] = Item{text, color};
+                                return;
+                        }
+
+                        template <typename... Args> void addf(uint32_t color, const char *format, Args... args) {
+                                if (count >= MaxItems) return;
+                                std::snprintf(buffers[count], TextBytes, format, args...);
+                                add(buffers[count], color);
+                                return;
+                        }
+
+                        void addBar() {
+                                add(nullptr, 0);
+                                return;
+                        }
+        };
+
+        // The panel's texts for a phase (the update's @p version, @p failure, @p stage).
+        void compose(PanelContent &t, Phase phase, const char *version, const char *failure, const char *stage) {
+                switch (phase) {
+                        case Phase::Idle:
+                                t.add("No update is waiting.", PanelText);
+                                t.add("Install one from the card with the keyboard below: update check FILE, then "
+                                      "update apply FILE. update status shows the last one.",
+                                      PanelDim);
+                                t.add("reboot starts the system again, if it is whole.", PanelDim);
+                                break;
+                        case Phase::Running:
+                                t.addf(PanelText, "Installing BMDS %s", version);
+                                t.addf(PanelDim, "%s. Don't turn the power off.", stage);
+                                t.addBar();
+                                break;
+                        case Phase::Applied:
+                                t.addf(GoodText, "BMDS %s is installed.", version);
+                                t.add("Restarting...", PanelDim);
+                                t.addBar();
+                                break;
+                        case Phase::FailedRestarting:
+                                t.addf(BadText, "The update wasn't installed: %s.", failure);
+                                t.add("The system is as it was. Restarting it...", PanelDim);
+                                break;
+                        case Phase::FailedStaying: {
+                                const bool didntStart = std::strcmp(failure, Update::SystemDidntStart) == 0;
+                                if (didntStart || std::strcmp(failure, Update::SystemKeptRestarting) == 0) {
+                                        // No update ran: recovery was started because the system didn't, or
+                                        // because it kept crashing.
+                                        t.add(didntStart ? "The system didn't start." : "The system kept restarting.",
+                                              BadText);
+                                        t.add("Install an update from the card with the keyboard below: update "
+                                              "apply FILE (update check FILE first).",
+                                              PanelDim);
+                                        t.add("reboot tries the system again.", PanelDim);
+                                        break;
+                                }
+                                t.addf(BadText, "The update wasn't installed: %s.", failure);
+                                t.add("The system can't start until an update is installed. Put a card with one in "
+                                      "and type update apply FILE,",
+                                      PanelDim);
+                                t.add("or restart to try the same one again.", PanelDim);
+                                break;
+                        }
+                }
+                return;
+        }
+
+        // The panel lines @p text takes at @p columns.
+        uint16_t linesOf(const PanelContent &text, uint16_t columns) {
+                StringView lines[MaxWrapped];
+                uint16_t   n = 0;
+                for (size_t i = 0; i < text.count; ++i) {
+                        const PanelContent::Item &item = text.items[i];
+                        n = uint16_t(n + (item.text == nullptr ? 1
+                                                               : TextWrap::wrap(StringView(item.text), columns,
+                                                                                Span<StringView>(lines, MaxWrapped))));
+                }
+                return n;
+        }
+
+        // The most lines any phase's texts take at @p columns, with the longest values they hold.
+        uint16_t mostLines(uint16_t columns) {
+                static constexpr const char LongVersion[] = "0000000000000000000000000000000"; // 31: versionText's
+                static constexpr const char LongWords[] = "wwwwwww wwwwwww wwwwwww wwwwwww wwwwwww wwwwwww "
+                                                          "wwwwwww wwwwwww wwwwwww wwwwwww wwwwwww wwwwwww";
+                static constexpr Phase Phases[] = {Phase::Idle, Phase::Running, Phase::Applied, Phase::FailedRestarting,
+                                                   Phase::FailedStaying};
+                static constexpr const char *Failures[] = {LongWords, Update::SystemDidntStart};
+                uint16_t                     most = 0;
+                for (const Phase phase : Phases) {
+                        for (const char *failure : Failures) {
+                                PanelContent text;
+                                compose(text, phase, LongVersion, failure, LongWords);
+                                const uint16_t n = linesOf(text, columns);
+                                if (n > most) most = n;
+                        }
+                }
+                return most;
+        }
+
         struct State {
                         State() : wake(1, 0), console("screen", MemSpace::Psram) {}
 
                         Surface              *surface = nullptr;
+                        Layout                layout;
                         Semaphore             wake;
                         ScreenConsole         console;
                         Thread                drawer;
@@ -106,9 +258,10 @@ namespace {
                         char                       version[33] = {};
                         const char                *failure = nullptr; // written before `phase`
                         // The drawing task's.
-                        uint8_t         *strip = nullptr; // a row of cells, internal DMA RAM
-                        TextCell        *cells = nullptr; // the terminal's, copied under its lock
-                        uint32_t         rowHash[Rows] = {};
+                        uint8_t         *strip = nullptr;     // a 1x row of cells, internal DMA RAM
+                        TextCell        *cells = nullptr;     // the terminal's, copied under its lock
+                        TextCell        *lineCells = nullptr; // a line of the panel's
+                        uint32_t         rowHash[MaxRows] = {};
                         Input::Sink      sink;
                         Update::Observer observer;
         };
@@ -123,7 +276,7 @@ namespace {
 
         // The strip's pixels [from, to) of every row in @p rgb.
         void fillStrip(uint8_t *strip, uint16_t from, uint16_t to, uint32_t rgb) {
-                for (uint16_t y = 0; y < CellHeight; ++y) {
+                for (uint16_t y = 0; y < StripRows; ++y) {
                         uint8_t *p = strip + size_t(y) * StripStride + size_t(from) * 3;
                         for (uint16_t x = from; x < to; ++x) {
                                 *p++ = uint8_t(rgb);
@@ -134,123 +287,96 @@ namespace {
                 return;
         }
 
-        // A line of text at (Margin, @p y), across the text's width, @p fg on @p bg.
-        void drawLine(GlyphRenderer &renderer, uint16_t y, const char *text, uint32_t fg, uint32_t bg) {
-                size_t         used = 0;
-                const uint16_t w = renderer.drawText(StringView(text), Fonts::unscii16, fg, bg, state->strip,
-                                                     StripStride, TextWidth, used);
-                fillStrip(state->strip, w, TextWidth, bg);
-                (void)state->surface->blit(Rect{Margin, y, TextWidth, CellHeight}, state->strip, StripStride,
-                                           DrawTimeoutMs);
+        // @p cells at (@p x, @p y), @p width wide (the rest @p bg): a scaled row of cells, a band of
+        // the strip at a time.
+        void drawCellRow(GlyphRenderer &renderer, Span<const TextCell> cells, uint16_t x, uint16_t y, uint16_t width,
+                         uint32_t bg) {
+                const Layout &l = state->layout;
+                for (uint16_t band = 0; band < l.cellHeight; band = uint16_t(band + StripRows)) {
+                        size_t         used = 0;
+                        const uint16_t w = renderer.drawCellsScaled(cells, Fonts::unscii16, l.factor, band, StripRows,
+                                                                    state->strip, StripStride, width, used);
+                        if (w < width) fillStrip(state->strip, w, width, bg);
+                        (void)state->surface->blit(Rect{x, uint16_t(y + band), width, StripRows}, state->strip,
+                                                   StripStride, DrawTimeoutMs);
+                }
+                return;
+        }
+
+        // @p text (as much as a line holds) at (@p x, @p y), @p width wide, @p fg on @p bg.
+        void drawText(GlyphRenderer &renderer, uint16_t x, uint16_t y, uint16_t width, StringView text, uint32_t fg,
+                      uint32_t bg) {
+                size_t n = 0, at = 0;
+                while (at < text.size() && n < MaxLineCells)
+                        state->lineCells[n++] = TextCell{Utf8::decode(text, at), fg, bg, 0};
+                drawCellRow(renderer, Span<const TextCell>(state->lineCells, n), x, y, width, bg);
                 return;
         }
 
         void drawBand(GlyphRenderer &renderer) {
-                (void)state->surface->fill(Rect{0, 0, Width, BandHeight}, BandBackground, DrawTimeoutMs);
+                const Layout &l = state->layout;
+                (void)state->surface->fill(Rect{0, 0, Width, l.bandHeight}, BandBackground, DrawTimeoutMs);
                 const SystemInfo info = System::info();
-                char             line[Columns + 1];
+                char             line[MaxLineCells + 1];
                 const int        left = std::snprintf(line, sizeof(line), "Recovery Mode");
                 char             right[64];
                 const int r = std::snprintf(right, sizeof(right), "BMDS %s  %s", info.buildVersion, info.boardName);
-                const int columns = TextWidth / CellWidth;
-                if (left > 0 && r > 0 && left + r < columns) {
+                const int        columns = l.panelColumns;
+                if (left > 0 && r > 0 && left + r < columns) { // the version and board when they fit beside it
                         std::memset(line + left, ' ', size_t(columns - left - r));
                         std::memcpy(line + columns - r, right, size_t(r) + 1);
                 }
-                drawLine(renderer, (BandHeight - CellHeight) / 2, line, BandText, BandBackground);
-                (void)state->surface->fill(Rect{0, RuleTop, Width, RuleHeight}, BandBackground, DrawTimeoutMs);
+                drawText(renderer, l.margin, uint16_t((l.bandHeight - l.cellHeight) / 2), l.textWidth, StringView(line),
+                         BandText, BandBackground);
+                (void)state->surface->fill(Rect{0, l.ruleTop, Width, l.ruleHeight}, BandBackground, DrawTimeoutMs);
                 return;
         }
 
         void drawBar(GlyphRenderer &renderer, uint16_t y, uint32_t permille) {
-                const uint16_t filled = uint16_t(uint32_t(BarWidth) * (permille > 1000 ? 1000 : permille) / 1000);
-                const uint16_t barY = uint16_t(y + (CellHeight - BarHeight) / 2);
+                const Layout  &l = state->layout;
+                const uint16_t filled = uint16_t(uint32_t(l.barWidth) * (permille > 1000 ? 1000 : permille) / 1000);
+                const uint16_t barY = uint16_t(y + (l.cellHeight - l.barHeight) / 2);
                 if (filled > 0)
-                        (void)state->surface->fill(Rect{Margin, barY, filled, BarHeight}, BarFill, DrawTimeoutMs);
-                if (filled < BarWidth) {
+                        (void)state->surface->fill(Rect{l.margin, barY, filled, l.barHeight}, BarFill, DrawTimeoutMs);
+                if (filled < l.barWidth) {
                         (void)state->surface->fill(
-                                Rect{uint16_t(Margin + filled), barY, uint16_t(BarWidth - filled), BarHeight},
+                                Rect{uint16_t(l.margin + filled), barY, uint16_t(l.barWidth - filled), l.barHeight},
                                 BarBackground, DrawTimeoutMs);
                 }
                 char percent[16];
                 std::snprintf(percent, sizeof(percent), "%3u%%", static_cast<unsigned>(permille / 10));
-                size_t         used = 0;
-                const uint16_t textX = Margin + BarWidth + 16;
-                const uint16_t w = renderer.drawText(StringView(percent), Fonts::unscii16, PanelText, PanelBackground,
-                                                     state->strip, StripStride, 64, used);
-                fillStrip(state->strip, w, 64, PanelBackground);
-                (void)state->surface->blit(Rect{textX, y, 64, CellHeight}, state->strip, StripStride, DrawTimeoutMs);
+                drawText(renderer, uint16_t(l.margin + l.barWidth + l.barGap), y, l.percentWidth, StringView(percent),
+                         PanelText, PanelBackground);
                 return;
         }
 
-        void drawProgress(GlyphRenderer &renderer) {
-                char line[Columns + 1];
-                std::snprintf(line, sizeof(line), "%s. Don't turn the power off.",
-                              Update::stageText(state->stage.load(std::memory_order_relaxed)));
-                drawLine(renderer, Line1, line, PanelDim, PanelBackground);
-                drawBar(renderer, Line2, state->permille.load(std::memory_order_relaxed));
-                return;
-        }
-
+        // The panel's lines, each over the one before (no flicker), then the lines it no longer uses.
         void drawPanel(GlyphRenderer &renderer) {
-                (void)state->surface->fill(Rect{0, PanelTop, Width, PanelHeight}, PanelBackground, DrawTimeoutMs);
-                const uint16_t y0 = Line0, y1 = Line1, y2 = Line2;
-                char           line[Columns + 1];
-                const Phase    phase = state->phase.load(std::memory_order_acquire);
-                switch (phase) {
-                        case Phase::Idle:
-                                drawLine(renderer, y0, "No update is waiting.", PanelText, PanelBackground);
-                                drawLine(renderer, y1,
-                                         "Install one from the card with the keyboard below: update check FILE, "
-                                         "then update apply FILE. update status shows the last one.",
-                                         PanelDim, PanelBackground);
-                                drawLine(renderer, y2, "reboot starts the system again, if it is whole.", PanelDim,
-                                         PanelBackground);
-                                break;
-                        case Phase::Running: {
-                                std::snprintf(line, sizeof(line), "Installing BMDS %s", state->version);
-                                drawLine(renderer, y0, line, PanelText, PanelBackground);
-                                drawProgress(renderer);
-                                break;
+                const Layout &l = state->layout;
+                const Phase   phase = state->phase.load(std::memory_order_acquire);
+                PanelContent  text;
+                compose(text, phase, state->version, state->failure != nullptr ? state->failure : "",
+                        Update::stageText(state->stage.load(std::memory_order_relaxed)));
+                const uint32_t permille =
+                        phase == Phase::Applied ? 1000 : state->permille.load(std::memory_order_relaxed);
+                uint16_t line = 0;
+                for (size_t i = 0; i < text.count && line < l.panelLines; ++i) {
+                        const PanelContent::Item &item = text.items[i];
+                        if (item.text == nullptr) {
+                                drawBar(renderer, l.lineTop(line++), permille);
+                                continue;
                         }
-                        case Phase::Applied:
-                                std::snprintf(line, sizeof(line), "BMDS %s is installed.", state->version);
-                                drawLine(renderer, y0, line, GoodText, PanelBackground);
-                                drawLine(renderer, y1, "Restarting...", PanelDim, PanelBackground);
-                                drawBar(renderer, y2, 1000);
-                                break;
-                        case Phase::FailedRestarting:
-                                std::snprintf(line, sizeof(line), "The update wasn't installed: %s.", state->failure);
-                                drawLine(renderer, y0, line, BadText, PanelBackground);
-                                drawLine(renderer, y1, "The system is as it was. Restarting it...", PanelDim,
+                        StringView   lines[MaxWrapped];
+                        const size_t n = TextWrap::wrap(StringView(item.text), l.panelColumns,
+                                                        Span<StringView>(lines, MaxWrapped));
+                        for (size_t k = 0; k < n && line < l.panelLines; ++k)
+                                drawText(renderer, l.margin, l.lineTop(line++), l.textWidth, lines[k], item.color,
                                          PanelBackground);
-                                break;
-                        case Phase::FailedStaying:
-                                const bool didntStart = std::strcmp(state->failure, Update::SystemDidntStart) == 0;
-                                if (didntStart || std::strcmp(state->failure, Update::SystemKeptRestarting) == 0) {
-                                        // No update ran: recovery was started because the system didn't, or
-                                        // because it kept crashing.
-                                        drawLine(renderer, y0,
-                                                 didntStart ? "The system didn't start."
-                                                            : "The system kept restarting.",
-                                                 BadText, PanelBackground);
-                                        drawLine(renderer, y1,
-                                                 "Install an update from the card with the keyboard below: update "
-                                                 "apply FILE (update check FILE first).",
-                                                 PanelDim, PanelBackground);
-                                        drawLine(renderer, y2, "reboot tries the system again.", PanelDim,
-                                                 PanelBackground);
-                                        break;
-                                }
-                                std::snprintf(line, sizeof(line), "The update wasn't installed: %s.", state->failure);
-                                drawLine(renderer, y0, line, BadText, PanelBackground);
-                                drawLine(renderer, y1,
-                                         "The system can't start until an update is installed. Put a card with one in "
-                                         "and type update apply FILE,",
-                                         PanelDim, PanelBackground);
-                                drawLine(renderer, y2, "or restart to try the same one again.", PanelDim,
-                                         PanelBackground);
-                                break;
+                }
+                if (line < l.panelLines) {
+                        const uint16_t top = l.lineTop(line);
+                        (void)state->surface->fill(Rect{0, top, Width, uint16_t(l.panelTop + l.panelHeight - top)},
+                                                   PanelBackground, DrawTimeoutMs);
                 }
                 return;
         }
@@ -266,6 +392,7 @@ namespace {
         }
 
         void drawTerminal(GlyphRenderer &renderer) {
+                const Layout &l = state->layout;
                 // Changes from here on ask again: none is lost between the copy and this.
                 state->console.drawn();
                 const TerminalColors colors;
@@ -274,25 +401,22 @@ namespace {
                         TerminalScreen       &screen = lock.screen();
                         state->applicationCursor.store(screen.isApplicationCursorKeys(), std::memory_order_relaxed);
                         const int cursorRow = screen.isCursorVisible() ? screen.cursorRow() : -1;
-                        for (uint16_t r = 0; r < Rows && r < screen.rows(); ++r) {
-                                TextCell    *row = state->cells + size_t(r) * Columns;
+                        for (uint16_t r = 0; r < l.rows && r < screen.rows(); ++r) {
+                                TextCell    *row = state->cells + size_t(r) * l.columns;
                                 const size_t n = TerminalView::row(
-                                        screen, r, colors, r == cursorRow ? screen.cursorColumn() : -1, row, Columns);
-                                for (size_t i = n; i < Columns; ++i)
+                                        screen, r, colors, r == cursorRow ? screen.cursorColumn() : -1, row, l.columns);
+                                for (size_t i = n; i < l.columns; ++i)
                                         row[i] = TextCell{' ', colors.text, colors.background, 0};
                         }
                 }
-                for (uint16_t r = 0; r < Rows; ++r) {
-                        const TextCell *row = state->cells + size_t(r) * Columns;
-                        const uint32_t  h = hashCells(row, Columns);
+                for (uint16_t r = 0; r < l.rows; ++r) {
+                        const TextCell *row = state->cells + size_t(r) * l.columns;
+                        const uint32_t  h = hashCells(row, l.columns);
                         if (h == state->rowHash[r]) continue;
                         state->rowHash[r] = h;
-                        size_t used = 0;
-                        (void)renderer.drawCells(Span<const TextCell>(row, Columns), Fonts::unscii16, state->strip,
-                                                 StripStride, Columns * CellWidth, used);
-                        (void)state->surface->blit(
-                                Rect{TerminalX, uint16_t(TerminalY + r * CellHeight), Columns * CellWidth, CellHeight},
-                                state->strip, StripStride, DrawTimeoutMs);
+                        drawCellRow(renderer, Span<const TextCell>(row, l.columns), l.terminalX,
+                                    uint16_t(l.terminalY + r * l.cellHeight), uint16_t(l.columns * l.cellWidth),
+                                    colors.background);
                 }
                 return;
         }
@@ -303,12 +427,7 @@ namespace {
                         (void)state->wake.acquire(WaitForever);
                         const uint32_t dirty = state->dirty.exchange(0, std::memory_order_acq_rel);
                         if ((dirty & Band) != 0) drawBand(renderer);
-                        if ((dirty & Panel) != 0) {
-                                drawPanel(renderer);
-                        } else if ((dirty & Progress) != 0 &&
-                                   state->phase.load(std::memory_order_acquire) == Phase::Running) {
-                                drawProgress(renderer);
-                        }
+                        if ((dirty & (Panel | Progress)) != 0) drawPanel(renderer);
                         if ((dirty & Terminal) != 0) drawTerminal(renderer);
                         // Shown: at once single-buffered; turned onto a panel, by its present.
                         if (dirty != 0) (void)state->surface->present(DrawTimeoutMs);
@@ -373,9 +492,14 @@ Error RecoveryScreen::init() {
                 bmdsWarn("Recovery: no screen (%s): the serial console only", err.desc());
                 return Error::Ok;
         }
+        // The scale Display::start() set (display/scale), at the bitmap font's whole factor.
+        const uint16_t factor = uint16_t(UiScale::textWhole() > 3 ? 3 : UiScale::textWhole());
+        Layout         layout = Layout::at(factor);
+        layout.place(mostLines(layout.panelColumns));
         void *memory = Memory::alloc(MemSpace::Internal, sizeof(State));
-        auto *strip = static_cast<uint8_t *>(Memory::alloc(MemSpace::InternalDma, StripStride * CellHeight));
-        auto *cells = static_cast<TextCell *>(Memory::alloc(MemSpace::Psram, sizeof(TextCell) * Columns * Rows));
+        auto *strip = static_cast<uint8_t *>(Memory::alloc(MemSpace::InternalDma, StripStride * StripRows));
+        auto *cells = static_cast<TextCell *>(Memory::alloc(
+                MemSpace::Psram, sizeof(TextCell) * (size_t(layout.columns) * layout.rows + MaxLineCells)));
         if (memory == nullptr || strip == nullptr || cells == nullptr) {
                 Memory::free(memory);
                 Memory::free(strip);
@@ -385,12 +509,15 @@ Error RecoveryScreen::init() {
         }
         state = new (memory) State;
         state->surface = &display->surface();
+        state->layout = layout;
         state->strip = strip;
         state->cells = cells;
+        state->lineCells = cells + size_t(layout.columns) * layout.rows;
         for (uint32_t &h : state->rowHash) h = ~0u; // every row drawn the first time
-        err = state->console.resize(Columns, Rows);
+        err = state->console.resize(layout.columns, layout.rows);
         if (err.isError()) return err;
         (void)state->surface->fill(state->surface->bounds(), TerminalBackground, DrawTimeoutMs);
+        (void)state->surface->fill(Rect{0, layout.panelTop, Width, layout.panelHeight}, PanelBackground, DrawTimeoutMs);
         state->console.setChangedHook([](void *) { poke(Terminal); }, nullptr);
         state->sink.key = onKey;
         Input::setSink(&state->sink);

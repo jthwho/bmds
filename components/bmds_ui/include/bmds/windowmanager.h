@@ -585,6 +585,13 @@ class WindowManager {
                  */
                 Error resize(uint8_t id, uint16_t width, uint16_t height);
 
+                /**
+                 * @brief Sets the strip panel @p id reserves (`WindowConfig::reserve`), shown: the
+                 *        work area follows (a panel grown with the UI scale, devplan/uiscale.md).
+                 * @return `Ok`, `NotFound`, or `InvalidState` (not a panel, or not running).
+                 */
+                Error setReserve(uint8_t id, uint16_t reserve);
+
                 /** @brief Puts window @p id on top (focused), restoring it if minimized. */
                 Error raise(uint8_t id);
 

@@ -287,6 +287,17 @@ Error GuiWindow::setLevel(WindowManager::Level level, uint16_t reserve) {
         return Error::Ok;
 }
 
+Error GuiWindow::setReserve(uint16_t reserve) {
+        if (_config.level != WindowManager::Level::Panel) return Error::InvalidState;
+        const uint8_t id = this->id();
+        if (id != 0) {
+                const Error err = _app.windowManager().setReserve(id, reserve);
+                if (err.isError()) return err;
+        }
+        _config.reserve = reserve;
+        return Error::Ok;
+}
+
 Error GuiWindow::setDecorations(uint8_t decorations) {
         if (!WindowFrame::isValid(decorations)) return Error::Invalid;
         const uint8_t id = this->id();

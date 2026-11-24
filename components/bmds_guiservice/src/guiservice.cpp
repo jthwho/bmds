@@ -19,6 +19,7 @@
 #include <bmds/taskowner.h>
 #include <bmds/streampair.h>
 #include <bmds/windowmanager.h>
+#include "canvasscaler.h"
 #include "guiatoms.h"
 #include "guiconnection.h"
 #include "guiservicepriv.h"
@@ -103,6 +104,7 @@ Error GuiService::init(ProgramLauncher &launcher) {
         const Error err = GuiAtoms::init();
         if (err.isError()) return err;
         GuiConnection::initRegistry();
+        CanvasScaler::init(); // a logical canvas's stretch
         GuiOpener::set(open, GuiConnection::canvasSurface, GuiConnection::screenCapture);
         return Error::Ok;
 }

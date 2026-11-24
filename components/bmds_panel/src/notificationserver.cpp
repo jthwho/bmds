@@ -20,7 +20,8 @@
 #include <bmds/bitmapfont.h>
 #include <bmds/icon.h>
 #include <bmds/inputevent.h>
-#include <bmds/lineeditmodel.h>
+#include <bmds/textwrap.h>
+#include <bmds/utf8.h>
 #include <bmds/memory.h>
 #include <bmds/menulayout.h>
 #include <bmds/string.h>
@@ -130,6 +131,27 @@ namespace {
                 return Pad + BigIcon + Pad;
         }
 
+        // A wrapped line at (@p x, @p y), @p width wide; @p cut: the text went on past it, so it
+        // ends in "…" (the line shortened to make room).
+        void textLine(Painter &painter, uint16_t x, uint16_t y, StringView line, const Font &font, uint32_t fg,
+                      uint32_t bg, uint16_t width, bool cut) {
+                if (!cut) {
+                        (void)painter.text(x, y, line, font, fg, bg, width);
+                        return;
+                }
+                static constexpr StringView Ellipsis("\u2026");
+                const uint32_t              ew = font.textWidth(Ellipsis);
+                while (!line.isEmpty() && font.textWidth(line) + ew > width) {
+                        size_t end = line.size() - 1;
+                        while (end > 0 && Utf8::isContinuation(uint8_t(line[end]))) --end;
+                        line = line.left(end);
+                }
+                const uint32_t lw = font.textWidth(line);
+                (void)painter.text(x, y, line, font, fg, bg, uint16_t(lw));
+                (void)painter.text(int(x + lw), y, Ellipsis, font, fg, bg, uint16_t(width > lw ? width - lw : 0));
+                return;
+        }
+
 } // namespace
 
 // ---- NotificationBalloon
@@ -142,9 +164,21 @@ uint16_t NotificationBalloon::setNotification(const Notification &n) {
         _id = n.id;
         _changed = n.changed;
         _icon = _server.iconOf(_n, BigIcon);
+        // Wrapped in its font (uiscale.md §5.7): the title beside the close box, the body across.
+        const Font font = this->font();
+        const auto measure = [](void *arg, StringView piece) {
+                return static_cast<const Font *>(arg)->textWidth(piece);
+        };
         const uint16_t width = uint16_t(Width - textX() - Pad);
-        _lineCount = TextWrap::wrap(StringView(_n.body), uint16_t(width / UiScale::px(8)),
-                                    Span<StringView>(_lines, MaxLines));
+        const uint16_t titleWidth = uint16_t(width > CloseSide + Pad ? width - CloseSide - Pad : 0);
+        _titleCount = TextWrap::wrap(StringView(_n.title), titleWidth, measure, const_cast<Font *>(&font),
+                                     Span<StringView>(_titleLines, MaxTitleLines + 1));
+        _titleCut = _titleCount > MaxTitleLines;
+        if (_titleCut) _titleCount = MaxTitleLines;
+        _lineCount = TextWrap::wrap(StringView(_n.body), width, measure, const_cast<Font *>(&font),
+                                    Span<StringView>(_lines, MaxLines + 1));
+        _cut = _lineCount > MaxLines;
+        if (_cut) _lineCount = MaxLines;
         for (Button *&b : _buttons) {
                 if (b != nullptr) b->destroy();
                 b = nullptr;
@@ -157,7 +191,7 @@ uint16_t NotificationBalloon::setNotification(const Notification &n) {
                 _buttons[i]->setData(uint32_t(i + 1));
                 _buttons[i]->setClicked(actionClicked, this);
         }
-        const uint16_t text = uint16_t((2 + _lineCount) * textHeight());
+        const uint16_t text = uint16_t((1 + (_titleCount > 0 ? _titleCount : 1) + _lineCount) * textHeight());
         uint16_t       h = uint16_t(Pad + (text > BigIcon ? text : BigIcon) + Pad);
         if (_n.actionCount > 0) h = uint16_t(h + buttonHeight() + Pad);
         _height = h;
@@ -212,12 +246,17 @@ void NotificationBalloon::paint(Painter &painter) {
         uint16_t       y = uint16_t(g.y + Pad);
         (void)painter.text(x, y, StringView(_n.app), font(), p.color(Role::DisabledText), face, room);
         drawClose(painter, close.x, close.y, p.color(Role::FaceText), face);
-        y = uint16_t(y + textHeight());
-        (void)painter.text(x, y, StringView(_n.title), font(), p.color(Role::FaceText), face, room);
+        const Font     f = font();
+        const uint32_t ink = p.color(Role::FaceText);
+        for (size_t i = 0; i < _titleCount; ++i) {
+                y = uint16_t(y + textHeight());
+                textLine(painter, x, y, _titleLines[i], f, ink, face, room, _titleCut && i + 1 == _titleCount);
+        }
+        if (_titleCount == 0) y = uint16_t(y + textHeight());
         const uint16_t width = uint16_t(g.right() - Pad - x);
         for (size_t i = 0; i < _lineCount; ++i) {
                 y = uint16_t(y + textHeight());
-                (void)painter.text(x, y, _lines[i], font(), p.color(Role::FaceText), face, width);
+                textLine(painter, x, y, _lines[i], f, ink, face, width, _cut && i + 1 == _lineCount);
         }
         return;
 }

@@ -13,6 +13,7 @@
 #include <bmds/config.h>
 #include <bmds/filehandle.h>
 #include <bmds/result.h>
+#include <bmds/ppa.h>
 #include <bmds/swapchain.h>
 #include <bmds/waitlist.h>
 
@@ -75,6 +76,14 @@ class CanvasSurface final : public SwapChain {
                  * @return True if there was one (else nothing is painted).
                  */
                 bool paint(Painter &painter, int x, int y, uint16_t width, uint16_t height);
+
+                /**
+                 * @brief Stretches the newest presented buffer, at most @p width × @p height of it,
+                 *        by @p scale16 into @p to (RGB565, DMA memory: a logical canvas's device copy,
+                 *        devplan/uiscale.md §6). The painter's thread.
+                 * @return True if there was one, stretched.
+                 */
+                bool stretch(const Ppa::Picture &to, uint16_t width, uint16_t height, uint16_t scale16);
 
                 // SwapChain
                 Result<uint32_t> present(uint8_t index, Span<const Rect> damage) override;
