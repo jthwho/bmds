@@ -95,6 +95,17 @@ namespace Clock {
         Error set(Timestamp wall, ClockSource source);
 
         /**
+         * @brief A battery-backed clock's writer (devplan/time.md §10), told after each `set()` by
+         *        a source other than `Rtc` (which is what it reads back; @p step true) and each
+         *        `adjust()` (a source steering it: @p step false, written at its own pace). Runs on
+         *        the caller's task; may block for a bus transaction.
+         */
+        using HardwareClockWriter = void (*)(bool step);
+
+        /** @brief Has @p writer told (null: none). */
+        void setHardwareClockWriter(HardwareClockWriter writer);
+
+        /**
          * @brief Slews @p offsetNs in at 500 ppm (`adjtime`), replacing what was left.
          * @return The part of the previous adjustment not yet applied.
          */

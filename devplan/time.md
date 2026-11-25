@@ -150,3 +150,32 @@ A name the database doesn't have is refused (`clock: unknown time zone 'Europe/B
 **Testing:**
 - **Host:** the bundle's reader on the real 2026e bundle (built by the host test build when `zic` is found) and on made-up ones (aliases, a damaged or truncated bundle refused); every zone's footer parses as a `TimeZone`; the virtual directory's listing and reads; names in the kernel zone, pending until the bundle's filesystem mounts; the shell's `TZ` names.
 - **Board:** `TZ=Europe/Berlin date` against the POSIX string; `progtest` `localtime` of a 1990 date in a zone whose rules changed since (history from the file); `clock zone` with a name at boot from `/boot/autoexec.sh` before the card mounts (UTC and `clock` showing it pending, then the zone once it mounts); a POSIX string in `/boot/profile` with no card; the card removed (the directory empties, the kernel keeps the rules it has).
+
+## 10. A battery-backed clock: the Tab5's RX8130CE (done, 2026-11-24)
+
+The Tab5 has an Epson RX8130CE on the system I²C bus (0x32), on the standby rail with a
+rechargeable backup cell (BT1, charged through R38); its nIRQ switches the board on through the
+power MCU. The RTC domain's record (§3) carries the clock across resets; this carries it across
+power-offs.
+
+- **The board:** `BoardRtc` (chip, bus, address, `wakesBoard`). Its register arithmetic
+  (`Rx8130Regs`: the seven BCD time registers to and from UTC seconds, 2000-2099) is portable and
+  host-tested.
+- **At boot** (stage `rtc`, after `lines`): the chip's flags read (an alarm that had come is
+  logged and cleared, the interrupt let go), its backup switch-over and charge enabled (INIEN,
+  CHGEN: M5Stack's setting), and, if nothing set the clock (no reset record: a power-off), the
+  clock set from it with source `Rtc`. A chip that lost its time (VLF) is said so and not used.
+- **Written** (`HardwareClock::write()`, to the nearest second, its divider restarted with STOP)
+  each time a better source sets the clock (`Clock::setHardwareClockWriter()`, the kernel's hook:
+  the kernel doesn't know the driver), each time one steers it (`adjust()`: at most hourly), and at
+  shutdown unless its own reading at boot is all the clock has had.
+- **Waking:** `poweroff -w DURATION` (to the next whole minute) and `poweroff -a HH:MM` (local)
+  set its alarm; the board switches on then. **Its wake-up timer doesn't switch the Tab5 on**
+  (tried: the timer's flag was set at the next boot, the board still off; its interrupt is a pulse);
+  the alarm's holds the line low until cleared, which the power MCU takes (M5Stack's demo uses the
+  alarm too). Its resolution is a minute, its reach 28 days (it compares minute, hour, day).
+- **`rtc [save | load]`:** the chip's time against the system clock's, the cell, the wake-up flags
+  at boot; save the system clock into it, or set the system clock from it.
+- **Measured:** `poweroff -w 60s` at 22:58:47 came back at 23:00:02 (the alarm at 23:00); the clock
+  from the chip at boot (18 ms into it), NTP 0.29 s off after (its whole seconds: up to half a
+  second at each end). The stage takes 1.8 ms. bmds0 has none: `rtc` and the wake options say so.

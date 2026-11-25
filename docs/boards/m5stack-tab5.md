@@ -166,6 +166,9 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   4-channel TDM capture: two mics, a loopback of the left output for echo cancelling, the headset
   mic). Speaker through an NS4150B (SPK_EN); headphone jack HP_DET. **GPIO26/27 are the second
   full-speed USB PHY's pads**, so the console PHY swap (`usbDeviceOnConsole`) is impossible here.
+- **RX8130CE (RTC):** standby rail, backup cell BT1 charged through R38. Its alarm switches the
+  board on from off (nIRQ held low); its wake-up timer doesn't (a pulse). Stored in UTC
+  (`devplan/time.md` §10).
 - **ES7210 (capture):** its mode register 0x08 needs bit 4 (0x10, as M5Unified writes; Espressif's
   driver writes 0x00): without it SDOUT1 carries samples in only 2 frames of every 16. TDM order
   on SDOUT1: MIC1, MIC3 (the left output's loopback), MIC2, MIC4 (the headset mic); the loopback

@@ -10,6 +10,7 @@
 
 set(BMDS_DRIVERS_PORTABLE_SRCS
         src/edid.cpp
+        src/rx8130regs.cpp
         src/memtest.cpp
         src/videomodes.cpp)
 
@@ -23,6 +24,7 @@ if(COMMAND idf_component_register)
                                     src/boardlines.cpp
                                     src/display.cpp
                                     src/displaycommand.cpp
+                                    src/hardwareclock.cpp
                                     src/displayppa.cpp
                                     src/displayregs.cpp
                                     src/dsipanel.cpp

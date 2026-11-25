@@ -163,17 +163,33 @@ void Clock::saveResetRecord() {
         return;
 }
 
+namespace {
+        constinit std::atomic<Clock::HardwareClockWriter> hardwareClockWriter{nullptr};
+} // namespace
+
+void Clock::setHardwareClockWriter(HardwareClockWriter writer) {
+        hardwareClockWriter.store(writer, std::memory_order_release);
+        return;
+}
+
 Error Clock::set(Timestamp wall, ClockSource source) {
         if (source == ClockSource::None) return Error::Invalid;
         model.update([&](ClockModel &m) { m.set(monotonicNs(), wall, source); });
         Detail::setLibcTime(wall.ns);
         saveResetRecord();
+        // A battery-backed clock follows a better source (not itself).
+        if (source != ClockSource::Rtc) {
+                const HardwareClockWriter writer = hardwareClockWriter.load(std::memory_order_acquire);
+                if (writer != nullptr) writer(true);
+        }
         return Error();
 }
 
 int64_t Clock::adjust(int64_t offsetNs) {
         const int64_t previous = model.update([&](ClockModel &m) { return m.adjust(monotonicNs(), offsetNs); });
         saveResetRecord();
+        const HardwareClockWriter writer = hardwareClockWriter.load(std::memory_order_acquire);
+        if (writer != nullptr) writer(false);
         return previous;
 }
 

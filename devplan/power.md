@@ -161,4 +161,5 @@ written for "a gauge", the INA226 its first.
    battery, off at the one that saw the supply again. The log tells a state (source, charging, the
    status line) only once it has held a minute: on a laptop's port the charger's status line flipped
    every 35-40 s, a line each time; now none.)
-6. Later: sleep with the screen off, measured; waking by the RTC (step 13) and motion (step 14).
+6. Later: sleep with the screen off, measured; waking by motion (step 14). Waking from off by the
+   RTC's alarm is done (`poweroff -w`/`-a`, devplan/time.md §10, 2026-11-24).

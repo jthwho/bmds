@@ -269,6 +269,20 @@ enum class BoardGauge : uint8_t {
         Ina226, ///< TI INA226: the pack's voltage and the current through a shunt.
 };
 
+/** @brief Real-time clock chips (devplan/time.md §10). */
+enum class BoardRtcChip : uint8_t {
+        None,   ///< None (the chip's RTC domain keeps time only across resets).
+        Rx8130, ///< Epson RX8130CE, battery-backed.
+};
+
+/** @brief A battery-backed real-time clock. */
+struct BoardRtc {
+                BoardRtcChip chip = BoardRtcChip::None;
+                uint8_t      i2c = 0;            ///< Its bus (`Board::i2c`'s index).
+                uint8_t      address = 0;        ///< Its 7-bit address.
+                bool         wakesBoard = false; ///< Its interrupt switches the board on from off.
+};
+
 /**
  * @brief The board's power (devplan/power.md): its battery's gauge and pack, the charger's
  *        lines, the power-off line, switchable supplies. Absent where it isn't.
@@ -439,6 +453,7 @@ struct Board {
                 BoardTouch                 touch = {};            ///< A touch screen, if any.
                 BoardWifi                  wifi = {};             ///< A Wi-Fi coprocessor, if any.
                 BoardPower                 power = {};            ///< Its battery and power lines, if any.
+                BoardRtc                   rtc = {};              ///< A battery-backed clock, if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {

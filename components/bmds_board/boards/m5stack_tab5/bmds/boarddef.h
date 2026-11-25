@@ -366,6 +366,9 @@ namespace Detail {
                                 .usbA = UsbAPower,
                                 .ext5v = Ext5vOn,
                         },
+                // The RX8130CE on the standby rail with a backup cell (charged through R38); nIRQ
+                // switches the board on through the power MCU (E_TRG).
+                .rtc = {.chip = BoardRtcChip::Rx8130, .i2c = 0, .address = 0x32, .wakesBoard = true},
         };
 
 } // namespace Detail

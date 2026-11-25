@@ -58,6 +58,7 @@ add_executable(bmds_host_tests
         decoder.cpp
         dragdrop.cpp
         edid.cpp
+        rx8130.cpp
         futex.cpp
         gui.cpp
         uiscale.cpp
