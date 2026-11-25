@@ -17,6 +17,9 @@ long __bmds_oss_ioctl(long fd, unsigned long request, void *arg);
 /* The bytes an audio fd takes without waiting, or -1 if @p fd isn't one. */
 long __bmds_oss_room(long fd);
 
+/* The captured bytes an audio fd has to read now, or -1 if @p fd isn't one that captures. */
+long __bmds_oss_ready(long fd);
+
 /* @p fd was closed: forgets what it kept for it. */
 void __bmds_oss_closed(long fd);
 

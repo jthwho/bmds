@@ -374,7 +374,7 @@ class RtStream final : public AudioStream {
                 /** @brief A period for the client to make (`cycle()`). */
                 struct Period {
                                 float       *out = nullptr; ///< `frames` × `channels` floats, interleaved.
-                                const float *in = nullptr;  ///< The input's (capture, later): null.
+                                const float *in = nullptr;  ///< The input's period (`takesInput()`), else null.
                                 uint32_t     frames = 0;
                                 uint8_t      channels = 0;
                                 uint32_t     rateHz = 0;
@@ -394,7 +394,18 @@ class RtStream final : public AudioStream {
                  *        @p periodFrames is the period asked for (0: the device's).
                  * @return `Ok`, `Invalid`, or `NoMem`.
                  */
-                Error open(uint8_t channels, uint32_t periodFrames, MemSpace space);
+                Error open(uint8_t channels, uint32_t periodFrames, MemSpace space, bool input = false);
+
+                /** @brief Returns true if its periods carry the captured input (opened with it). */
+                bool takesInput() const { return _in != nullptr; }
+
+                /**
+                 * @brief The engine's: the period just captured, @p frames stereo frames of the
+                 *        chosen input, for the client's next `cycle()` (double-buffered: the one it
+                 *        was given stays put for a period).
+                 * @hotpath
+                 */
+                void putInput(const float *stereo, uint32_t frames);
 
                 /** @brief Frees the output. */
                 void close();
@@ -495,6 +506,9 @@ class RtStream final : public AudioStream {
                 };
 
                 float                         *_out = nullptr;
+                float                         *_in = nullptr; // two periods of input, `_inFront` the newest
+                std::atomic<uint8_t>           _inFront{0};
+                bool                           _inputCounted = false; // its device's: counted as a capture user
                 MemSpace                       _space = MemSpace::Internal;
                 uint8_t                        _channels = 0;
                 uint32_t                       _periodFrames = 0;

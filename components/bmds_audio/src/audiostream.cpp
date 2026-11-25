@@ -327,13 +327,22 @@ RtStream::~RtStream() {
         close();
 }
 
-Error RtStream::open(uint8_t channels, uint32_t periodFrames, MemSpace space) {
+Error RtStream::open(uint8_t channels, uint32_t periodFrames, MemSpace space, bool input) {
         if (channels < 1 || channels > 2 || periodFrames > MaxFrames) return Error::Invalid;
         close();
         const size_t bytes = MaxFrames * channels * sizeof(float);
         _out = static_cast<float *>(Memory::alloc(space, bytes));
         if (_out == nullptr) return Error::NoMem;
         std::memset(_out, 0, bytes);
+        if (input) {
+                _in = static_cast<float *>(Memory::alloc(space, 2 * bytes));
+                if (_in == nullptr) {
+                        close();
+                        return Error::NoMem;
+                }
+                std::memset(_in, 0, 2 * bytes);
+                _inFront.store(0, std::memory_order_relaxed);
+        }
         _space = space;
         _channels = channels;
         _periodFrames = periodFrames;
@@ -343,7 +352,23 @@ Error RtStream::open(uint8_t channels, uint32_t periodFrames, MemSpace space) {
 
 void RtStream::close() {
         Memory::free(_out);
+        Memory::free(_in);
         _out = nullptr;
+        _in = nullptr;
+        return;
+}
+
+void RtStream::putInput(const float *stereo, uint32_t frames) {
+        if (_in == nullptr) return;
+        if (frames > MaxFrames) frames = MaxFrames;
+        const uint8_t back = _inFront.load(std::memory_order_relaxed) ^ 1;
+        float        *dst = _in + size_t(back) * MaxFrames * _channels;
+        if (_channels == 1) {
+                for (uint32_t f = 0; f < frames; ++f) dst[f] = 0.5f * (stereo[2 * f] + stereo[2 * f + 1]);
+        } else {
+                std::memcpy(dst, stereo, size_t(frames) * 2 * sizeof(float));
+        }
+        _inFront.store(back, std::memory_order_release);
         return;
 }
 
@@ -393,7 +418,9 @@ Error RtStream::cycle(Period *next, Interrupt *interrupt, const float *written) 
                 _givenFrames = o.frames <= MaxFrames ? o.frames : MaxFrames;
                 _given.store(o.number, std::memory_order_release);
                 next->out = _out;
-                next->in = nullptr;
+                next->in = _in != nullptr
+                                   ? _in + size_t(_inFront.load(std::memory_order_acquire)) * MaxFrames * _channels
+                                   : nullptr;
                 next->frames = o.frames;
                 next->channels = _channels;
                 next->rateHz = _rateHz.load(std::memory_order_relaxed);

@@ -77,7 +77,7 @@ class Es7210 {
                 uint16_t   _chipId = 0;
                 bool       _running = false;
                 int16_t    _faultReg = -1;
-                // The mics 30 dB; MIC3, the left output's loopback (line level), 0 dB (Tab5).
+                // The mics 30 dB; MIC3 (the left output's loopback on the Tab5) as the device sets it.
                 uint8_t _gain[Inputs] = {10, 10, 0, 10};
 };
 

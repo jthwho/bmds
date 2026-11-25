@@ -497,7 +497,8 @@ typedef struct bmds_sysconf_param_t {
 typedef struct bmds_audio_config_t {
                 uint32_t size;         /**< Set by the caller: `sizeof(bmds_audio_config_t)`. */
                 uint32_t format;       /**< `BMDS_AUDIO_U8`... */
-                uint32_t channels;     /**< 1 or 2 (interleaved, left first). */
+                uint32_t channels;     /**< 1 or 2 (interleaved, left first); a capture alone also 4
+                                            (every input raw, at the device's rate: `inputs` says which). */
                 uint32_t rate;         /**< Frames a second: any from the status's `min_rate` to `max_rate`. */
                 uint32_t ring_frames;  /**< The buffer (0: 100 ms); rounded up to a power of two in bytes. */
                 uint32_t start_frames; /**< Plays once this many are queued (0: half the ring). */
@@ -534,6 +535,28 @@ typedef struct bmds_audio_config_t {
 #define BMDS_AUDIO_PAUSED 3u   /**< Paused (`BMDS_AUDIO_PAUSE`): its ring is kept. */
 #define BMDS_AUDIO_DRAINING 4u /**< Playing what is queued, then idle. */
 #define BMDS_AUDIO_MIXER 5u    /**< A mixer (`/dev/mixer`): only the device's fields mean anything. */
+#define BMDS_AUDIO_CAPTURING 6u /**< An fd opened only to read, capturing (appended 2026-11-24). */
+
+/**
+ * @brief Capture (appended 2026-11-24, `devplan/audio.md` §28). Opening an audio device to read
+ *        captures; read-write plays and captures on one fd, one configuration for both. Capture
+ *        starts at the first `read`, `io_poll` or `BMDS_AUDIO_START`, and runs until the close or
+ *        `BMDS_AUDIO_DROP`. A read blocks until all it asks for is there (whole frames).
+ *        A full ring drops its OLDEST frames (`dropped_frames`): a late reader catches up to now.
+ *        `audio/dspN/input` chooses what one or two channels take (the built-in mics as a pair,
+ *        or the headset mic in both); four take every input raw. Opening to read fails with
+ *        `BMDS_ENOTSUP` where the device can't capture (`max_capture_channels` 0).
+ *
+ *        `bmds_audio_status_t::inputs` says what each channel carries, four bits a channel from
+ *        the lowest: `BMDS_AUDIO_INPUT(inputs, channel)`.
+ */
+#define BMDS_AUDIO_INPUT_NONE 0u     /**< Nothing. */
+#define BMDS_AUDIO_INPUT_MIC1 1u     /**< The first built-in mic. */
+#define BMDS_AUDIO_INPUT_MIC2 2u     /**< The second built-in mic. */
+#define BMDS_AUDIO_INPUT_LOOPBACK 3u /**< What the device plays (its left output), taken back: an echo reference. */
+#define BMDS_AUDIO_INPUT_HEADSET 4u  /**< The headset's mic. */
+#define BMDS_AUDIO_INPUT_MICS 5u     /**< The two built-in mics mixed. */
+#define BMDS_AUDIO_INPUT(inputs, channel) (((inputs) >> (4u * (channel))) & 0xfu)
 
 /**
  * @brief An audio fd and its device now (`audio_status`). Frame counts are at the stream's rate.
@@ -561,6 +584,16 @@ typedef struct bmds_audio_status_t {
                 int32_t  gain_cdb;       /**< The stream's gain (`BMDS_AUDIO_GAIN`), centi-dB. */
                 uint32_t late_periods;   /**< The device's periods mixed too late (silence) since it started. */
                 uint32_t limited_frames; /**< The device's frames its limiter reduced since it started. */
+                /* Appended 2026-11-24 (capture, `devplan/audio.md` §28): an fd that reads. On an
+                   fd opened only to read, the stream's fields above are capture's too
+                   (written: captured, played: read). */
+                uint64_t captured_frames;      /**< Captured into the ring since it was configured. */
+                uint64_t read_frames;          /**< Of those, read. */
+                int64_t  capture_ns;           /**< `BMDS_CLOCK_MONOTONIC` when the newest was captured (0: none). */
+                uint32_t capture_queued;       /**< Frames waiting to be read. */
+                uint32_t dropped_frames;       /**< Frames dropped, the ring full (the oldest go). */
+                uint32_t inputs;               /**< What each channel carries: `BMDS_AUDIO_INPUT()`. */
+                uint32_t max_capture_channels; /**< The most channels a capture takes (0: the device can't). */
 } bmds_audio_status_t;
 
 /**
@@ -575,7 +608,9 @@ typedef struct bmds_audio_cycle_t {
                 uint32_t     channels;    /**< As configured: `out` holds `frames` × `channels` floats. */
                 uint32_t     rate;        /**< The device's rate. */
                 float       *out;         /**< Where to write the period, interleaved, full scale +-1.0. */
-                const float *in;          /**< The input's period (capture, later): NULL. */
+                const float *in;          /**< The input's period, `channels` wide, on an fd opened to read
+                                               (capture, appended 2026-11-24: the period captured
+                                               before this one); else NULL. */
                 uint64_t     position;    /**< The device's frame count at `out[0]` since it started. */
                 int64_t      deadline_ns; /**< `BMDS_CLOCK_MONOTONIC` by which to call `audio_cycle` again. */
                 int64_t      play_ns;     /**< When `out[0]` leaves the device (the codec's filters follow). */

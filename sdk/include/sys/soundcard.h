@@ -11,8 +11,10 @@
  * (`bmds/sys.h`). Written for BMDS; the numbers are Linux's
  * (`include/uapi/linux/soundcard.h`), which programs were built against.
  *
- * Playback only: capture (`SNDCTL_DSP_GETISPACE`, recording sources) fails
- * until BMDS has it. Requests not listed fail with `EINVAL`.
+ * Capture (appended 2026-11-24, devplan/audio.md §28) where the device has it:
+ * open to read or read-write (full duplex), `SNDCTL_DSP_GETISPACE`, `GETIPTR`,
+ * `SETDUPLEX`, `PCM_ENABLE_INPUT`, the mixer's `MIC` (the mics' gain) as the
+ * one recording source. Requests not listed fail with `EINVAL`.
  *
  * ABI: frozen. Append only.
  */
@@ -158,6 +160,15 @@ typedef struct mixer_info {
 
 #define SOUND_MIXER_INFO _IOR('M', 101, mixer_info) /**< The mixer's names. */
 #define OSS_GETVERSION _IOR('M', 118, int)          /**< `SOUND_VERSION`. */
+
+/* Appended 2026-11-24 (capture): Linux's numbers. */
+#define SNDCTL_DSP_SETDUPLEX _IO('P', 22) /**< Play and capture on the fd: 0 where the device captures. */
+#define DSP_CAP_DUPLEX 0x00000100u        /**< Plays and captures at once (the device captures). */
+#define SOUND_MASK_MIC (1 << SOUND_MIXER_MIC)
+#define SOUND_MIXER_READ_MIC MIXER_READ(SOUND_MIXER_MIC) /**< The mics' gain, 0-100 (0 to 37 dB). */
+#define SOUND_MIXER_WRITE_MIC MIXER_WRITE(SOUND_MIXER_MIC)
+#define SOUND_MIXER_WRITE_RECSRC MIXER_WRITE(SOUND_MIXER_RECSRC) /**< `SOUND_MASK_MIC` only. */
+#define SOUND_CAP_EXCL_INPUT 0x00000001 /**< One recording source at a time (`SOUND_MIXER_READ_CAPS`). */
 
 #ifdef __cplusplus
 }

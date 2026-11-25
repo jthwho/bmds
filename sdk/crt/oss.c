@@ -119,9 +119,50 @@ static long write_percent(uint32_t device, int percent) {
         return (long)r;
 }
 
+/* The mics' gain (audio/dspN/mic-gain, 0 to 37 dB) as OSS's 0-100: -1 where it can't capture. */
+#define MIC_GAIN_MAX_DB 37
+
+static int read_mic(uint32_t device) {
+        char          value[16];
+        const int32_t gain = setting(device, "mic-gain");
+        int           db = 0;
+        if (gain < 0 || bmds_sysconf_get(gain, BMDS_SYSCONF_FIELD_VALUE, value, sizeof(value)) < 0 ||
+            sscanf(value, "%d", &db) != 1)
+                return -1;
+        return (db * 100 + MIC_GAIN_MAX_DB / 2) / MIC_GAIN_MAX_DB;
+}
+
+static long write_mic(uint32_t device, int percent) {
+        const int32_t gain = setting(device, "mic-gain");
+        if (gain < 0) return -EINVAL;
+        if (percent < 0) percent = 0;
+        if (percent > 100) percent = 100;
+        char text[8];
+        snprintf(text, sizeof(text), "%d", (percent * MIC_GAIN_MAX_DB + 50) / 100);
+        return (long)bmds_sysconf_set(gain, BMDS_SYSCONF_OP_SET, text);
+}
+
 static long mixer_ioctl(uint32_t device, unsigned long request, void *arg) {
-        int *ip = arg;
+        int      *ip = arg;
+        const int mic = read_mic(device); /* -1: no capture */
+        const int recording = mic >= 0 ? SOUND_MASK_MIC : 0;
         switch (request) {
+                case SOUND_MIXER_READ_MIC:
+                        if (mic < 0) return -EINVAL;
+                        *ip = mic | mic << 8;
+                        return 0;
+                case SOUND_MIXER_WRITE_MIC: {
+                        const int  left = *ip & 0xff, right = (*ip >> 8) & 0xff;
+                        const long r = write_mic(device, left > right ? left : right);
+                        if (r < 0) return r;
+                        const int p = read_mic(device);
+                        *ip = p | p << 8;
+                        return 0;
+                }
+                case SOUND_MIXER_WRITE_RECSRC:
+                        if (recording == 0 || (*ip & ~SOUND_MASK_MIC) != 0) return -EINVAL;
+                        *ip = SOUND_MASK_MIC;
+                        return 0;
                 case SOUND_MIXER_READ_VOLUME:
                 case SOUND_MIXER_READ_PCM: {
                         const int p = read_percent(device);
@@ -138,11 +179,11 @@ static long mixer_ioctl(uint32_t device, unsigned long request, void *arg) {
                         *ip = p | p << 8;
                         return 0;
                 }
-                case SOUND_MIXER_READ_DEVMASK:
+                case SOUND_MIXER_READ_DEVMASK: *ip = SOUND_MASK_VOLUME | SOUND_MASK_PCM | recording; return 0;
                 case SOUND_MIXER_READ_STEREODEVS: *ip = SOUND_MASK_VOLUME | SOUND_MASK_PCM; return 0;
                 case SOUND_MIXER_READ_RECMASK:
-                case SOUND_MIXER_READ_RECSRC:
-                case SOUND_MIXER_READ_CAPS: *ip = 0; return 0;
+                case SOUND_MIXER_READ_RECSRC: *ip = recording; return 0;
+                case SOUND_MIXER_READ_CAPS: *ip = recording != 0 ? SOUND_CAP_EXCL_INPUT : 0; return 0;
                 case SOUND_MIXER_INFO: {
                         mixer_info *info = arg;
                         memset(info, 0, sizeof(*info));
@@ -274,9 +315,49 @@ static long dsp_ioctl(long fd, unsigned long request, void *arg, const bmds_audi
                         }
                         return 0;
                 }
-                case SNDCTL_DSP_GETCAPS: *ip = DSP_CAP_TRIGGER | DSP_CAP_MULTI; return 0;
-                case SNDCTL_DSP_GETTRIGGER: *ip = st->state == BMDS_AUDIO_PAUSED ? 0 : PCM_ENABLE_OUTPUT; return 0;
+                case SNDCTL_DSP_GETISPACE: {
+                        /* Capture: what waits to be read. */
+                        if (st->max_capture_channels == 0) return -EINVAL;
+                        r = get_config(fd, &c);
+                        if (r < 0) return r;
+                        const long      fb = frame_bytes(&c);
+                        const long      frag = (long)c.wake_frames * fb;
+                        const long      ready = (long)st->capture_queued * fb;
+                        audio_buf_info *info = arg;
+                        info->fragsize = (int)frag;
+                        info->fragstotal = frag > 0 ? (int)((long)c.ring_frames * fb / frag) : 0;
+                        info->fragments = frag > 0 ? (int)(ready / frag) : 0;
+                        info->bytes = (int)ready;
+                        return 0;
+                }
+                case SNDCTL_DSP_GETIPTR: {
+                        if (st->max_capture_channels == 0) return -EINVAL;
+                        r = get_config(fd, &c);
+                        if (r < 0) return r;
+                        const long  fb = frame_bytes(&c);
+                        count_info *info = arg;
+                        info->bytes = (int)(st->captured_frames * (uint64_t)fb);
+                        info->ptr = c.ring_frames > 0 ? (int)(st->captured_frames % c.ring_frames * (uint64_t)fb) : 0;
+                        info->blocks = c.wake_frames > 0 ? (int)(st->capture_queued / c.wake_frames) : 0;
+                        return 0;
+                }
+                case SNDCTL_DSP_SETDUPLEX: return st->max_capture_channels != 0 ? 0 : -EINVAL;
+                case SNDCTL_DSP_GETCAPS:
+                        *ip = DSP_CAP_TRIGGER | DSP_CAP_MULTI | (st->max_capture_channels != 0 ? DSP_CAP_DUPLEX : 0);
+                        return 0;
+                case SNDCTL_DSP_GETTRIGGER:
+                        *ip = (st->state == BMDS_AUDIO_PAUSED || st->state == BMDS_AUDIO_CAPTURING
+                                       ? 0
+                                       : PCM_ENABLE_OUTPUT) |
+                              (st->state == BMDS_AUDIO_CAPTURING || st->captured_frames != 0 ? PCM_ENABLE_INPUT : 0);
+                        return 0;
                 case SNDCTL_DSP_SETTRIGGER:
+                        /* Input on starts capture (it runs until a reset or the close). */
+                        if ((*ip & PCM_ENABLE_INPUT) && st->max_capture_channels != 0) {
+                                r = control(fd, BMDS_AUDIO_START);
+                                if (r < 0) return r;
+                        }
+                        if (st->state == BMDS_AUDIO_CAPTURING) return 0; /* a capture alone: nothing plays */
                         return control(fd, (*ip & PCM_ENABLE_OUTPUT) ? BMDS_AUDIO_RESUME : BMDS_AUDIO_PAUSE);
                 default: return -EINVAL;
         }
@@ -303,6 +384,16 @@ long __bmds_oss_room(long fd) {
         bmds_audio_config_t c;
         if (get_config(fd, &c) < 0) return -1;
         return ((long)st.ring_frames - (long)st.queued_frames) * frame_bytes(&c);
+}
+
+long __bmds_oss_ready(long fd) {
+        if (!bmds_sys_has(BMDS_SYS_AUDIO_STATUS)) return -1;
+        bmds_audio_status_t st = {.size = sizeof(st)};
+        if (bmds_audio_status((int32_t)fd, &st) < 0 || st.state == BMDS_AUDIO_MIXER || st.max_capture_channels == 0)
+                return -1;
+        bmds_audio_config_t c;
+        if (get_config(fd, &c) < 0) return -1;
+        return (long)st.capture_queued * frame_bytes(&c);
 }
 
 void __bmds_oss_closed(long fd) {

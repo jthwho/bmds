@@ -3160,31 +3160,37 @@ shared by two Everest chips on the system I²C bus:
 
 ### 12b: capture
 
-**Measured (2026-11-24, `audio levels MS FREQ`: each slot's peak, RMS, DC and, by a Goertzel
-filter, its level at a tone played on the left output):**
+**Measured (2026-11-24, `audio levels MS FREQ`: each input's peak, RMS, DC and, by Goertzel
+filters, its level at a tone played on the left output and at the tone's 2nd and 3rd harmonics):**
 
-- **The frame:** four 16-bit slots in the 64 BCLKs playback already runs (I2S0 full duplex:
-  playback standard I²S, the master; capture TDM, ESP-IDF's internal slave on the same BCLK and
-  LRCK). Four 32-bit slots aren't possible at MCLK 256 × rate: ESP-IDF raises MCLK to 3 × BCLK
-  for TDM reception (below that it reads wrong), 384 × rate, which neither the engine nor the
-  ES7210's table at 256 × expects. 16 bits a mic is still beyond these MEMS mics' range.
+- **The frame:** four 16-bit slots in the 64 BCLKs playback already runs. Four 32-bit slots aren't
+  possible at MCLK 256 × rate: ESP-IDF's TDM receiver wants MCLK at 3 × BCLK or more.
+- **The controller:** capture is I2S1, a slave on the BCLK and LRCK I2S0 drives, read back from
+  their pins, made only while something captures (no RAM, no warning while only playing). As
+  ESP-IDF's full duplex on I2S0 (capture the internal slave) it worked too once the chip was right
+  (below), but would be made with playback's channel and restart it. The slave's sampling clock is
+  the APLL (playback's, 24.6 MHz at 48 kHz) asked for half the rate: 12.3 MHz, 4 × BCLK; the 160
+  MHz PLL isn't the I2S's on this chip revision (an assert, not an error), the crystal too slow.
+- **The ES7210's mode register (0x08) wants bit 4** (M5Unified writes 0x10; Espressif's driver 0x00):
+  without it SDOUT carried samples in only 2 frames of every 16, zeros between, in TDM and plain I²S
+  alike. Found by reading playback's own data back through capture (continuous: the receive path
+  was right), then the chip's registers against M5Unified's. The sparse frames had looked like
+  harmonics (a tone sampled through a 3 kHz comb: images at 3 kHz ± f) and a 25 dB loss.
 - **The slots** (the ES7210's 1×FS I²S TDM puts MIC1/MIC3 in LRCK's first half, MIC2/MIC4 in the
-  second), each found by moving one input's gain and seeing only its slot follow (MIC3 +18 dB:
-  slot 1 +18.0 dB; MIC1 −12 dB: slot 0 −11.9 dB):
+  second), each found by moving one input's gain and seeing only its slot follow:
 
   | Slot | Input |
   |---|---|
   | 0 | MIC1, a mic |
   | 1 | MIC3, the left output's loopback |
   | 2 | MIC2, the other mic |
-  | 3 | MIC4, the headset mic (−113 dBFS at the tone with nothing plugged in) |
+  | 3 | MIC4, the headset mic |
 
 - **Levels:** a 1 kHz tone at −35 dBFS on the left output (−20 dBFS, the −9 dB volume, mixed down
-  for the speaker) reads −43 and −46 dBFS on the mics at 30 dB of gain (acoustically, from the
-  speaker), and −60 dBFS on the loopback at 0 dB: the loopback reads about 25 dB under the
-  digital level, so an echo reference wants about 21 dB of gain (3 dB of headroom at full
-  scale). The loopback's floor is −54 dBFS RMS with nothing playing; the mics' −36 to −40 in an
-  ordinary room. The ES7210 is powered only while it is read.
+  for the speaker) reads −25 and −28 dBFS on the mics at 30 dB of gain (from the speaker, its 2nd
+  harmonic 56 dB down), and −42.4 dBFS on the loopback at 0 dB (harmonics at −135 dBFS: clean):
+  the loopback is 7 dB under the output, so it runs at 3 dB (4 dB of headroom at full scale). The
+  loopback's floor is −68 dBFS RMS with nothing playing; the mics' −39 in an ordinary room.
 - **Rates:** the ES7210's table at MCLK 256 × rate has 16, 32, 44.1 and 48 kHz; capture runs at
   the device's rate, so it is offered at those, and a stream at another rate is resampled.
 
@@ -3214,18 +3220,41 @@ duplex; a full ring drops its oldest frames; a capture fd may ask for all four i
   makes `out` from `in`: the pedal of §10's step 9.
 - **Settings:** `audio/dspN/input` (`auto`: the headset mic while one is plugged in, else the
   mics; `mics`; `headset`), `audio/dspN/mic-gain` and `headset-gain` (dB, 0 to 37.5; 30 by
-  default), the loopback's fixed (21 dB).
+  default), the loopback's fixed (3 dB).
 - **OSS:** `GETISPACE`, `GETIPTR`, `GETCAPS`'s `DSP_CAP_DUPLEX`, `SETDUPLEX`; the mixer's
   `RECMASK`/`RECSRC` (`MIC`) and `IGAIN`/`MIC` as the gain settings.
 - **`record FILE.wav [SECONDS]`** (`-r RATE`, `-c CHANNELS`, `-f FORMAT`), and **`audio
   loopback`**: the round trip through MIC3 measured (a click out, found in, the frames between).
-- **In the kernel:** the capture DMA's periods follow playback's (one interrupt a period for
-  both); each period's frames go to every capture stream's ring (each converts and resamples its
+- **In the kernel:** the capture DMA (I2S1) interrupts once a period of its own; each period's
+  frames go to every capture stream's ring (each converts and resamples its
   own), and to the real-time clients' `in`. Capture keeps the device running as playback does.
 - **Not yet:** the Olimex's ES8311 has an ADC too (a mic input); the same calls cover it later.
-- **Open:** on a board with a capture chip, the capture channel is made with playback's (ESP-IDF
-  pairs the two directions only when both are made together), so its DMA buffers (about 6 KB of
-  internal RAM at a 240-frame period) exist while anything plays, and ESP-IDF logs a warning at
-  each start ("the rx channel ... is switched from master to slave"). Making the pair only while
-  something captures would restart playback's channel when capture starts (a gap); to measure
-  against keeping it, once capture streams exist.
+- **Settled (was open):** capture's channel is made only while something captures (I2S1, above).
+
+**As built (2026-11-24):**
+
+- `CaptureStream` (portable, host-tested): the engine pushes each period (the chosen input as
+  stereo floats, and every input raw); the reader takes its format, channels (1, 2, 4 raw) and rate
+  (1-2 channels resampled by the playback's resampler run the other way). A mutex over the ring;
+  a full ring drops its oldest whole frames. A detached stream with nothing queued answers a
+  reader `InvalidState` (its device stopped).
+- The device: `attachCapture()`/`detachCapture()`; capture runs (the ES7210 started, I2S1 made
+  and enabled) while any capture stream or real-time input wants it, and stops with the last;
+  each I2S1 period is converted (slots MIC1, MIC3, MIC2, MIC4 to mic 1, mic 2, loopback, headset)
+  and handed to every stream and real-time client. `audio/dsp0/input` (auto|mics|headset),
+  `mic-gain`, `headset-gain` (30 dB), declared where there is a capture chip. Idle stop waits for
+  capture to end.
+- The fd: read-only captures, read-write plays and captures (one configuration; a duplex fd's
+  capture also wakes its writers' list, so `io_poll` sees both). `bmds_audio_status_t` grew 88 to
+  128 bytes (its lock notes the old size), `BMDS_AUDIO_CAPTURING`, `BMDS_AUDIO_INPUT_...`; a
+  real-time client opened to read gets `in` (double-buffered in the kernel, copied into the
+  program's memory as `out`'s mirror is). The SDK: a non-blocking read is cut to what is there
+  (`__bmds_oss_ready`); OSS's `GETISPACE`, `GETIPTR`, `SETDUPLEX`, `DSP_CAP_DUPLEX`,
+  `PCM_ENABLE_INPUT`, the mixer's `MIC`, `RECMASK`/`RECSRC` (appended to `<sys/soundcard.h>`).
+- `record [-d dspN] [-r RATE] [-c 1|2] [-f FORMAT] FILE.wav [SECONDS]`; `audio levels [MS] [FREQ]`
+  reads through a raw capture stream (each input's peak, RMS, DC, and its level at a tone and the
+  tone's 2nd and 3rd harmonics).
+- Checked on the Tab5: `progtest audio` (capture, raw, drop, non-blocking, duplex, OSS, the mixer,
+  a real-time client's input in 200 of 200 periods) and `progtest rt`; `record` 3.0 s exactly; on
+  bmds0 (no capture) `progtest audio` with opening to read `ENOTSUP`. Not yet: `audio loopback`
+  (the round trip through MIC3) and the headset mic (no headset to hand).

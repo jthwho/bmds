@@ -24,6 +24,7 @@
 #include <bmds/audiomix.h>
 #include <bmds/audiostream.h>
 #include <bmds/es8311regs.h>
+#include <bmds/capturestream.h>
 #include <bmds/es7210regs.h>
 #include <bmds/es8388regs.h>
 #include <bmds/interrupt.h>
@@ -290,6 +291,106 @@ TEST_CASE("Es7210: gain codes and clock plans") {
         }
         CHECK(E::clockPlan(8000 * 256, 8000).isError());
         CHECK(E::clockPlan(96000 * 256, 96000).isError());
+}
+
+TEST_CASE("CaptureStream: converts the chosen input, takes every input raw, drops the oldest") {
+        using bmds::CaptureStream;
+        constexpr size_t Frames = 8;
+        float            stereo[Frames * 2], raw[Frames * 4];
+        for (size_t f = 0; f < Frames; ++f) {
+                stereo[f * 2] = 0.25f;
+                stereo[f * 2 + 1] = -0.5f;
+                for (size_t c = 0; c < 4; ++c) raw[f * 4 + c] = 0.125f * float(c + 1);
+        }
+        int16_t out[64] = {};
+        {
+                // Stereo S16 at the device's rate: as pushed.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::S16Le, 2, 48000}, 64, bmds::MemSpace::Psram).isOk());
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 4), true, nullptr).error() ==
+                      bmds::Error::WouldBlock);
+                s.push(stereo, raw, Frames, 1234);
+                CHECK(s.queuedFrames() == Frames);
+                CHECK(s.position().frames == Frames);
+                CHECK(s.position().ns == 1234);
+                const auto r =
+                        s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), Frames * 4), false, nullptr);
+                CHECK(r.value() == Frames * 4);
+                CHECK(out[0] == 8192);
+                CHECK(out[1] == -16384);
+                CHECK(s.readFrames() == Frames);
+        }
+        {
+                // Mono: the mean of the pair.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::S16Le, 1, 48000}, 64, bmds::MemSpace::Psram).isOk());
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                s.push(stereo, raw, Frames, 1);
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 2), false, nullptr).value() == 2);
+                CHECK(out[0] == -4096);
+        }
+        {
+                // Raw: four channels in the device's order, only at its rate.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::S16Le, CaptureStream::RawChannels, 48000}, 64, bmds::MemSpace::Psram)
+                                .isOk());
+                CHECK(s.prepare(44100, 240) == bmds::Error::Invalid);
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                s.push(stereo, raw, Frames, 1);
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 8), false, nullptr).value() == 8);
+                CHECK(out[0] == 4096);
+                CHECK(out[1] == 8192);
+                CHECK(out[2] == 12288);
+                CHECK(out[3] == 16384);
+        }
+        {
+                // A full ring keeps the newest: the oldest are dropped and counted.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::S16Le, 2, 48000}, 64, bmds::MemSpace::Psram)
+                                .isOk()); // 256 bytes: 64 frames
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                const size_t capacity = s.capacityFrames();
+                float        ramp[100 * 2];
+                for (size_t f = 0; f < 100; ++f) ramp[f * 2] = ramp[f * 2 + 1] = float(f) / 1024.0f;
+                float raw100[100 * 4] = {};
+                s.push(ramp, raw100, 100, 1);
+                CHECK(s.queuedFrames() == capacity);
+                CHECK(s.droppedFrames() == 100 - capacity);
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 4), false, nullptr).value() == 4);
+                CHECK(out[0] == int16_t((100 - capacity) * 32)); // the oldest kept
+                s.push(ramp, raw100, 4, 2);
+                CHECK(s.droppedFrames() == 100 - capacity + 3);
+        }
+        {
+                // Resampled: 48 kHz to 16 kHz makes a third as many.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::F32Le, 2, 16000}, 4096, bmds::MemSpace::Psram).isOk());
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                std::vector<float> in(240 * 2, 0.1f), in4(240 * 4, 0.0f);
+                for (int i = 0; i < 40; ++i) s.push(in.data(), in4.data(), 240, i);
+                const uint64_t made = s.position().frames;
+                CHECK(made > 3100);
+                CHECK(made <= 3200);
+        }
+        {
+                // Cancelled: a reader returns, until reset.
+                CaptureStream s;
+                REQUIRE(s.open({SampleFormat::S16Le, 2, 48000}, 64, bmds::MemSpace::Psram).isOk());
+                REQUIRE(s.prepare(48000, 240).isOk());
+                s.setAttached(true); // as a device does
+                s.cancel();
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 4), false, nullptr).error() ==
+                      bmds::Error::InvalidState);
+                s.reset();
+                s.push(stereo, raw, 1, 1);
+                CHECK(s.read(bmds::WritableByteSpan(reinterpret_cast<uint8_t *>(out), 4), false, nullptr).value() == 4);
+        }
 }
 
 TEST_CASE("SineTone: frequency, level, slots and fades") {

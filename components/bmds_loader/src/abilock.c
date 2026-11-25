@@ -403,7 +403,8 @@ _Static_assert(offsetof(bmds_audio_config_t, flags) == 28, "ABI: audio_config.fl
 _Static_assert(BMDS_AUDIO_IDLE == 0 && BMDS_AUDIO_WAITING == 1 && BMDS_AUDIO_PLAYING == 2 && BMDS_AUDIO_PAUSED == 3 &&
                        BMDS_AUDIO_DRAINING == 4 && BMDS_AUDIO_MIXER == 5,
                "ABI: audio states");
-_Static_assert(sizeof(bmds_audio_status_t) == 88, "ABI: bmds_audio_status_t size");
+_Static_assert(sizeof(bmds_audio_status_t) == 128,
+               "ABI: bmds_audio_status_t size"); /* 88 before 2026-11-24 (capture's fields appended) */
 _Static_assert(offsetof(bmds_audio_status_t, size) == 0, "ABI: audio_status.size");
 _Static_assert(offsetof(bmds_audio_status_t, state) == 4, "ABI: audio_status.state");
 _Static_assert(offsetof(bmds_audio_status_t, device) == 8, "ABI: audio_status.device");
@@ -423,6 +424,18 @@ _Static_assert(offsetof(bmds_audio_status_t, underruns) == 72, "ABI: audio_statu
 _Static_assert(offsetof(bmds_audio_status_t, gain_cdb) == 76, "ABI: audio_status.gain_cdb");
 _Static_assert(offsetof(bmds_audio_status_t, late_periods) == 80, "ABI: audio_status.late_periods");
 _Static_assert(offsetof(bmds_audio_status_t, limited_frames) == 84, "ABI: audio_status.limited_frames");
+_Static_assert(offsetof(bmds_audio_status_t, captured_frames) == 88, "ABI: audio_status.captured_frames (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, read_frames) == 96, "ABI: audio_status.read_frames (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, capture_ns) == 104, "ABI: audio_status.capture_ns (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, capture_queued) == 112, "ABI: audio_status.capture_queued (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, dropped_frames) == 116, "ABI: audio_status.dropped_frames (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, inputs) == 120, "ABI: audio_status.inputs (appended)");
+_Static_assert(offsetof(bmds_audio_status_t, max_capture_channels) == 124,
+               "ABI: audio_status.max_capture_channels (appended)");
+_Static_assert(BMDS_AUDIO_CAPTURING == 6, "ABI: audio states (appended 2026-11-24)");
+_Static_assert(BMDS_AUDIO_INPUT_NONE == 0 && BMDS_AUDIO_INPUT_MIC1 == 1 && BMDS_AUDIO_INPUT_MIC2 == 2 &&
+                       BMDS_AUDIO_INPUT_LOOPBACK == 3 && BMDS_AUDIO_INPUT_HEADSET == 4 && BMDS_AUDIO_INPUT_MICS == 5,
+               "ABI: audio inputs (appended 2026-11-24)");
 _Static_assert(BMDS_AUDIO_START == 1 && BMDS_AUDIO_PAUSE == 2 && BMDS_AUDIO_RESUME == 3 && BMDS_AUDIO_DRAIN == 4 &&
                        BMDS_AUDIO_DROP == 5 && BMDS_AUDIO_GAIN == 6 && BMDS_AUDIO_GAIN_MUTED == -9600,
                "ABI: audio_control ops");

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <bmds/audiodevice.h>
 #include <bmds/audiostream.h>
+#include <bmds/capturestream.h>
 #include <bmds/config.h>
 #include <bmds/error.h>
 #include <bmds/interrupt.h>
@@ -82,6 +83,7 @@ class AudioFile final : public Stream {
                         Paused,   ///< Paused, its ring kept.
                         Draining, ///< Playing what is queued, then idle.
                         Mixer,    ///< A mixer file.
+                        Capturing, ///< A read-only fd capturing (appended, devplan/audio.md §28).
                 };
 
                 /** @brief `bmds_audio_status_t`, in the kernel's types. */
@@ -100,6 +102,14 @@ class AudioFile final : public Stream {
                                 int32_t  gainCentiDb = 0;
                                 uint32_t latePeriods = 0;
                                 uint32_t limitedFrames = 0;
+                                // Capture's (devplan/audio.md §28): on an fd that reads.
+                                uint64_t capturedFrames = 0; ///< Into the ring since it was configured.
+                                uint64_t readFrames = 0;     ///< Of those, read.
+                                int64_t  captureNs = 0;      ///< When the newest was captured (0: none).
+                                uint32_t captureQueued = 0;  ///< Waiting to be read.
+                                uint32_t droppedFrames = 0;  ///< Dropped, the ring full.
+                                uint32_t inputs = 0; ///< What each channel carries (`AudioDevice::inputCodes()`).
+                                uint32_t maxCaptureChannels = 0; ///< The most a capture takes (0: the device can't).
                 };
 
                 /** @brief The longest ring taken, in seconds of the stream's rate. */
@@ -183,7 +193,7 @@ class AudioFile final : public Stream {
                 void       handleClosed(uint8_t mode) override;
 
         private:
-                AudioFile(AudioDevice &device, Kind kind);
+                AudioFile(AudioDevice &device, Kind kind, bool reading, bool writing);
                 ~AudioFile() = default;
 
                 // Opens one on @p device (`Vfs::DeviceFile::open`).
@@ -207,6 +217,11 @@ class AudioFile final : public Stream {
                 int32_t      _gainCentiDb = 0;
                 uint32_t     _wakeFrames = 1; // the ring's writable mark, set when it opens
                 PcmStream    _pcm;
+                CaptureStream     _capture;
+                bool              _reading = false; // opened to read: captures
+                bool              _writing = false; // opened to write: plays
+                uint32_t          _readWake = 1;    // the capture ring's readable mark
+                Error             attachCaptureLocked();
                 RtStream          _rt;
                 std::atomic<bool> _realtimeOn{false}; // as isRealtime(), for cycle() without the lock
 };

@@ -144,6 +144,7 @@ struct ProgramThread final : ProcessOwner {
                 // program's memory; freed with the record.
                 static constexpr size_t AudioMirrorBytes = RtStream::MaxFrames * 2 * sizeof(float);
                 float                  *audioMirror = nullptr;
+                float                  *audioInMirror = nullptr; // a real-time client's input, copied out
                 struct Fault {
                                 uint32_t cause = 0; // mcause, or the stack guard's interrupt
                                 uint32_t value = 0; // mtval: the address, for an access fault

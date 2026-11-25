@@ -762,9 +762,11 @@ namespace {
                 UserMemory *memory = thread.run->memory;
                 if (memory != nullptr) {
                         (void)memory->free(thread.audioMirror, ProgramMemory::KernelOwner);
+                        (void)memory->free(thread.audioInMirror, ProgramMemory::KernelOwner);
                         (void)memory->free(thread.userStack, ProgramMemory::KernelOwner);
                 }
                 thread.audioMirror = nullptr;
+                thread.audioInMirror = nullptr;
                 thread.userStack = nullptr;
                 thread.userStackLo = thread.userStackHi = 0;
                 return;

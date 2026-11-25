@@ -58,7 +58,8 @@ namespace {
                               BMDS_AUDIO_PLAYING == static_cast<uint32_t>(AudioFile::State::Playing) &&
                               BMDS_AUDIO_PAUSED == static_cast<uint32_t>(AudioFile::State::Paused) &&
                               BMDS_AUDIO_DRAINING == static_cast<uint32_t>(AudioFile::State::Draining) &&
-                              BMDS_AUDIO_MIXER == static_cast<uint32_t>(AudioFile::State::Mixer),
+                              BMDS_AUDIO_MIXER == static_cast<uint32_t>(AudioFile::State::Mixer) &&
+                              BMDS_AUDIO_CAPTURING == static_cast<uint32_t>(AudioFile::State::Capturing),
                       "the ABI's states are AudioFile's");
         static_assert(BMDS_SOUND_BELL == static_cast<uint32_t>(bmds::SystemSound::Bell) &&
                               BMDS_SOUND_CLICK == static_cast<uint32_t>(bmds::SystemSound::Click) &&
@@ -67,6 +68,14 @@ namespace {
                               bmds::SystemSoundCount == BMDS_SOUND_NOTIFY + 1,
                       "the ABI's sounds are SystemSound's");
         static_assert(BMDS_AUDIO_GAIN_MUTED == AudioFile::MutedCentiDb, "the ABI's silent gain");
+        using Input = bmds::AudioDevice::InputCode;
+        static_assert(BMDS_AUDIO_INPUT_NONE == uint32_t(Input::None) &&
+                              BMDS_AUDIO_INPUT_MIC1 == uint32_t(Input::Mic1) &&
+                              BMDS_AUDIO_INPUT_MIC2 == uint32_t(Input::Mic2) &&
+                              BMDS_AUDIO_INPUT_LOOPBACK == uint32_t(Input::Loopback) &&
+                              BMDS_AUDIO_INPUT_HEADSET == uint32_t(Input::Headset) &&
+                              BMDS_AUDIO_INPUT_MICS == uint32_t(Input::Mics),
+                      "the ABI's inputs are AudioDevice's");
         static_assert(BMDS_AUDIO_REALTIME == AudioFile::Realtime && BMDS_AUDIO_EXCLUSIVE == AudioFile::Exclusive,
                       "the ABI's flags are AudioFile's");
         static_assert(BMDS_CODEC_WAV == static_cast<uint32_t>(Codec::Wav) &&
@@ -182,7 +191,23 @@ int32_t bmds_k_audio_cycle(int32_t fd, bmds_audio_cycle_t *cycle) {
         c.channels = p.channels;
         c.rate = p.rateHz;
         c.out = mirror != nullptr ? mirror : p.out;
-        c.in = p.in;
+        // The input, copied into the program's memory as the output's mirror is (kernel memory
+        // isn't the program's to read).
+        c.in = nullptr;
+        if (p.in != nullptr) {
+                float *in = thread.audioInMirror;
+                if (in == nullptr && thread.run->memory != nullptr) {
+                        in = static_cast<float *>(thread.run->memory->alloc(bmds::ProgramThread::AudioMirrorBytes, 16,
+                                                                            0, bmds::ProgramMemory::KernelOwner));
+                        thread.audioInMirror = in;
+                }
+                if (in != nullptr) {
+                        std::memcpy(in, p.in, size_t(p.frames) * p.channels * sizeof(float));
+                        c.in = in;
+                } else if (thread.run->memory == nullptr) {
+                        c.in = p.in; // no separate program memory
+                }
+        }
         c.position = p.position;
         c.deadline_ns = p.deadlineNs;
         c.play_ns = p.playNs;
@@ -219,6 +244,13 @@ int32_t bmds_k_audio_status(int32_t fd, bmds_audio_status_t *status) {
         s.gain_cdb = k.gainCentiDb;
         s.late_periods = k.latePeriods;
         s.limited_frames = k.limitedFrames;
+        s.captured_frames = k.capturedFrames;
+        s.read_frames = k.readFrames;
+        s.capture_ns = k.captureNs;
+        s.capture_queued = k.captureQueued;
+        s.dropped_frames = k.droppedFrames;
+        s.inputs = k.inputs;
+        s.max_capture_channels = k.maxCaptureChannels;
         return copyOut(s, status);
 }
 

@@ -60,7 +60,7 @@ Error Es7210::start(uint32_t mclkHz, uint32_t rateHz) {
                 {R::Adc12Hpf1, 0x0a},
                 {R::Adc34Hpf2, 0x0a},
                 {R::Adc34Hpf1, 0x2a},
-                {R::Mode, 0x00},      // slave
+                {R::Mode, 0x10},      // slave; bit 4 (M5Unified's): without it SDOUT carries 2 frames in 16
                 {R::Analog, 0x43},    // VDDA 3.3 V, VMID 5 kΩ start
                 {R::Mic12Bias, 0x70}, // 2.87 V
                 {R::Mic34Bias, 0x70},

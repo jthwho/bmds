@@ -18,6 +18,7 @@ set(BMDS_AUDIO_PORTABLE_SRCS
         src/audiocontrol.cpp
         src/audiomix.cpp
         src/audiostream.cpp
+        src/capturestream.cpp
         src/es8311regs.cpp
         src/es7210regs.cpp
         src/es8388regs.cpp
@@ -39,6 +40,7 @@ if(COMMAND idf_component_register)
                                     src/es7210.cpp
                                     src/es8388.cpp
                                     src/playcommand.cpp
+                                    src/recordcommand.cpp
                                INCLUDE_DIRS include
                                PRIV_INCLUDE_DIRS ${BMDS_CODEC_INCLUDES}
                                REQUIRES bmds_core bmds_kernel bmds_board bmds_drivers bmds_fs bmds_sysconf

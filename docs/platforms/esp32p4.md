@@ -805,6 +805,26 @@ until silicon v3; then test again.
   (`boot:0x305 DOWNLOAD`), so the ROM waits for a download again. Only a chip reset samples the
   strapping pins again.
 
+## 4e. I2S: capture beside playback (`devplan/audio.md` §28)
+
+- **TDM reception needs MCLK ≥ 3 × BCLK** in ESP-IDF (below, it reads wrong; the driver raises
+  MCLK itself and warns). With MCLK 256 × rate that allows four 16-bit slots in 64 BCLKs, not four
+  32-bit ones (128 BCLKs would need MCLK 384 × rate).
+- **A receiving I2S slave samples with its own clock at `bclk_div` (≥ 8) × BCLK**, which must come
+  from a source at least twice as fast. At 48 kHz with 64 BCLKs that is 24.6 MHz: the crystal (40
+  MHz) is too slow, the APLL already runs at 24.6 MHz for playback's MCLK (it isn't moved for a
+  second user), and **`I2S_CLK_SRC_PLL_160M` asserts** ("unsupported clock source", an abort, not
+  an error) on this chip revision (hw_ver3 only). What works: the APLL, the slave configured for
+  half the rate (its clock 12.3 MHz, 4 × BCLK, ESP-IDF's least for a receiving slave).
+- **Another controller can be the slave** on the pins a master drives: I2S1 reads BCLK and LRCK
+  back from I2S0's pads through the GPIO matrix (ESP-IDF warns "GPIO 27 is already reserved";
+  harmless). Its channel can then be made and deleted without touching the master's, unlike
+  ESP-IDF's full duplex, which pairs the two directions only when both are made together.
+- **`dma_burst_size` isn't configurable on the P4** (the driver says so and uses its default).
+- How it was found: a capture full of zeros but for 16 bytes in every 128 looked like a DMA or
+  cache fault; reading playback's own data pin back through capture showed the receive path was
+  right and the ADC's output sparse (the ES7210's mode register, `docs/boards/m5stack-tab5.md`).
+
 ## 5. ESP-IDF
 
 - **Wrapping a driver function** is legitimate and cheap: `target_link_libraries(lib INTERFACE

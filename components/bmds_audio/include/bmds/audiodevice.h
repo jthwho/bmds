@@ -28,6 +28,7 @@
 
 BMDS_NAMESPACE_BEGIN
 
+class CaptureStream;
 class Es7210;
 
 /**
@@ -325,15 +326,51 @@ class AudioDevice {
                  */
                 const char *outputName() const;
 
+                /** @brief Capture streams a device feeds at once. */
+                static constexpr size_t MaxCaptures = 6;
+
+                /** @brief Returns true if it captures (a board with a capture chip). */
+                bool hasCapture() const { return _adc != nullptr; }
+
+                /**
+                 * @brief Feeds @p stream each period (devplan/audio.md §28), starting the device,
+                 *        its capture chip and its capture DMA as needed: it runs while any is fed.
+                 * @return `Ok`, `NotSupported` (no capture), `Full`, `Invalid` (raw channels at
+                 *         another rate), or a start's error.
+                 * @blocking
+                 */
+                Error attachCapture(CaptureStream &stream);
+
+                /** @brief Stops feeding @p stream (the engine is done with it on return). @blocking */
+                void detachCapture(CaptureStream &stream);
+
+                /**
+                 * @brief What each channel of a @p channels-channel capture carries now, four bits
+                 *        a channel from the lowest (`InputCode`).
+                 */
+                uint32_t inputCodes(uint8_t channels) const;
+
+                /** @brief `inputCodes()`'s values (the ABI's `BMDS_AUDIO_INPUT_...`). */
+                enum class InputCode : uint8_t {
+                        None = 0,
+                        Mic1 = 1,
+                        Mic2 = 2,
+                        Loopback = 3,
+                        Headset = 4,
+                        Mics = 5, ///< The two mics mixed (mono).
+                };
+
                 /** @brief The inputs' levels as `measureInputs()` read them (16-bit samples). */
                 struct InputLevels {
-                                uint32_t slots = 0;    ///< The capture slots read.
+                                static constexpr size_t Harmonics = 3;
+                                uint32_t slots = 0;    ///< The inputs read (mic 1, mic 2, loopback, headset).
                                 uint32_t frames = 0;   ///< Frames read.
-                                int32_t  peak[4] = {}; ///< Each slot's largest magnitude.
-                                int64_t  sum[4] = {};  ///< Each slot's sum (its DC: sum / frames).
+                                int32_t  peak[4] = {}; ///< Each input's largest magnitude (16-bit units).
+                                int64_t  sum[4] = {};  ///< Each input's sum (its DC: sum / frames).
                                 uint64_t sumSquares[4] = {};
-                                uint32_t toneHz = 0;   ///< The frequency looked for (0: none).
-                                float    tone[4] = {}; ///< Each slot's amplitude at it (full scale 1).
+                                uint32_t toneHz = 0;           ///< The frequency looked for (0: none).
+                                float tone[Harmonics][4] = {}; ///< Each input's amplitude at it, 2×, 3× (full scale 1).
+                                uint32_t dropped = 0;          ///< Frames the capture stream dropped (a stall).
                 };
 
                 /**
@@ -361,6 +398,15 @@ class AudioDevice {
                                 bool     muted = false;
                                 uint32_t rateHz = DefaultRateHz;
                                 uint32_t periodFrames = DefaultPeriodFrames;
+                                uint8_t  input = 0;          // audio/dspN/input: 0 auto, 1 mics, 2 headset
+                                int32_t  micGainDb = 30;     // audio/dspN/mic-gain
+                                int32_t  headsetGainDb = 30; // audio/dspN/headset-gain
+                };
+
+                // A finished capture buffer, as the interrupt saw it.
+                struct Captured {
+                                const int16_t *buffer;
+                                int64_t        timeUs;
                 };
 
                 static void taskEntry(void *arg);
@@ -381,7 +427,12 @@ class AudioDevice {
                 Error       startLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       stopLocked(bool keepStreams);
                 void        setSpeaker(bool on);
+                Error       startCaptureLocked();
+                void        stopCaptureLocked();
+                void        capture(const Captured &c);
+                bool        headsetInput() const;
                 void        deleteChannels();
+                Error       makeCaptureChannel();
                 void        routeLocked(bool starting);
                 Error       restartLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       attachLocked(AudioStream &stream);
@@ -403,6 +454,15 @@ class AudioDevice {
                 void       *_channel = nullptr; // i2s_chan_handle_t
                 uint32_t    _channelPeriod = 0; // its DMA buffers' frames
                 void       *_rxChannel = nullptr; // capture's (i2s_chan_handle_t), with a capture chip
+                std::atomic<CaptureStream *> _captures[MaxCaptures] = {};
+                size_t                       _captureCount = 0;  // attached (under _lock)
+                size_t                       _rtInputs = 0;      // real-time clients taking input (under _lock)
+                bool                         _captureOn = false; // the chip and the DMA running
+                Captured                     _rxRing[DmaBuffers * 2] = {};
+                std::atomic<uint32_t>        _rxHead{0};           // the interrupt's
+                uint32_t                     _rxTail = 0;          // the engine's
+                float                       *_inStereo = nullptr;  // a period: the chosen input, stereo
+                float                       *_inRaw = nullptr;     // a period: every input
                 Es7210     *_adc = nullptr;       // the capture chip, if the board has one
                 uint8_t     _number;
                 State       _state = State::Stopped;

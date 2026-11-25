@@ -292,19 +292,23 @@ namespace {
                 }
                 ctx.printf("%lu frames%s\n", static_cast<unsigned long>(l.frames),
                            frequency != 0 ? ", a tone on the left output" : "");
+                static constexpr const char *Names[] = {"mic1", "mic2", "loopback", "headset"};
+                auto                         db = [](double v) {
+                        return v <= 0 ? -120.0 : 20.0 * std::log10(v / 32768.0);
+                };
                 for (uint32_t s = 0; s < l.slots && l.frames != 0; ++s) {
                         const double rms = std::sqrt(static_cast<double>(l.sumSquares[s]) / l.frames);
-                        auto         db = [](double v) {
-                                return v <= 0 ? -120.0 : 20.0 * std::log10(v / 32768.0);
-                        };
-                        ctx.printf("slot %lu: peak %6.1f dBFS, rms %6.1f dBFS, dc %+ld", static_cast<unsigned long>(s),
-                                   db(l.peak[s]), db(rms),
+                        ctx.printf("%-8s peak %6.1f dBFS, rms %6.1f dBFS, dc %+ld", Names[s], db(l.peak[s]), db(rms),
                                    static_cast<long>(l.sum[s] / static_cast<int64_t>(l.frames)));
                         if (frequency != 0)
-                                ctx.printf(", at %lu Hz %6.1f dBFS", static_cast<unsigned long>(frequency),
-                                           db(static_cast<double>(l.tone[s]) * 32768.0));
+                                ctx.printf("; at %lu Hz %6.1f, 2x %6.1f, 3x %6.1f dBFS",
+                                           static_cast<unsigned long>(frequency),
+                                           db(static_cast<double>(l.tone[0][s]) * 32768.0),
+                                           db(static_cast<double>(l.tone[1][s]) * 32768.0),
+                                           db(static_cast<double>(l.tone[2][s]) * 32768.0));
                         ctx.printf("\n");
                 }
+                if (l.dropped != 0) ctx.printf("%lu frames dropped\n", static_cast<unsigned long>(l.dropped));
                 return Shell::ExitSuccess;
         }
 

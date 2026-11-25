@@ -538,7 +538,14 @@ static long gated_read(long fd, void *buf, size_t size) {
                 if (r != -ENOTSOCK) return r;
         }
         const long g = io_gate(fd, 0);
-        return g <= 0 ? g : (long)(bmds_read((int32_t)fd, buf, (uint32_t)size));
+        if (g <= 0) return g;
+        if (is_nonblock(fd)) {
+                /* An audio fd gives what has been captured, as OSS's do (the kernel's read waits for all). */
+                const long ready = __bmds_oss_ready(fd);
+                if (ready == 0) return -EAGAIN;
+                if (ready > 0 && (size_t)ready < size) size = (size_t)ready;
+        }
+        return (long)(bmds_read((int32_t)fd, buf, (uint32_t)size));
 }
 
 static long gated_write(long fd, const void *buf, size_t size) {

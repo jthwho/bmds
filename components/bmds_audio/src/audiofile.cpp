@@ -65,9 +65,10 @@ Error AudioFile::addFiles(AudioDevice &device) {
 
 Result<FileHandle::Ptr> AudioFile::open(AudioDevice &device, Kind kind, uint8_t flags) {
         uint8_t mode = ((flags & Vfs::Read) ? FileHandle::Read : 0) | ((flags & Vfs::Write) ? FileHandle::Write : 0);
+        const bool reading = (flags & Vfs::Read) != 0, writing = (flags & Vfs::Write) != 0;
         if (kind != Kind::Mixer) {
-                // Capture is step 8: a stream is written.
-                if ((flags & Vfs::Read) != 0 || (flags & Vfs::Write) == 0)
+                // Read: capture (devplan/audio.md §28), where the device has it; write: play.
+                if ((!reading && !writing) || (reading && !device.hasCapture()))
                         return makeError<FileHandle::Ptr>(Error::NotSupported);
                 const Error err = device.addClient();
                 if (err.isError()) return makeError<FileHandle::Ptr>(err);
@@ -77,7 +78,7 @@ Result<FileHandle::Ptr> AudioFile::open(AudioDevice &device, Kind kind, uint8_t 
                 if (kind != Kind::Mixer) device.removeClient();
                 return makeError<FileHandle::Ptr>(Error::NoMem);
         }
-        auto *file = ::new (mem) AudioFile(device, kind);
+        auto *file = ::new (mem) AudioFile(device, kind, reading, writing);
         Error err = Error::Ok;
         if (kind != Kind::Mixer) {
                 Mutex::Locker locker(file->_lock, WaitForever);
@@ -88,7 +89,8 @@ Result<FileHandle::Ptr> AudioFile::open(AudioDevice &device, Kind kind, uint8_t 
         return handle;
 }
 
-AudioFile::AudioFile(AudioDevice &device, Kind kind) : _device(device), _kind(kind), _pcm("dsp"), _rt("rt") {
+AudioFile::AudioFile(AudioDevice &device, Kind kind, bool reading, bool writing)
+    : _device(device), _kind(kind), _pcm("dsp"), _capture("dsp in"), _reading(reading), _writing(writing), _rt("rt") {
         if (kind == Kind::Audio) _config.format = SampleFormat::MuLaw;
 }
 
@@ -97,7 +99,7 @@ void AudioFile::handleClosed(uint8_t) {
                 {
                         Mutex::Locker locker(_lock, WaitForever);
                         // What is queued plays out; a signal (a killed program) or a pause drops it.
-                        if (!isRealtime() && !_pcm.isOver() &&
+                        if (_writing && !isRealtime() && !_pcm.isOver() &&
                             (_pcm.isPaused() || drainLocked(drainTimeoutMs()).isError()))
                                 _pcm.cancel();
                         closeLocked();
@@ -126,10 +128,13 @@ Error AudioFile::checkLocked(const Config &c) const {
                 if (!exclusive && c.rateHz != 0 && c.rateHz != _device.timing().rateHz) return Error::Invalid;
                 return Error::Ok;
         }
-        if (static_cast<size_t>(c.format) >= SampleFormats::Count || c.channels < 1 || c.channels > 2 ||
+        // Four channels: every input raw, a capture alone, at the device's rate.
+        const bool raw = c.channels == CaptureStream::RawChannels && _reading && !_writing;
+        if (static_cast<size_t>(c.format) >= SampleFormats::Count || c.channels < 1 || (c.channels > 2 && !raw) ||
             c.rateHz < PcmStream::MinRateHz || c.rateHz > PcmStream::MaxRateHz ||
             c.ringFrames > c.rateHz * MaxRingSeconds)
                 return Error::Invalid;
+        if (raw && c.rateHz != _device.timing().rateHz) return Error::Invalid;
         return Error::Ok;
 }
 
@@ -137,19 +142,46 @@ Error AudioFile::checkLocked(const Config &c) const {
 // output, attached at once.
 Error AudioFile::openLocked() {
         if (isRealtime()) return openRealtimeLocked();
-        const uint32_t          ring = _config.ringFrames != 0 ? _config.ringFrames : _config.rateHz / 10;
-        const PcmStream::Format format{_config.format, _config.channels, _config.rateHz};
-        Error                   err = _pcm.open(format, ring, 0, MemSpace::Psram);
-        if (err.isError()) return err;
-        const size_t capacity = _pcm.capacityFrames();
-        _pcm.setStartFrames(_config.startFrames != 0 ? _config.startFrames : capacity / 2);
-        _wakeFrames = wakeFramesLocked();
-        _pcm.setGain(AudioMix::gainOf(_gainCentiDb));
+        if (_writing) {
+                const uint32_t          ring = _config.ringFrames != 0 ? _config.ringFrames : _config.rateHz / 10;
+                const PcmStream::Format format{_config.format, _config.channels, _config.rateHz};
+                Error                   err = _pcm.open(format, ring, 0, MemSpace::Psram);
+                if (err.isError()) return err;
+                const size_t capacity = _pcm.capacityFrames();
+                _pcm.setStartFrames(_config.startFrames != 0 ? _config.startFrames : capacity / 2);
+                _wakeFrames = wakeFramesLocked();
+                _pcm.setGain(AudioMix::gainOf(_gainCentiDb));
+        }
+        if (_reading) {
+                // Half a second by default: a reader writing to a card stalls now and then.
+                const uint32_t              ring = _config.ringFrames != 0 ? _config.ringFrames : _config.rateHz / 2;
+                const CaptureStream::Format format{_config.format, _config.channels, _config.rateHz};
+                const Error                 err = _capture.open(format, ring, MemSpace::Psram);
+                if (err.isError()) {
+                        if (_writing) _pcm.close();
+                        return err;
+                }
+                const AudioDevice::Timing t = _device.timing();
+                uint32_t                  wake = _config.wakeFrames != 0 ? _config.wakeFrames
+                                                                         : framesAt(t.periodFrames, t.rateHz, _config.rateHz);
+                const auto                capacity = static_cast<uint32_t>(_capture.capacityFrames());
+                _readWake = wake == 0 ? 1 : (wake > capacity ? capacity : wake);
+                _capture.setGain(AudioMix::gainOf(_gainCentiDb));
+                _capture.setAlsoWake(_writing ? &_pcm.waiters() : nullptr);
+        }
         return Error::Ok;
 }
 
+// Capture starts at the first read, poll or start (devplan/audio.md §28).
+Error AudioFile::attachCaptureLocked() {
+        if (!_reading || !_capture.isOpen()) return Error::InvalidState;
+        if (_capture.isAttached()) return Error::Ok;
+        return _device.attachCapture(_capture);
+}
+
 Error AudioFile::openRealtimeLocked() {
-        Error err = _rt.open(_config.channels, _config.wakeFrames, MemSpace::Internal);
+        // Opened to read: its periods carry the input (devplan/audio.md §28).
+        Error err = _rt.open(_config.channels, _config.wakeFrames, MemSpace::Internal, _reading);
         if (err.isError()) return err;
         _rt.setGain(AudioMix::gainOf(_gainCentiDb));
         err = _device.addRealtime(_rt);
@@ -176,8 +208,14 @@ void AudioFile::closeLocked() {
                 _rt.close();
                 return;
         }
-        _device.detach(_pcm);
-        _pcm.close();
+        if (_writing) {
+                _device.detach(_pcm);
+                _pcm.close();
+        }
+        if (_reading) {
+                _device.detachCapture(_capture);
+                _capture.close();
+        }
         return;
 }
 
@@ -205,6 +243,10 @@ AudioFile::Config AudioFile::config() {
                 c.ringFrames = static_cast<uint32_t>(_pcm.capacityFrames());
                 c.startFrames = static_cast<uint32_t>(_pcm.startFrames());
                 c.wakeFrames = _wakeFrames;
+        } else if (_capture.isOpen()) {
+                c.ringFrames = static_cast<uint32_t>(_capture.capacityFrames());
+                c.startFrames = 0;
+                c.wakeFrames = _readWake;
         }
         return c;
 }
@@ -214,7 +256,7 @@ Error AudioFile::configure(const Config &config) {
         Mutex::Locker locker(_lock, WaitForever);
         Error         err = checkLocked(config);
         if (err.isError()) return err;
-        if (!isRealtime() && !_pcm.isOver()) {
+        if (_writing && !isRealtime() && !_pcm.isOver()) {
                 err = drainLocked(WaitForever);
                 if (err.isError()) return err;
         }
@@ -247,8 +289,16 @@ Error AudioFile::attachLocked() {
         return _device.attach(_pcm);
 }
 
-Result<size_t> AudioFile::read(WritableByteSpan, unsigned int) {
-        return makeError<size_t>(Error::NotSupported);
+Result<size_t> AudioFile::read(WritableByteSpan buf, unsigned int) {
+        if (_kind == Kind::Mixer || !_reading) return makeError<size_t>(Error::NotSupported);
+        if (_realtimeOn.load(std::memory_order_acquire)) return makeError<size_t>(Error::Invalid);
+        {
+                Mutex::Locker locker(_lock, WaitForever);
+                const Error   err = attachCaptureLocked();
+                if (err.isError()) return makeError<size_t>(err);
+        }
+        // Not under the lock: status and drop() go on while it waits.
+        return _capture.read(buf, false, Interrupt::current());
 }
 
 Result<size_t> AudioFile::write(ByteSpan data, unsigned int timeoutMs) {
@@ -283,19 +333,31 @@ uint8_t AudioFile::readiness() {
         if (_kind == Kind::Mixer) return Readable | Writable;
         Mutex::Locker locker(_lock, WaitForever);
         if (isRealtime()) return Writable; // a write fails at once (not written: cycled)
-        const size_t  free = _pcm.capacityFrames() - _pcm.queuedFrames();
-        return free >= _wakeFrames ? Writable : 0;
+        uint8_t ready = 0;
+        if (_writing) {
+                const size_t free = _pcm.capacityFrames() - _pcm.queuedFrames();
+                if (free >= _wakeFrames) ready |= Writable;
+        }
+        if (_reading) {
+                // Polling to read starts capture, as OSS's select() does.
+                (void)attachCaptureLocked();
+                if (_capture.queuedFrames() >= _readWake) ready |= Readable;
+        }
+        return ready;
 }
 
 WaitList *AudioFile::readinessWaiters() {
-        return _kind == Kind::Mixer ? nullptr : &_pcm.waiters();
+        if (_kind == Kind::Mixer) return nullptr;
+        // A duplex fd's capture also wakes the playback's list (setAlsoWake()).
+        return _writing ? &_pcm.waiters() : &_capture.waiters();
 }
 
 Error AudioFile::start() {
         if (_kind == Kind::Mixer) return Error::NotSupported;
         if (_realtimeOn.load(std::memory_order_acquire)) return Error::Invalid;
         Mutex::Locker locker(_lock, WaitForever);
-        if (!_pcm.isOver()) _pcm.startNow();
+        if (_writing && !_pcm.isOver()) _pcm.startNow();
+        if (_reading) return attachCaptureLocked();
         return Error::Ok;
 }
 
@@ -333,10 +395,18 @@ Error AudioFile::drain() {
 Error AudioFile::drop() {
         if (_kind == Kind::Mixer) return Error::NotSupported;
         if (_realtimeOn.load(std::memory_order_acquire)) return Error::Invalid;
-        _pcm.cancel(); // wakes a writer waiting for room, which then takes the lock
+        if (_writing) _pcm.cancel();     // wakes a writer waiting for room, which then takes the lock
+        if (_reading) _capture.cancel(); // and a reader waiting for frames
         Mutex::Locker locker(_lock, WaitForever);
-        _device.detach(_pcm);
-        _pcm.reset();
+        if (_writing) {
+                _device.detach(_pcm);
+                _pcm.reset();
+        }
+        if (_reading) {
+                // Capture stops; the next read starts it again, empty.
+                _device.detachCapture(_capture);
+                _capture.reset();
+        }
         return Error::Ok;
 }
 
@@ -346,6 +416,7 @@ Error AudioFile::setGain(int32_t centiDb) {
         Mutex::Locker locker(_lock, WaitForever);
         _gainCentiDb = centiDb;
         _pcm.setGain(AudioMix::gainOf(centiDb));
+        _capture.setGain(AudioMix::gainOf(centiDb));
         _rt.setGain(AudioMix::gainOf(centiDb));
         return Error::Ok;
 }
@@ -361,11 +432,33 @@ AudioFile::Status AudioFile::status() {
         s.periodFrames = t.periodFrames;
         s.latePeriods = d.late;
         s.limitedFrames = d.limited;
+        s.maxCaptureChannels = _device.hasCapture() ? CaptureStream::RawChannels : 0;
         if (_kind == Kind::Mixer) {
                 s.state = State::Mixer;
                 return s;
         }
         Mutex::Locker locker(_lock, WaitForever);
+        if (_reading && _capture.isOpen()) {
+                const CaptureStream::Position p = _capture.position();
+                s.capturedFrames = p.frames;
+                s.readFrames = _capture.readFrames();
+                s.captureNs = p.ns;
+                s.captureQueued = static_cast<uint32_t>(_capture.queuedFrames());
+                s.droppedFrames = _capture.droppedFrames();
+                s.inputs = _device.inputCodes(_config.channels);
+                if (!_writing && !isRealtime()) {
+                        // A capture alone: the stream's fields are its.
+                        s.state = _capture.isAttached() ? State::Capturing : State::Idle;
+                        s.ringFrames = static_cast<uint32_t>(_capture.capacityFrames());
+                        s.writtenFrames = s.capturedFrames;
+                        s.playedFrames = s.readFrames;
+                        s.timestampNs = s.captureNs;
+                        s.queuedFrames = s.captureQueued;
+                        s.delayFrames = s.captureQueued;
+                        s.gainCentiDb = _gainCentiDb;
+                        return s;
+                }
+        }
         if (isRealtime()) {
                 // No ring: what was mixed, and the client's own late periods.
                 const PcmStream::Position p = _rt.position();

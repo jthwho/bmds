@@ -15,6 +15,7 @@
 #include <utility>
 #include <driver/i2s_std.h>
 #include <esp_cache.h>
+#include <esp_log.h>
 #include <esp_clk_tree.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -25,6 +26,7 @@
 #include <bmds/board.h>
 #include <bmds/deadline.h>
 #include <bmds/boardlines.h>
+#include <bmds/capturestream.h>
 #include <bmds/es8311.h>
 #include <bmds/es8311regs.h>
 #include <bmds/es7210.h>
@@ -52,6 +54,38 @@ namespace {
         constexpr uint32_t DetachWaitMs = 1000; // the engine lets go within a period
 
         constexpr uint32_t JackMs = 250; // headphones looked for this often while playing
+
+        // Capture's settings, declared where there is a capture chip (devplan/audio.md §28).
+        constexpr const char *KeyInput = "audio/dsp0/input";
+        constexpr const char *KeyMicGain = "audio/dsp0/mic-gain";
+        constexpr const char *KeyHeadsetGain = "audio/dsp0/headset-gain";
+
+        Error declareCaptureSettings() {
+                Config::Param p[3];
+                p[0] = Config::Param{KeyInput,
+                                     Config::Type::Enum,
+                                     "auto",
+                                     "What a one- or two-channel capture takes: auto (the headset mic while "
+                                     "headphones are in, else the built-in mics), mics, headset",
+                                     0,
+                                     0,
+                                     "auto|mics|headset",
+                                     nullptr};
+                p[1] = Config::Param{
+                        KeyMicGain, Config::Type::Int, "30",   "The built-in mics' gain in dB (0 to 37)", 0,
+                        37,         nullptr,           nullptr};
+                p[2] = Config::Param{KeyHeadsetGain,
+                                     Config::Type::Int,
+                                     "30",
+                                     "The headset mic's gain in dB (0 to 37)",
+                                     0,
+                                     37,
+                                     nullptr,
+                                     nullptr};
+                for (const Config::Param &param : p)
+                        if (auto [id, err] = SysConf::declareKernel(param); err.isError()) return err;
+                return Error::Ok;
+        }
 
         // The board's codec takes @p rate from MCLK at MclkMultiple times it.
         Error rateSupported(uint32_t rate) {
@@ -234,15 +268,24 @@ namespace {
 
         // Capture's TDM frame (devplan/audio.md §28): four 16-bit slots in playback's 64 BCLKs.
         constexpr uint32_t CaptureSlots = 4;
+        constexpr auto     CaptureController = I2S_NUM_1; // claimPins()' second controller
+        // The loopback's gain: at 0 dB it reads 7 dB under the output (devplan/audio.md §28); 3 dB
+        // leaves 4 dB of headroom at full scale.
+        constexpr int32_t LoopbackGainCentiDb = 300;
 
+        // Capture, a slave: its clock only samples the bits, at 8 × BCLK for the rate asked.
+        // The APLL (playback's, 24.6 MHz at 48 kHz) divides by no less than 2, so it is asked for
+        // half the rate: 12.3 MHz, 4 × BCLK (ESP-IDF's least for a receiving slave). The 160 MHz
+        // PLL isn't the I2S's on this chip revision (an assert); the crystal is too slow.
         i2s_tdm_clk_config_t captureClockFor(uint32_t rateHz) {
                 i2s_tdm_clk_config_t c = {};
-                c.sample_rate_hz = rateHz;
+                c.sample_rate_hz = rateHz / 2;
                 c.clk_src = I2S_CLK_SRC_APLL;
                 c.mclk_multiple = I2S_MCLK_MULTIPLE_256;
                 c.bclk_div = 8;
                 return c;
         }
+
         constinit StaticObject<AudioDevice> devices[AudioDevice::MaxDevices];
 
         // dsp0's pads, its I2S controller and the codec's power switch, held for good
@@ -260,6 +303,7 @@ namespace {
                         {Io::pad(a.speakerOn.gpio), "speaker amplifier"},
                         {Io::pad(a.headphoneDetect.gpio), "headphone detect"},
                         {Io::instance(IoKind::I2s, 0), "the codec's I2S"},
+                        {a.adc != BoardAudioAdc::None ? Io::instance(IoKind::I2s, 1) : NoIoResource, "capture's I2S"},
                 };
                 IoResource blocked = NoIoResource;
                 auto [claim, err] = Io::claim("dsp0", uses, 0, &blocked);
@@ -306,6 +350,17 @@ struct AudioDeviceIsr {
                         d._wake.releaseFromIsr();
                         return false; // releaseFromIsr() yields itself
                 }
+
+                // Capture's DMA filled a buffer (a period of the four inputs).
+                BMDS_ISR_ATTR static bool received(i2s_chan_handle_t, i2s_event_data_t *event, void *arg) {
+                        auto          &d = *static_cast<AudioDevice *>(arg);
+                        const uint32_t head = d._rxHead.load(std::memory_order_relaxed);
+                        d._rxRing[head % (AudioDevice::DmaBuffers * 2)] = {static_cast<const int16_t *>(event->dma_buf),
+                                                                           esp_timer_get_time()};
+                        d._rxHead.store(head + 1, std::memory_order_release);
+                        d._wake.releaseFromIsr();
+                        return false;
+                }
 };
 
 Error AudioDevice::init() {
@@ -326,6 +381,10 @@ Error AudioDevice::init() {
         if (a.adc == BoardAudioAdc::Es7210) {
                 es7210s[0].create(*bus, a.adcAddr);
                 devices[0]->_adc = &*es7210s[0];
+                if (SysConf::isReady()) {
+                        const Error err = declareCaptureSettings();
+                        if (err.isError()) bmdsWarn("audio: dsp0: capture's settings: %s", err.desc());
+                }
         }
         AudioDevice &d = *devices[0];
         d._settings = d.readSettings();
@@ -424,6 +483,13 @@ AudioDevice::Settings AudioDevice::readSettings() const {
         if (auto [v, e] = SysConf::getInt(bmdsConf_audioDsp0Rate.key); e.isOk()) s.rateHz = static_cast<uint32_t>(v);
         if (auto [v, e] = SysConf::getInt(bmdsConf_audioDsp0Period.key); e.isOk())
                 s.periodFrames = static_cast<uint32_t>(v);
+        if (_adc != nullptr) {
+                String input;
+                if (SysConf::get(StringView(KeyInput), input).isOk())
+                        s.input = input.view() == "mics" ? 1 : input.view() == "headset" ? 2 : 0;
+                if (auto [v, e] = SysConf::getInt(StringView(KeyMicGain)); e.isOk()) s.micGainDb = v;
+                if (auto [v, e] = SysConf::getInt(StringView(KeyHeadsetGain)); e.isOk()) s.headsetGainDb = v;
+        }
         return s;
 }
 
@@ -448,6 +514,12 @@ void AudioDevice::applySettingsLocked() {
         _settings = readSettings();
         const Error err = applyVolumeLocked();
         if (err.isError()) bmdsWarn("audio: dsp%u: the volume wasn't set: %s", _number, err.desc());
+        if (_adc != nullptr) {
+                // The gains at once while it captures (else at its start).
+                (void)_adc->setGain(0, _settings.micGainDb * 100);
+                (void)_adc->setGain(1, _settings.micGainDb * 100);
+                (void)_adc->setGain(3, _settings.headsetGainDb * 100);
+        }
         if (_state != State::Running) return;
         if (wantedRate() != _rateHz || wantedPeriod() != _periodFrames) {
                 const Error rerr = restartLocked(wantedRate(), wantedPeriod());
@@ -459,10 +531,8 @@ void AudioDevice::applySettingsLocked() {
 // ---- Starting and stopping
 
 void AudioDevice::deleteChannels() {
-        if (_adc != nullptr && _adc->isRunning()) (void)_adc->stop();
-        if (_rxChannel != nullptr) (void)i2s_del_channel(handleOf(_rxChannel));
+        stopCaptureLocked();
         if (_channel != nullptr) (void)i2s_del_channel(handleOf(_channel));
-        _rxChannel = nullptr;
         _channel = nullptr;
         _channelPeriod = 0;
         return;
@@ -472,62 +542,66 @@ void AudioDevice::deleteChannels() {
 Error AudioDevice::measureInputs(uint32_t ms, InputLevels &out, uint32_t toneHz) {
         out = {};
         out.toneHz = toneHz;
-        Mutex::Locker locker(_lock, WaitForever);
         if (_adc == nullptr) return Error::NotSupported;
-        if (_state != State::Running || _rxChannel == nullptr) return Error::InvalidState;
-        Error err = _adc->attach();
-        if (err.isOk()) err = _adc->start(_rateHz * MclkMultiple, _rateHz);
+        // Through a capture stream, as a program's: every input raw, at the device's rate.
+        const uint32_t rate = timing().rateHz;
+        CaptureStream  stream("levels");
+        Error err = stream.open({SampleFormat::F32Le, CaptureStream::RawChannels, rate}, rate / 2, MemSpace::Psram);
+        if (err.isOk()) err = attachCapture(stream);
         if (err.isError()) {
-                bmdsWarn("audio: dsp%u: ES7210: %s (register 0x%02x, id 0x%04x)", _number, err.desc(),
-                         unsigned(_adc->faultRegister() & 0xff), unsigned(_adc->chipId()));
+                stream.close();
                 return err;
         }
-        i2s_chan_handle_t rx = handleOf(_rxChannel);
-        err = Error::fromEspErr(i2s_channel_enable(rx));
-        if (err.isError()) {
-                (void)_adc->stop();
-                return err;
-        }
+        constexpr size_t Channels = CaptureStream::RawChannels;
         constexpr size_t ChunkFrames = 240;
-        int16_t *buf = static_cast<int16_t *>(Memory::alloc(MemSpace::Internal, ChunkFrames * CaptureSlots * 2));
+        auto *buf = static_cast<float *>(Memory::alloc(MemSpace::Internal, ChunkFrames * Channels * sizeof(float)));
         if (buf == nullptr) err = Error::NoMem;
         // The first 50 ms dropped: the chip's filters and the DMA settling.
-        const uint32_t settle = _rateHz / 20;
-        const uint32_t wanted = settle + static_cast<uint32_t>(uint64_t(_rateHz) * ms / 1000);
+        const uint32_t settle = rate / 20;
+        const uint32_t wanted = settle + static_cast<uint32_t>(uint64_t(rate) * ms / 1000);
         uint32_t       seen = 0;
-        out.slots = CaptureSlots;
-        // Goertzel at toneHz: each slot's amplitude there, apart from everything else it hears.
-        const float coeff = toneHz != 0 ? 2.0f * std::cos(2.0f * 3.14159265f * float(toneHz) / float(_rateHz)) : 0.0f;
-        float       s1[CaptureSlots] = {}, s2[CaptureSlots] = {};
+        out.slots = Channels;
+        // Goertzel at the tone and its 2nd and 3rd harmonics: each input's amplitude there.
+        float coeff[InputLevels::Harmonics] = {}, s1[InputLevels::Harmonics][Channels] = {},
+              s2[InputLevels::Harmonics][Channels] = {};
+        for (size_t h = 0; h < InputLevels::Harmonics; ++h)
+                coeff[h] = 2.0f * std::cos(2.0f * 3.14159265f * float(toneHz * (h + 1)) / float(rate));
         while (err.isOk() && seen < wanted) {
-                size_t got = 0;
-                err = Error::fromEspErr(i2s_channel_read(rx, buf, ChunkFrames * CaptureSlots * 2, &got, 200));
-                const size_t frames = got / (CaptureSlots * 2);
+                auto [got, rerr] =
+                        stream.read(WritableByteSpan(reinterpret_cast<uint8_t *>(buf), ChunkFrames * Channels * 4),
+                                    false, Interrupt::current());
+                err = rerr;
+                const size_t frames = got / (Channels * sizeof(float));
                 for (size_t f = 0; f < frames; ++f, ++seen) {
                         if (seen < settle) continue;
-                        for (size_t s = 0; s < CaptureSlots; ++s) {
-                                const int32_t v = buf[f * CaptureSlots + s];
+                        for (size_t c = 0; c < Channels; ++c) {
+                                const float   x = buf[f * Channels + c];
+                                const int32_t v = static_cast<int32_t>(x * 32768.0f);
                                 const int32_t a = v < 0 ? -v : v;
-                                if (a > out.peak[s]) out.peak[s] = a;
-                                out.sum[s] += v;
-                                out.sumSquares[s] += static_cast<uint64_t>(int64_t(v) * v);
-                                if (toneHz != 0) {
-                                        const float s0 = float(v) / 32768.0f + coeff * s1[s] - s2[s];
-                                        s2[s] = s1[s];
-                                        s1[s] = s0;
+                                if (a > out.peak[c]) out.peak[c] = a;
+                                out.sum[c] += v;
+                                out.sumSquares[c] += static_cast<uint64_t>(int64_t(v) * v);
+                                if (toneHz == 0) continue;
+                                for (size_t h = 0; h < InputLevels::Harmonics; ++h) {
+                                        const float s0 = x + coeff[h] * s1[h][c] - s2[h][c];
+                                        s2[h][c] = s1[h][c];
+                                        s1[h][c] = s0;
                                 }
                         }
                         ++out.frames;
                 }
         }
         Memory::free(buf);
+        out.dropped = stream.droppedFrames();
+        detachCapture(stream);
+        stream.close();
         if (toneHz != 0 && out.frames != 0)
-                for (size_t s = 0; s < CaptureSlots; ++s) {
-                        const float power = s1[s] * s1[s] + s2[s] * s2[s] - coeff * s1[s] * s2[s];
-                        out.tone[s] = 2.0f * std::sqrt(power > 0 ? power : 0) / float(out.frames);
-                }
-        (void)i2s_channel_disable(rx);
-        (void)_adc->stop();
+                for (size_t h = 0; h < InputLevels::Harmonics; ++h)
+                        for (size_t c = 0; c < Channels; ++c) {
+                                const float power =
+                                        s1[h][c] * s1[h][c] + s2[h][c] * s2[h][c] - coeff[h] * s1[h][c] * s2[h][c];
+                                out.tone[h][c] = 2.0f * std::sqrt(power > 0 ? power : 0) / float(out.frames);
+                        }
         return err;
 }
 
@@ -578,10 +652,7 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
         cc.dma_frame_num = periodFrames;
         cc.auto_clear_after_cb = true; // a buffer not refilled in time plays silence
         i2s_chan_handle_t tx = nullptr;
-        i2s_chan_handle_t rx = nullptr;
-        // With a capture chip, both directions on the one controller: playback the master,
-        // capture the internal slave on its BCLK and LRCK (ESP-IDF's full duplex).
-        esp_err_t err = i2s_new_channel(&cc, &tx, _adc != nullptr ? &rx : nullptr);
+        esp_err_t         err = i2s_new_channel(&cc, &tx, nullptr);
         if (err != ESP_OK) return Error::fromEspErr(err);
         i2s_std_config_t sc = {};
         sc.clk_cfg = clockFor(DefaultRateHz);
@@ -590,35 +661,59 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
         sc.gpio_cfg.bclk = static_cast<gpio_num_t>(a.bclk);
         sc.gpio_cfg.ws = static_cast<gpio_num_t>(a.ws);
         sc.gpio_cfg.dout = static_cast<gpio_num_t>(a.dout);
-        sc.gpio_cfg.din = I2S_GPIO_UNUSED; // playback only (capture comes last)
+        sc.gpio_cfg.din = I2S_GPIO_UNUSED; // capture is another controller's (makeCaptureChannel())
         err = i2s_channel_init_std_mode(tx, &sc);
         if (err == ESP_OK) {
                 i2s_event_callbacks_t cbs = {};
                 cbs.on_sent = AudioDeviceIsr::sent;
                 err = i2s_channel_register_event_callback(tx, &cbs, this);
         }
-        if (err == ESP_OK && rx != nullptr) {
-                i2s_tdm_config_t rc = {};
-                rc.clk_cfg = captureClockFor(DefaultRateHz);
-                rc.slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(
-                        I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
-                        static_cast<i2s_tdm_slot_mask_t>(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 |
-                                                         I2S_TDM_SLOT3));
-                rc.gpio_cfg.mclk = static_cast<gpio_num_t>(a.mclk);
-                rc.gpio_cfg.bclk = static_cast<gpio_num_t>(a.bclk);
-                rc.gpio_cfg.ws = static_cast<gpio_num_t>(a.ws);
-                rc.gpio_cfg.dout = I2S_GPIO_UNUSED;
-                rc.gpio_cfg.din = static_cast<gpio_num_t>(a.din);
-                err = i2s_channel_init_tdm_mode(rx, &rc);
-        }
         if (err != ESP_OK) {
-                if (rx != nullptr) (void)i2s_del_channel(rx);
                 (void)i2s_del_channel(tx);
                 return Error::fromEspErr(err);
         }
-        _rxChannel = rx;
         _channel = tx;
         _channelPeriod = periodFrames;
+        return Error::Ok;
+}
+
+// Capture's channel, while something captures (devplan/audio.md §28): I2S1 as a slave on the
+// BCLK and LRCK playback's I2S0 drives, read back from their pins, TDM, four 16-bit slots. (I2S0
+// in ESP-IDF's full duplex, capture the internal slave, filled only 16 bytes of each 128 of its
+// buffers with what came in: 2 frames in 16, whatever the slot mode or burst size.)
+Error AudioDevice::makeCaptureChannel() {
+        const BoardAudio &a = board().audio;
+        i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(CaptureController, I2S_ROLE_SLAVE);
+        cc.dma_desc_num = DmaBuffers;
+        cc.dma_frame_num = _periodFrames;
+        i2s_chan_handle_t rx = nullptr;
+        esp_err_t         err = i2s_new_channel(&cc, nullptr, &rx);
+        if (err != ESP_OK) return Error::fromEspErr(err);
+        i2s_tdm_config_t rc = {};
+        rc.clk_cfg = captureClockFor(_rateHz);
+        rc.slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(
+                I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
+                static_cast<i2s_tdm_slot_mask_t>(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3));
+        rc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+        rc.gpio_cfg.bclk = static_cast<gpio_num_t>(a.bclk);
+        rc.gpio_cfg.ws = static_cast<gpio_num_t>(a.ws);
+        rc.gpio_cfg.dout = I2S_GPIO_UNUSED;
+        rc.gpio_cfg.din = static_cast<gpio_num_t>(a.din);
+        // ESP-IDF warns that BCLK and LRCK are reserved (I2S0 drives them, as meant): quiet for this.
+        const esp_log_level_t level = esp_log_level_get("i2s_common");
+        esp_log_level_set("i2s_common", ESP_LOG_ERROR);
+        err = i2s_channel_init_tdm_mode(rx, &rc);
+        esp_log_level_set("i2s_common", level);
+        if (err == ESP_OK) {
+                i2s_event_callbacks_t cbs = {};
+                cbs.on_recv = AudioDeviceIsr::received;
+                err = i2s_channel_register_event_callback(rx, &cbs, this);
+        }
+        if (err != ESP_OK) {
+                (void)i2s_del_channel(rx);
+                return Error::fromEspErr(err);
+        }
+        _rxChannel = rx;
         return Error::Ok;
 }
 
@@ -661,13 +756,13 @@ Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
                 const i2s_std_clk_config_t clk = clockFor(rateHz);
                 err = Error::fromEspErr(i2s_channel_reconfig_std_clock(handleOf(_channel), &clk));
         }
-        if (err.isOk() && _rxChannel != nullptr) {
-                const i2s_tdm_clk_config_t clk = captureClockFor(rateHz);
-                err = Error::fromEspErr(i2s_channel_reconfig_tdm_clock(handleOf(_rxChannel), &clk));
-        }
         // The streams attached follow the rate (the engine isn't running them).
         for (auto &slot : _slots) {
                 AudioStream *s = slot.load(std::memory_order_acquire);
+                if (err.isOk() && s != nullptr) err = s->prepare(rateHz, periodFrames);
+        }
+        for (auto &slot : _captures) {
+                CaptureStream *s = slot.load(std::memory_order_acquire);
                 if (err.isOk() && s != nullptr) err = s->prepare(rateHz, periodFrames);
         }
         if (err.isError()) {
@@ -726,6 +821,11 @@ Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
         // The speaker or the headphones, the codec playing (the amplifier on after it: no pop).
         _jackPeriods = 0;
         routeLocked(true);
+        // Capture again after a restart (a new rate or period).
+        if (_captureCount + _rtInputs != 0) {
+                const Error cerr = startCaptureLocked();
+                if (cerr.isError()) bmdsWarn("audio: dsp%u: capture didn't restart: %s", _number, cerr.desc());
+        }
         // /flash's writes wait while it plays: a flash write stops the engine (devplan/cfg.md §3).
         if (!_holdingFlash) FlashWrites::hold();
         _holdingFlash = true;
@@ -755,8 +855,27 @@ Error AudioDevice::stopLocked(bool keepStreams) {
                 while (entry.isAdded() && attachedCount() > 0)
                         if (wake.acquire(deadline).isError()) break;
         }
-        // The amplifier off before the codec stops (no pop).
+        // The amplifier off before the codec stops (no pop); capture stopped (and, for good,
+        // its streams let go: their readers return what they have).
         setSpeaker(false);
+        stopCaptureLocked();
+        if (!keepStreams && _captureCount != 0) {
+                {
+                        Mutex::Locker filling(_fillLock, WaitForever);
+                        for (auto &slot : _captures) {
+                                CaptureStream *s = slot.exchange(nullptr, std::memory_order_acq_rel);
+                                if (s != nullptr) s->setAttached(false);
+                        }
+                }
+                _captureCount = 0;
+        }
+        if (!keepStreams && _rtInputs != 0) {
+                // The real-time clients are dropped too: each counts again as it joins again.
+                Mutex::Locker rt(_rtLock, WaitForever);
+                for (RtStream *r : _realtime)
+                        if (r != nullptr) r->_inputCounted = false;
+                _rtInputs = 0;
+        }
         const Error err = _state == State::Running ? _codec.stop() : Error::Ok;
         _active.store(false, std::memory_order_release);
         _wake.release(); // an engine waiting for its real-time clients gives up
@@ -1028,9 +1147,168 @@ void AudioDevice::run() {
                                         if (_active.load(std::memory_order_acquire)) fill(f);
                                 }
                         }
+                        // Captured periods: to every capture stream.
+                        while (_rxTail != _rxHead.load(std::memory_order_acquire)) {
+                                const uint32_t head = _rxHead.load(std::memory_order_acquire);
+                                if (head - _rxTail > DmaBuffers * 2)
+                                        _rxTail = head - DmaBuffers * 2; // behind: played over
+                                const Captured c = _rxRing[_rxTail % (DmaBuffers * 2)];
+                                ++_rxTail;
+                                Mutex::Locker filling(_fillLock, WaitForever);
+                                if (_captureOn) capture(c);
+                        }
                         control();
                 }
         }
+}
+
+// The headset mic, not the built-in mics, for a one- or two-channel capture.
+bool AudioDevice::headsetInput() const {
+        return _settings.input == 2 || (_settings.input == 0 && _headphones);
+}
+
+// A captured period (the engine's, under _fillLock): the slots as the ES7210 sends them (MIC1,
+// MIC3, MIC2, MIC4: devplan/audio.md §28) to floats, the chosen pair and every input.
+void AudioDevice::capture(const Captured &c) {
+        const uint32_t frames = _periodFrames;
+        (void)esp_cache_msync(const_cast<int16_t *>(c.buffer), frames * CaptureSlots * sizeof(int16_t),
+                              ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        constexpr float Scale = 1.0f / 32768.0f;
+        const bool      headset = headsetInput();
+        for (uint32_t f = 0; f < frames; ++f) {
+                const int16_t *in = c.buffer + f * CaptureSlots;
+                float         *raw = _inRaw + f * CaptureStream::RawChannels;
+                raw[0] = float(in[0]) * Scale; // MIC1
+                raw[1] = float(in[2]) * Scale; // MIC2
+                raw[2] = float(in[1]) * Scale; // the loopback (MIC3)
+                raw[3] = float(in[3]) * Scale; // the headset mic (MIC4)
+                _inStereo[f * 2] = headset ? raw[3] : raw[0];
+                _inStereo[f * 2 + 1] = headset ? raw[3] : raw[1];
+        }
+        const int64_t ns = c.timeUs * 1000;
+        for (auto &slot : _captures) {
+                CaptureStream *s = slot.load(std::memory_order_acquire);
+                if (s != nullptr) s->push(_inStereo, _inRaw, frames, ns);
+        }
+        // Real-time clients that take input: the period, for their next cycle.
+        if (_rtInputs != 0)
+                for (auto &slot : _slots) {
+                        AudioStream *s = slot.load(std::memory_order_acquire);
+                        if (s != nullptr && s->kind() == AudioStream::Kind::Realtime)
+                                static_cast<RtStream *>(s)->putInput(_inStereo, frames);
+                }
+        return;
+}
+
+uint32_t AudioDevice::inputCodes(uint8_t channels) const {
+        using C = InputCode;
+        if (_adc == nullptr) return 0;
+        if (channels == CaptureStream::RawChannels)
+                return uint32_t(C::Mic1) | uint32_t(C::Mic2) << 4 | uint32_t(C::Loopback) << 8 |
+                       uint32_t(C::Headset) << 12;
+        if (headsetInput())
+                return channels == 1 ? uint32_t(C::Headset) : uint32_t(C::Headset) | uint32_t(C::Headset) << 4;
+        return channels == 1 ? uint32_t(C::Mics) : uint32_t(C::Mic1) | uint32_t(C::Mic2) << 4;
+}
+
+// ---- Capture
+
+Error AudioDevice::attachCapture(CaptureStream &stream) {
+        Mutex::Locker locker(_lock, WaitForever);
+        if (_adc == nullptr) return Error::NotSupported;
+        if (stream.isAttached()) return Error::Ok;
+        std::atomic<CaptureStream *> *free = nullptr;
+        for (auto &slot : _captures)
+                if (free == nullptr && slot.load(std::memory_order_acquire) == nullptr) free = &slot;
+        if (free == nullptr) return Error::Full;
+        if (_state != State::Running) {
+                const Error err = startLocked(wantedRate(), wantedPeriod());
+                if (err.isError()) return err;
+        }
+        Error err = stream.prepare(_rateHz, _periodFrames);
+        if (err.isError()) return err;
+        stream.reset();
+        if (_captureCount + _rtInputs == 0) {
+                err = startCaptureLocked();
+                if (err.isError()) return err;
+        }
+        stream.setAttached(true);
+        {
+                Mutex::Locker filling(_fillLock, WaitForever);
+                free->store(&stream, std::memory_order_release);
+        }
+        ++_captureCount;
+        _idlePeriods = 0;
+        return Error::Ok;
+}
+
+void AudioDevice::detachCapture(CaptureStream &stream) {
+        Mutex::Locker locker(_lock, WaitForever);
+        bool          found = false;
+        {
+                // The engine pushes under _fillLock: out of it, it is done with the stream.
+                Mutex::Locker filling(_fillLock, WaitForever);
+                for (auto &slot : _captures)
+                        if (slot.load(std::memory_order_acquire) == &stream) {
+                                slot.store(nullptr, std::memory_order_release);
+                                found = true;
+                        }
+        }
+        stream.setAttached(false);
+        if (!found) return;
+        if (--_captureCount == 0 && _rtInputs == 0) stopCaptureLocked();
+        return;
+}
+
+// The chip started for the running rate, its DMA after (under _lock; the device running).
+Error AudioDevice::startCaptureLocked() {
+        if (_captureOn) return Error::Ok;
+        if (_state != State::Running) return Error::InvalidState;
+        const size_t floats = size_t(_periodFrames) * (2 + CaptureStream::RawChannels);
+        Memory::free(_inStereo);
+        _inStereo = static_cast<float *>(Memory::alloc(MemSpace::Internal, floats * sizeof(float)));
+        if (_inStereo == nullptr) return Error::NoMem;
+        _inRaw = _inStereo + size_t(_periodFrames) * 2;
+        (void)_adc->setGain(0, _settings.micGainDb * 100);
+        (void)_adc->setGain(1, _settings.micGainDb * 100);
+        (void)_adc->setGain(2, LoopbackGainCentiDb);
+        (void)_adc->setGain(3, _settings.headsetGainDb * 100);
+        Error err = _adc->attach();
+        if (err.isOk()) err = _adc->start(_rateHz * MclkMultiple, _rateHz);
+        if (err.isOk()) err = makeCaptureChannel();
+        if (err.isOk()) {
+                _rxTail = _rxHead.load(std::memory_order_acquire);
+                err = Error::fromEspErr(i2s_channel_enable(handleOf(_rxChannel)));
+        }
+        if (err.isError()) {
+                bmdsWarn("audio: dsp%u: capture: %s (ES7210 register 0x%02x)", _number, err.desc(),
+                         unsigned(_adc->faultRegister() & 0xff));
+                if (_rxChannel != nullptr) (void)i2s_del_channel(handleOf(_rxChannel));
+                _rxChannel = nullptr;
+                (void)_adc->stop();
+                Memory::free(_inStereo);
+                _inStereo = _inRaw = nullptr;
+                return err;
+        }
+        _captureOn = true;
+        return Error::Ok;
+}
+
+void AudioDevice::stopCaptureLocked() {
+        if (!_captureOn) return;
+        {
+                Mutex::Locker filling(_fillLock, WaitForever);
+                _captureOn = false;
+        }
+        if (_rxChannel != nullptr) {
+                (void)i2s_channel_disable(handleOf(_rxChannel));
+                (void)i2s_del_channel(handleOf(_rxChannel));
+                _rxChannel = nullptr;
+        }
+        (void)_adc->stop();
+        Memory::free(_inStereo);
+        _inStereo = _inRaw = nullptr;
+        return;
 }
 
 // Between periods: settings to apply, and the idle stop. Never waits for the lock (a caller
@@ -1050,7 +1328,8 @@ void AudioDevice::control() {
                 routeLocked(false);
         }
         if (settings) applySettingsLocked();
-        if (idle && !_held && _state == State::Running && attachedCount() == 0) (void)stopLocked(false);
+        if (idle && !_held && _state == State::Running && attachedCount() == 0 && _captureCount == 0 && _rtInputs == 0)
+                (void)stopLocked(false);
         _lock.unlock();
         return;
 }
@@ -1312,7 +1591,20 @@ Error AudioDevice::attachRealtime(RtStream &stream, bool exclusive, uint32_t rat
                 }
         }
         stream.setEngineWake(&_wake);
-        const Error err = attachLocked(stream);
+        Error err = attachLocked(stream);
+        // Its input: capture runs while any capture stream or real-time input wants it.
+        if (err.isOk() && stream.takesInput() && !stream._inputCounted) {
+                if (_adc == nullptr) {
+                        err = Error::NotSupported;
+                } else {
+                        if (_captureCount + _rtInputs == 0) err = startCaptureLocked();
+                        if (err.isOk()) {
+                                stream._inputCounted = true;
+                                ++_rtInputs;
+                        }
+                }
+                if (err.isError()) detach(stream);
+        }
         if (err.isError()) {
                 _periodOverride = oldOverride;
                 if (exclusive) {
@@ -1327,6 +1619,10 @@ Error AudioDevice::attachRealtime(RtStream &stream, bool exclusive, uint32_t rat
 void AudioDevice::detachRealtime(RtStream &stream) {
         detach(stream);
         Mutex::Locker locker(_lock, WaitForever);
+        if (stream._inputCounted) {
+                stream._inputCounted = false;
+                if (--_rtInputs == 0 && _captureCount == 0) stopCaptureLocked();
+        }
         if (_exclusive == &stream) {
                 _exclusive = nullptr;
                 _exclusiveRate = 0;

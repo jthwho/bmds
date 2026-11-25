@@ -1730,12 +1730,107 @@ static int write_silence(int fd, long frames) {
         return 0;
 }
 
+/* Capture (devplan/audio.md §28), where the device has it: read-only, raw, read-write. */
+static int audio_capture(uint32_t device_rate) {
+        int fd = open("/dev/dsp", O_RDONLY);
+        CHECK(fd >= 0);
+        bmds_audio_status_t st = {.size = sizeof(st)};
+        CHECK(bmds_audio_status(fd, &st) == 0);
+        CHECK(st.state == BMDS_AUDIO_IDLE && st.max_capture_channels == 4 && st.captured_frames == 0);
+        bmds_audio_config_t c = {.size = sizeof(c), .format = BMDS_AUDIO_S16LE, .channels = 2, .rate = 16000};
+        bmds_audio_config_t got = {.size = sizeof(got)};
+        CHECK(bmds_audio_config(fd, &c, &got) == 0);
+        CHECK(got.rate == 16000 && got.channels == 2 && got.ring_frames >= 8000 && got.wake_frames > 0);
+        CHECK(write(fd, "x", 1) < 0 && errno == EBADF); /* opened to read */
+        /* A blocking read: all of it (100 ms), capture started by it. */
+        static int16_t buf[4 * 2400];
+        CHECK(read(fd, buf, 1600 * 4) == 1600 * 4);
+        CHECK(bmds_audio_status(fd, &st) == 0);
+        CHECK(st.state == BMDS_AUDIO_CAPTURING && st.read_frames == 1600 && st.captured_frames >= 1600);
+        CHECK(st.played_frames == st.read_frames && st.written_frames == st.captured_frames);
+        CHECK(st.capture_ns > 0 && st.ring_frames == got.ring_frames);
+        const uint32_t first = BMDS_AUDIO_INPUT(st.inputs, 0), second = BMDS_AUDIO_INPUT(st.inputs, 1);
+        CHECK((first == BMDS_AUDIO_INPUT_MIC1 && second == BMDS_AUDIO_INPUT_MIC2) ||
+              (first == BMDS_AUDIO_INPUT_HEADSET && second == BMDS_AUDIO_INPUT_HEADSET));
+        CHECK(bmds_audio_control(fd, BMDS_AUDIO_GAIN, -600) == 0);
+        /* Non-blocking: what has been captured, or EAGAIN. */
+        CHECK(fcntl(fd, F_SETFL, O_NONBLOCK) == 0);
+        const long n = read(fd, buf, sizeof(buf));
+        CHECK((n > 0 && n % 4 == 0) || (n < 0 && errno == EAGAIN));
+        /* Dropped: stopped and emptied; the next look starts it again, empty. */
+        CHECK(bmds_audio_control(fd, BMDS_AUDIO_DROP, 0) == 0);
+        CHECK(bmds_audio_status(fd, &st) == 0 && st.state == BMDS_AUDIO_IDLE && st.capture_queued == 0);
+        CHECK(read(fd, buf, sizeof(buf)) < 0 && errno == EAGAIN);
+        CHECK(fcntl(fd, F_SETFL, 0) == 0);
+        /* Four channels: every input raw, only at the device's rate. */
+        c.channels = 4;
+        CHECK(bmds_audio_config(fd, &c, NULL) == -BMDS_EINVAL);
+        c.rate = device_rate;
+        CHECK(bmds_audio_config(fd, &c, NULL) == 0);
+        CHECK(read(fd, buf, 480 * 8) == 480 * 8);
+        CHECK(bmds_audio_status(fd, &st) == 0);
+        CHECK(st.inputs == (BMDS_AUDIO_INPUT_MIC1 | BMDS_AUDIO_INPUT_MIC2 << 4 | BMDS_AUDIO_INPUT_LOOPBACK << 8 |
+                            BMDS_AUDIO_INPUT_HEADSET << 12));
+        CHECK(close(fd) == 0);
+
+        /* Read-write: OSS's full duplex, one configuration for both. */
+        fd = open("/dev/dsp", O_RDWR);
+        CHECK(fd >= 0);
+        int caps = 0;
+        CHECK(ioctl(fd, SNDCTL_DSP_GETCAPS, &caps) == 0 && (caps & DSP_CAP_DUPLEX) != 0);
+        CHECK(ioctl(fd, SNDCTL_DSP_SETDUPLEX, 0) == 0);
+        c.channels = 2;
+        c.rate = 48000;
+        CHECK(bmds_audio_config(fd, &c, NULL) == 0);
+        memset(buf, 0, sizeof(buf));
+        CHECK(write(fd, buf, 480 * 4) == 480 * 4);
+        CHECK(read(fd, buf, 480 * 4) == 480 * 4);
+        audio_buf_info in = {0};
+        CHECK(ioctl(fd, SNDCTL_DSP_GETISPACE, &in) == 0 && in.bytes >= 0 && in.fragsize > 0);
+        count_info ip = {0};
+        CHECK(ioctl(fd, SNDCTL_DSP_GETIPTR, &ip) == 0 && ip.bytes >= 480 * 4);
+        int trigger = 0;
+        CHECK(ioctl(fd, SNDCTL_DSP_GETTRIGGER, &trigger) == 0 && (trigger & PCM_ENABLE_INPUT) != 0);
+        CHECK(close(fd) == 0);
+
+        /* A real-time client opened read-write: each period carries the input (the room's noise
+           at the mics' gain: never all zeros for a second). */
+        fd = open("/dev/dsp", O_RDWR);
+        CHECK(fd >= 0);
+        const bmds_audio_config_t rt = {
+                .size = sizeof(rt), .format = BMDS_AUDIO_F32LE, .channels = 2, .flags = BMDS_AUDIO_REALTIME};
+        CHECK(bmds_audio_config(fd, &rt, NULL) == 0);
+        bmds_audio_cycle_t cy = {.size = sizeof(cy)};
+        double             energy = 0;
+        int                with_input = 0;
+        for (int i = 0; i < 200; ++i) {
+                CHECK(bmds_audio_cycle(fd, &cy) == 0);
+                CHECK(cy.out != NULL && cy.channels == 2);
+                if (cy.in != NULL) {
+                        ++with_input;
+                        for (uint32_t k = 0; k < cy.frames * 2; ++k) energy += (double)cy.in[k] * cy.in[k];
+                }
+                for (uint32_t k = 0; k < cy.frames * 2; ++k) cy.out[k] = 0.0f;
+        }
+        printf("capture: real-time input in %d of 200 periods, energy %g\n", with_input, energy);
+        CHECK(with_input == 200 && energy > 0);
+        CHECK(close(fd) == 0);
+        return 0;
+}
+
 /* /dev/dsp (devplan/audio.md §18): silence only, so nothing is heard. */
 static int audio(void) {
         CHECK(bmds_sys_has(BMDS_SYS_AUDIO_CONFIG) && bmds_sys_has(BMDS_SYS_SOUND_PLAY));
-        CHECK(open("/dev/dsp", O_RDONLY) < 0 && errno == ENOTSUP); /* no capture yet */
         const int fd = open("/dev/dsp", O_WRONLY);
         CHECK(fd >= 0);
+        {
+                bmds_audio_status_t cs = {.size = sizeof(cs)};
+                CHECK(bmds_audio_status(fd, &cs) == 0);
+                if (cs.max_capture_channels == 0)
+                        CHECK(open("/dev/dsp", O_RDONLY) < 0 && errno == ENOTSUP); /* this device can't capture */
+                else
+                        CHECK(audio_capture(cs.device_rate) == 0);
+        }
 
         /* Opened at OSS's defaults. */
         bmds_audio_config_t c = {.size = sizeof(c)};
@@ -1847,7 +1942,16 @@ static int audio(void) {
         const int mixer = open("/dev/mixer", O_RDONLY);
         CHECK(mixer >= 0);
         CHECK(ioctl(mixer, SOUND_MIXER_READ_VOLUME, &v) == 0 && (v & 0xff) <= 100 && (v & 0xff) == (v >> 8));
-        CHECK(ioctl(mixer, SOUND_MIXER_READ_DEVMASK, &v) == 0 && v == (SOUND_MASK_VOLUME | SOUND_MASK_PCM));
+        /* The mics' gain too where the device captures (appended 2026-11-24). */
+        int rec = 0;
+        CHECK(ioctl(mixer, SOUND_MIXER_READ_RECMASK, &rec) == 0 && (rec == 0 || rec == SOUND_MASK_MIC));
+        CHECK(ioctl(mixer, SOUND_MIXER_READ_DEVMASK, &v) == 0 && v == (SOUND_MASK_VOLUME | SOUND_MASK_PCM | rec));
+        if (rec != 0) {
+                int mic = 0;
+                CHECK(ioctl(mixer, SOUND_MIXER_READ_MIC, &mic) == 0 && (mic & 0xff) <= 100);
+                int src = SOUND_MASK_MIC;
+                CHECK(ioctl(mixer, SOUND_MIXER_WRITE_RECSRC, &src) == 0 && src == SOUND_MASK_MIC);
+        }
         CHECK(read(mixer, &v, 1) < 0);
         CHECK(close(mixer) == 0);
 

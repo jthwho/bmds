@@ -166,6 +166,11 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   4-channel TDM capture: two mics, a loopback of the left output for echo cancelling, the headset
   mic). Speaker through an NS4150B (SPK_EN); headphone jack HP_DET. **GPIO26/27 are the second
   full-speed USB PHY's pads**, so the console PHY swap (`usbDeviceOnConsole`) is impossible here.
+- **ES7210 (capture):** its mode register 0x08 needs bit 4 (0x10, as M5Unified writes; Espressif's
+  driver writes 0x00): without it SDOUT1 carries samples in only 2 frames of every 16. TDM order
+  on SDOUT1: MIC1, MIC3 (the left output's loopback), MIC2, MIC4 (the headset mic); the loopback
+  reads 7 dB under the output at 0 dB of gain. Capture runs on I2S1 as a slave on I2S0's clocks
+  (`devplan/audio.md` §28).
 - **Power (measured 2026-11-24, devplan/power.md §1):** the INA226's shunt carries only the
   battery's current (USB powers the system through ideal diodes): from a laptop's USB port, 7.73 V
   and 0 to 1.5 mA, the battery idle at 58 % with charging on at 0.5 A (the port's current goes
