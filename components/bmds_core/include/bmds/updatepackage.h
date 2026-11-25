@@ -62,6 +62,9 @@ namespace UpdatePackage {
                     when the user confirms it (devplan/update.md §20): a cut-off write leaves a board
                     that only a cable starts again. */
                 Bootloader = 5,
+                /** The Wi-Fi coprocessor's firmware (an app image for its chip), written into it by the
+                    main firmware at its first boot after the update (devplan/update.md §22). */
+                Coprocessor = 6,
         };
 
         /** @brief A version (`BMDS_VERSION_*`), ordered major, minor, patch. */

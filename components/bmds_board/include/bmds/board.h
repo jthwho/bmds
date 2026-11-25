@@ -258,6 +258,9 @@ struct BoardWifi {
                 BoardLine     reset = {};                 ///< Its reset (EN; asserted = in reset).
                 BoardLine     power = {};                 ///< Its supply (asserted = powered).
                 BoardLine     antenna = {}; ///< Its antenna switch (asserted = the external one); none: one antenna.
+                /** The coprocessor's chip as ESP-IDF numbers it (`esp_chip_id_t`: 13 the ESP32-C6): its
+                    firmware images must be for it (devplan/update.md §22). */
+                uint16_t chipId = 0;
 };
 
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */

@@ -319,6 +319,7 @@ namespace Detail {
                                 .reset = {.gpio = 15, .activeLow = true},
                                 .power = WifiPower,
                                 .antenna = AntennaExternal, // the MMCX connector; the internal one by default
+                                .chipId = 13,               // ESP32-C6
                         },
         };
 

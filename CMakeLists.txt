@@ -73,6 +73,9 @@ endif()
 if(BMDS_UPDATE_NOTES)
         list(APPEND bmds_update_args --notes ${BMDS_UPDATE_NOTES})
 endif()
+if(NOT "${CONFIG_BMDS_COPROCESSOR}" STREQUAL "")
+        list(APPEND bmds_update_args --coprocessor ${CMAKE_BINARY_DIR}/coprocessor/coprocessor.bin)
+endif()
 idf_build_get_property(bmds_python PYTHON)
 add_custom_target(update
                   COMMAND ${bmds_python} ${CMAKE_SOURCE_DIR}/tools/mkupdate make
@@ -80,3 +83,20 @@ add_custom_target(update
                   COMMENT "Making the update package"
                   VERBATIM)
 add_dependencies(update app bootloader bmds_rom_image)
+
+# The Wi-Fi coprocessor's firmware, for the package only (devplan/update.md §22): its own IDF
+# project (coprocessor/<CONFIG_BMDS_COPROCESSOR>, its target in its sdkconfig.defaults), built in
+# this build's coprocessor/ folder (incremental after the first). Alone on the console's pool: it
+# runs its own parallel build.
+if(NOT "${CONFIG_BMDS_COPROCESSOR}" STREQUAL "")
+        set(bmds_coprocessor_dir ${CMAKE_BINARY_DIR}/coprocessor)
+        add_custom_target(coprocessor
+                          COMMAND ${CMAKE_COMMAND} -E env --unset=IDF_TARGET --unset=SDKCONFIG
+                                  --unset=SDKCONFIG_DEFAULTS IDF_COMPONENT_MANAGER=0
+                                  ${bmds_python} $ENV{IDF_PATH}/tools/idf.py -B ${bmds_coprocessor_dir}
+                                  -C ${CMAKE_SOURCE_DIR}/coprocessor/${CONFIG_BMDS_COPROCESSOR} build
+                          COMMENT "Building the Wi-Fi coprocessor's firmware (${CONFIG_BMDS_COPROCESSOR})"
+                          USES_TERMINAL
+                          VERBATIM)
+        add_dependencies(update coprocessor)
+endif()

@@ -136,6 +136,14 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   GetCoprocessorFwVersion with 1.4.1** (`wifi probe`, 2026-11-24). Updated by esp-hosted's slave
   OTA, or the internal 6-pin C6_ISP header (UART, EN, IO9). BMDS drives it with its own host
   (`HostedLink`, devplan/network.md §38).
+- **Its flash (M5Stack's image, 4 MB):** nvs 0x9000 (16 KB), otadata 0xd000, phy_init 0xf000,
+  **ota_0 0x10000 and ota_1 0x190000, 1.5 MB each**; their app 1,078,896 bytes, built with IDF
+  v5.5-dev. Their bootloader starts an app built with IDF v6.1-dev (ours).
+- **BMDS's firmware for it** (2026-11-24): esp-hosted 3.1.0's coprocessor, packet mode
+  (`coprocessor/esp32c6`, 1,195,072 bytes), carried by the Tab5's update package and written over
+  the OTA calls (devplan/update.md §22). This board's C6 runs it since 2026-11-24 (joins, DHCP, scan,
+  ping both ways as on 1.4.1). 2.x and on wait for the host's answer to the start-up event
+  before RPCs; 1.4.1 didn't.
 - **Bring-up, as measured:** 4-bit at 40 MHz (OCR a0ffff00, two functions). Its SDIO hardware
   answers card init before its firmware runs, and the firmware resets the peripheral as it starts:
   talked to straight after reset, enabling function 1 then times out (CMD52s answer nothing).

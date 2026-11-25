@@ -139,7 +139,8 @@ namespace {
                 {"usbdev", startUsbDevice},               // usb/device/mode: the console port as a USB device
                 {"net", bmds::EthernetDevice::init},      // eth0 (devplan/network.md)
 #if CONFIG_SD_ENABLE_SDIO_SUPPORT
-                {"wifi", bmds::WifiDevice::init}, // wlan0, before the stack makes its interfaces
+                {"wifi", bmds::WifiDevice::init},           // wlan0, before the stack makes its interfaces
+                {"coprocessor", bmds::Update::coprocessor}, // its firmware from the update just applied
 #endif
                 {"ip", bmds::NetStack::init},         // lwIP, lo, and eth0's addresses from sysconf
                 {"ssh", startSsh},                    // dropbear from the card while net/ssh/server is on

@@ -27,6 +27,8 @@
 #include "netchanges.h"
 #include "protobuf.h"
 
+BMDS_DEBUG(wlan) // each frame the reader takes
+
 BMDS_NAMESPACE_BEGIN
 
 namespace {
@@ -44,7 +46,16 @@ namespace {
         constexpr uint32_t ReqWifiScanGetApRecords = 289;
         constexpr uint32_t ReqWifiStaGetApInfo = 294;
         constexpr uint32_t ReqGetFwVersion = 350;
+        constexpr uint32_t ReqOtaActivate = 266; // from 2.x: 1.x restarts at OTAEnd
+        constexpr uint32_t ReqOtaBegin = 272;
+        constexpr uint32_t ReqOtaWrite = 273;
+        constexpr uint32_t ReqOtaEnd = 274;
         constexpr uint32_t ResponseOffset = 256;
+
+        // The private interface's start-up exchange (esp-hosted's esp_priv_event: type, length, TLVs).
+        constexpr uint8_t  PrivEventInit = 0x22;
+        constexpr uint8_t  TlvHostCapabilities = 0x44;
+        constexpr uint8_t  TlvChipIdSeen = 0x45; // RCVD_ESP_FIRMWARE_CHIP_ID
         constexpr uint32_t EventEspInit = 769;
         constexpr uint32_t EventNoArgs = 773; // a Wi-Fi event without data: its id
         constexpr uint32_t StaStartEvent = 2; // WIFI_EVENT_STA_START
@@ -63,7 +74,11 @@ namespace {
 
         constexpr size_t       FrameBytes = NetDevice::BufferBytes;
         constexpr size_t       SerialBytes = 8 * 1024; // an RPC reassembled from fragments (a scan's records)
-        constexpr size_t       RequestBytes = 512;
+        constexpr size_t       TlvBytes = 12;          // a request's TLVs before its body
+        constexpr size_t       RequestBytes = HostedLink::MaxPayload; // a frame, one fragment
+        constexpr size_t       OtaChunk = 1400;                       // image bytes a write
+        constexpr unsigned int OtaTimeoutMs = 10'000;                 // a write may erase a sector first
+        constexpr unsigned int RestartWaitMs = 20'000;                // the new firmware up after it
         constexpr unsigned int ReceiveWaitMs = 2000; // a stop is seen within this
         constexpr unsigned int RpcTimeoutMs = 3000;
         constexpr unsigned int InitEventMs = 3000;
@@ -110,6 +125,7 @@ struct WifiDevice::Impl {
                 Semaphore  rpcDone{1, 0};
                 Semaphore  scanDone{1, 0};
                 Semaphore  staStarted{1, 0};
+                Semaphore  restarted{1, 0}; // up again after restartAsked
                 Mutex      rpcLock;
                 Mutex      receiverLock; // a receiver's call (setReceiver() waits for it)
                 Mutex      scanLock;     // one scan at a time (its done event is the radio's)
@@ -118,6 +134,11 @@ struct WifiDevice::Impl {
                 std::atomic<bool>     powered{false};
                 std::atomic<bool>     associated{false};
                 std::atomic<uint32_t> scanAskedMs{0};
+                std::atomic<bool>         restartAsked{false}; // the control task restarts the coprocessor
+                std::atomic<bool>         updating{false};     // a firmware update runs
+                std::atomic<uint32_t>     framesIn{0};         // frames read since the last power-up (its warning's)
+                std::atomic<FirmwareSeen> firmwareSeen{nullptr};
+                std::atomic<void *>       firmwareSeenArg{nullptr};
                 std::atomic<uint32_t> freeBuffers{(1u << RxBuffers) - 1};
 
                 // RPCs: one at a time; the reply's body copied by the reader.
@@ -250,20 +271,18 @@ namespace {
 
 namespace {
 
-        // A request's frame: TLVs, the endpoint's name then the body (esp-hosted's compose_tlv()).
-        size_t frameRequest(uint8_t *out, size_t size, Span<const uint8_t> body) {
+        // A request's frame: TLVs, the endpoint's name then the body (esp-hosted's compose_tlv()),
+        // the body already written after them. @return The frame's length.
+        size_t frameRequest(uint8_t *out, size_t body) {
                 static constexpr char Endpoint[] = "RPCRsp";
-                const size_t          n = 3 + 6 + 3 + body.size();
-                if (n > size) return 0;
                 out[0] = 1;
                 out[1] = 6;
                 out[2] = 0;
                 std::memcpy(out + 3, Endpoint, 6);
                 out[9] = 2;
-                out[10] = uint8_t(body.size());
-                out[11] = uint8_t(body.size() >> 8);
-                std::memcpy(out + 12, body.data(), body.size());
-                return n;
+                out[10] = uint8_t(body);
+                out[11] = uint8_t(body >> 8);
+                return TlvBytes + body;
         }
 
         // An RPC frame's body (its second TLV).
@@ -283,8 +302,7 @@ namespace {
         template <typename Build>
         Result<Span<const uint8_t>> call(WifiDevice::Impl &m, uint32_t id, Build build, unsigned int timeoutMs) {
                 Mutex::Locker    locker(m.rpcLock, WaitForever);
-                uint8_t          body[RequestBytes - 16];
-                Protobuf::Writer w{Span<uint8_t>(body, sizeof(body))};
+                Protobuf::Writer w{Span<uint8_t>(m.request + TlvBytes, RequestBytes - TlvBytes)}; // in place
                 w.varint(1, TypeRequest);
                 w.varint(2, id);
                 w.varint(3, ++m.uid);
@@ -292,7 +310,7 @@ namespace {
                 build(w);
                 w.end();
                 if (!w.ok()) return makeError<Span<const uint8_t>>(Error::Invalid);
-                const size_t n = frameRequest(m.request, RequestBytes, w.written());
+                const size_t n = frameRequest(m.request, w.written().size());
                 while (m.rpcDone.tryAcquire().isOk()) {} // a late reply's leftover
                 m.awaiting.store(id + ResponseOffset, std::memory_order_release);
                 Error err =
@@ -349,6 +367,10 @@ void WifiDevice::readerEntry(void *arg) {
                 m.readerErrors = 0;
                 if (bytes == 0) continue;
                 (void)m.link.forEachFrame(bytes, [&](const HostedLink::Frame &f) {
+                        m.framesIn.fetch_add(1, std::memory_order_relaxed);
+                        bmdsDebug("wlan0: frame: interface %u.%u, type 0x%02x, flags 0x%02x, %u bytes",
+                                  unsigned(f.interface), unsigned(f.number), unsigned(f.type), unsigned(f.flags),
+                                  unsigned(f.payload.size()));
                         switch (f.interface) {
                                 case HostedLink::Interface::Station: {
                                         // Into one of ours: the read buffer is the next read's.
@@ -400,10 +422,30 @@ void WifiDevice::readerEntry(void *arg) {
                                         d.rpcIn(body);
                                         break;
                                 }
-                                default: break; // the start-up event (private), others unused
+                                case HostedLink::Interface::Private:
+                                        // Its start-up event (0x22): answered with the host's
+                                        // configuration, which esp-hosted 2.x and on wait for
+                                        // before RPCs (and ESPInit); 1.x took it too.
+                                        if (!f.payload.isEmpty() && f.payload[0] == PrivEventInit) d.answerStartup();
+                                        break;
+                                default: break; // others unused
                         }
                 });
         }
+}
+
+// The host's answer to the start-up event, as Espressif's host sends it: no capabilities of its
+// own, and the chip it expects (the board's); no throttle thresholds (its flow control off) and
+// the header and RPC versions left at their first (12-byte headers, the RPC ids this driver uses).
+// The reader's task.
+void WifiDevice::answerStartup() {
+        Impl         &m = *_impl;
+        const uint8_t answer[] = {PrivEventInit, 6, TlvHostCapabilities,         1, 0,
+                                  TlvChipIdSeen, 1, uint8_t(board().wifi.chipId)};
+        const Error   err = m.link.send(HostedLink::Interface::Private, 0, Span<const uint8_t>(answer, sizeof(answer)),
+                                        SendTimeoutMs);
+        if (err.isError()) bmdsWarn("wlan0: answering the coprocessor's start-up: %s", err.desc());
+        return;
 }
 
 // An RPC from the coprocessor: a reply for the call waiting, or an event. The reader's task.
@@ -427,6 +469,9 @@ void WifiDevice::rpcIn(Span<const uint8_t> body) {
                         break;
                 case EventScanDone: m.scanDone.release(); break;
                 case EventStaConnected: {
+                        // 3.x may tell it again (its resync replays the station's state to the
+                        // host): a repeat only refreshes the status.
+                        const bool                again = m.associated.load(std::memory_order_acquire);
                         const Span<const uint8_t> c = Protobuf::Reader::bytes(e, 2);
                         {
                                 SpinLock::Locker l(m.statusLock);
@@ -436,8 +481,9 @@ void WifiDevice::rpcIn(Span<const uint8_t> body) {
                                         std::memcpy(m.status.bssid.bytes, b.data(), b.size());
                                 m.status.channel = uint8_t(Protobuf::Reader::value(c, 4));
                                 m.status.security = securityOf(Protobuf::Reader::value(c, 5));
-                                ++m.status.connects;
+                                if (!again) ++m.status.connects;
                         }
+                        if (again) break;
                         bmdsInfo("wlan0: joined %s on channel %u", m.status.ssid, unsigned(m.status.channel));
                         m.backoffMs = 2000;
                         setLink(true);
@@ -477,11 +523,14 @@ Error WifiDevice::powerUp() {
         Error err = m.link.start();
         if (err.isError()) return err;
         while (m.espInit.tryAcquire().isOk()) {}
+        while (m.readerParked.tryAcquire().isOk()) {} // a park it told when it stopped by itself
+        m.framesIn.store(0, std::memory_order_relaxed);
         m.readerRun.store(true, std::memory_order_release);
         m.readerWake.release();
         err = m.espInit.acquire(InitEventMs);
         if (err.isError()) {
-                bmdsWarn("wlan0: the coprocessor didn't say it was ready");
+                bmdsWarn("wlan0: the coprocessor didn't say it was ready (%u frames from it, %u read errors)",
+                         unsigned(m.framesIn.load(std::memory_order_relaxed)), unsigned(m.readerErrors));
                 powerDown();
                 return err;
         }
@@ -544,7 +593,44 @@ Error WifiDevice::powerUp() {
         applyAntenna();
         bmdsInfo("wlan0: up (coprocessor firmware %s, %02x:%02x:%02x:%02x:%02x:%02x)", m.status.firmware,
                  m.mac.bytes[0], m.mac.bytes[1], m.mac.bytes[2], m.mac.bytes[3], m.mac.bytes[4], m.mac.bytes[5]);
+        if (const FirmwareSeen fn = m.firmwareSeen.load(std::memory_order_acquire); fn != nullptr) {
+                char version[sizeof(m.status.firmware)];
+                {
+                        SpinLock::Locker l(m.statusLock);
+                        std::memcpy(version, m.status.firmware, sizeof(version));
+                }
+                fn(m.firmwareSeenArg.load(std::memory_order_acquire), version);
+        }
         return Error::Ok;
+}
+
+const char *WifiDevice::expectedFirmware() {
+#ifdef BMDS_COPROCESSOR_FIRMWARE
+        return BMDS_COPROCESSOR_FIRMWARE;
+#else
+        return "";
+#endif
+}
+
+Error WifiDevice::wake(unsigned int timeoutMs) {
+        Impl &m = *_impl;
+        if (const Result<bool> on = SysConf::getBool(StringView(KeyEnabled)); on.isOk() && !on.value())
+                return Error::InvalidState;
+        const uint32_t now = nowMs();
+        m.scanAskedMs.store(now == 0 ? 1 : now, std::memory_order_release);
+        m.controlWake.release();
+        const uint32_t until = now + timeoutMs;
+        while (!m.powered.load(std::memory_order_acquire)) {
+                if (int32_t(until - nowMs()) <= 0) return Error::NotReady;
+                Task::sleep(100);
+        }
+        return Error::Ok;
+}
+
+void WifiDevice::setFirmwareSeen(FirmwareSeen fn, void *arg) {
+        _impl->firmwareSeenArg.store(arg, std::memory_order_release);
+        _impl->firmwareSeen.store(fn, std::memory_order_release);
+        return;
 }
 
 // The antenna the settings choose, set when it differs from the switch's (an expander pin: a bus
@@ -569,7 +655,14 @@ void WifiDevice::applyAntenna() {
 
 void WifiDevice::powerDown() {
         Impl &m = *_impl;
-        if (m.readerRun.exchange(false, std::memory_order_acq_rel)) (void)m.readerParked.acquire(ReceiveWaitMs + 500);
+        // The reader parked first, however long its read takes (a coprocessor restarting makes each
+        // transfer time out): the link stopped under it would free what it waits on. One that
+        // stopped by itself (readerRun already false) touches the link no more.
+        if (m.readerRun.exchange(false, std::memory_order_acq_rel) &&
+            m.readerParked.acquire(ReceiveWaitMs + 500).isError()) {
+                bmdsWarn("wlan0: waiting for the reader to stop");
+                (void)m.readerParked.acquire(WaitForever);
+        }
         m.link.stop();
         m.powered.store(false, std::memory_order_release);
         m.configured = false;
@@ -639,6 +732,12 @@ void WifiDevice::controlEntry(void *arg) {
                 (void)m.controlWake.acquire(wait);
                 d.refreshSignal();
                 while (m.controlWake.tryAcquire().isOk()) {}
+                // A firmware update's end: off, then up below (on the slot it set to boot).
+                const bool restarting = m.restartAsked.exchange(false, std::memory_order_acq_rel);
+                if (restarting && m.powered.load(std::memory_order_acquire)) {
+                        bmdsInfo("wlan0: restarting the coprocessor");
+                        d.powerDown();
+                }
 
                 const Result<bool> enabled = SysConf::getBool(StringView(KeyEnabled));
                 String             ssid, pass;
@@ -671,6 +770,7 @@ void WifiDevice::controlEntry(void *arg) {
                                 continue;
                         }
                         retryAtMs = 0;
+                        if (m.updating.load(std::memory_order_acquire)) m.restarted.release();
                 }
                 // The network: set again when the settings changed; joined when not associated.
                 const bool changed = !m.configured || std::strcmp(m.appliedSsid, ssid.cStr()) != 0 ||
@@ -751,6 +851,118 @@ Result<size_t> WifiDevice::scan(Span<AccessPoint> out, unsigned int timeoutMs) {
                 ap.security = securityOf(Protobuf::Reader::value(f.bytes, 6));
         }
         return makeResult(count);
+}
+
+// ---- Firmware updates
+
+namespace {
+
+        // Fills @p out from @p source as far as it goes (short only at the image's end).
+        Result<size_t> fill(WifiDevice::ImageSource source, void *arg, Span<uint8_t> out) {
+                size_t got = 0;
+                while (got < out.size()) {
+                        auto [n, err] = source(arg, out.mid(got, out.size() - got));
+                        if (err.isError()) return makeError<size_t>(err);
+                        if (n == 0) break;
+                        got += n;
+                }
+                return makeResult(got);
+        }
+
+        // An OTA call's answer: the coprocessor's own refusal logged, as `simple()` does.
+        Error otaCall(WifiDevice::Impl &m, uint32_t id, Span<const uint8_t> data) {
+                auto [p, err] = call(
+                        m, id,
+                        [&](Protobuf::Writer &w) {
+                                if (!data.isEmpty()) w.bytes(1, data);
+                        },
+                        OtaTimeoutMs);
+                if (err.isError()) return err;
+                const int32_t r = int32_t(uint32_t(Protobuf::Reader::value(p, 1, 0)));
+                if (r != 0) bmdsWarn("wlan0: firmware update: RPC %u answered 0x%x", unsigned(id), unsigned(r));
+                return r == 0 ? Error(Error::Ok) : Error(Error::IoError);
+        }
+
+} // namespace
+
+Error WifiDevice::updateFirmware(ImageSource source, void *arg, Progress progress, void *progressArg) {
+        Impl &m = *_impl;
+        if (const Result<bool> on = SysConf::getBool(StringView(KeyEnabled)); on.isOk() && !on.value())
+                return Error::InvalidState;
+        bool idle = false;
+        if (!m.updating.compare_exchange_strong(idle, true, std::memory_order_acq_rel)) return Error::Busy;
+        struct Ending {
+                        std::atomic<bool> &flag;
+                        uint8_t           *chunk = nullptr;
+                        ~Ending() {
+                                if (chunk != nullptr) Memory::free(chunk);
+                                flag.store(false, std::memory_order_release);
+                        }
+        } ending{m.updating};
+        // Powered for it (kept up as a scan keeps it).
+        const auto keepUp = [&m] {
+                const uint32_t now = nowMs();
+                m.scanAskedMs.store(now == 0 ? 1 : now, std::memory_order_release);
+                return;
+        };
+        keepUp();
+        m.controlWake.release();
+        const uint32_t until = nowMs() + RestartWaitMs;
+        while (!m.powered.load(std::memory_order_acquire)) {
+                if (int32_t(until - nowMs()) <= 0) return Error::NotReady;
+                Task::sleep(100);
+        }
+        ending.chunk = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, OtaChunk));
+        if (ending.chunk == nullptr) return Error::NoMem;
+        const Span<uint8_t> chunk(ending.chunk, OtaChunk);
+
+        // An ESP-IDF app image: its header's magic, its description's (its version, logged).
+        auto [n, rerr] = fill(source, arg, chunk);
+        if (rerr.isError()) return rerr;
+        static constexpr size_t DescAt = 0x20;
+        uint32_t                descMagic = 0;
+        if (n >= DescAt + 48) std::memcpy(&descMagic, chunk.data() + DescAt, sizeof(descMagic));
+        if (n < DescAt + 48 || chunk[0] != 0xE9 || descMagic != 0xABCD5432) return Error::Invalid;
+        char version[33];
+        copyText(version, sizeof(version), chunk.mid(DescAt + 16, 32));
+        bmdsInfo("wlan0: updating the coprocessor from %s to %s", status().firmware, version);
+
+        Error  err = otaCall(m, ReqOtaBegin, Span<const uint8_t>());
+        size_t written = 0;
+        while (err.isOk() && n > 0) {
+                err = otaCall(m, ReqOtaWrite, Span<const uint8_t>(chunk.data(), n));
+                if (err.isError()) break;
+                written += n;
+                keepUp();
+                if (progress != nullptr) progress(progressArg, written);
+                auto [more, merr] = fill(source, arg, chunk);
+                if (merr.isError()) err = merr;
+                n = more;
+        }
+        if (err.isError()) {
+                // The slot half-written is never booted; the coprocessor restarted to forget it.
+                bmdsWarn("wlan0: firmware update failed after %u bytes: %s", unsigned(written), err.desc());
+                m.restartAsked.store(true, std::memory_order_release);
+                m.controlWake.release();
+                return err;
+        }
+        err = otaCall(m, ReqOtaEnd, Span<const uint8_t>()); // checks the image; 1.x then restarts
+        if (err.isError()) {
+                bmdsWarn("wlan0: the coprocessor refused the image (%u bytes)", unsigned(written));
+                m.restartAsked.store(true, std::memory_order_release);
+                m.controlWake.release();
+                return err;
+        }
+        (void)call(m, ReqOtaActivate, none, RpcTimeoutMs); // 2.x: boots it next (1.x: done already)
+
+        // Restarted into it, then up again.
+        while (m.restarted.tryAcquire().isOk()) {}
+        keepUp();
+        m.restartAsked.store(true, std::memory_order_release);
+        m.controlWake.release();
+        if (m.restarted.acquire(RestartWaitMs).isError()) return Error::Timeout;
+        bmdsInfo("wlan0: the coprocessor runs %s", status().firmware);
+        return Error::Ok;
 }
 
 WifiDevice::Status WifiDevice::status() {

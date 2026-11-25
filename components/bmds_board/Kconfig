@@ -30,4 +30,11 @@ menu "BMDS board"
         default "" if BMDS_BOARD_OLIMEX_ESP32P4_PC
         default "m5stack_tab5-" if BMDS_BOARD_M5STACK_TAB5
 
+    config BMDS_COPROCESSOR
+        string
+        # Its Wi-Fi coprocessor's firmware project (coprocessor/<this>, devplan/update.md §22),
+        # built for its update package; empty: none.
+        default "" if BMDS_BOARD_OLIMEX_ESP32P4_PC
+        default "esp32c6" if BMDS_BOARD_M5STACK_TAB5
+
 endmenu

@@ -72,6 +72,46 @@ class WifiDevice final : public NetDevice {
                 /** @brief Returns where it is (the signal asked for while associated). @blocking Briefly. */
                 Status status();
 
+                /**
+                 * @brief Returns the coprocessor firmware's version this firmware comes with (the
+                 *        update package's, devplan/update.md §22: "3.1.0"), or "" if none.
+                 */
+                static const char *expectedFirmware();
+
+                /** @brief Told the coprocessor's firmware version each time it comes up (the control task). */
+                using FirmwareSeen = void (*)(void *arg, const char *version);
+
+                /**
+                 * @brief Powers the coprocessor if it is off (kept up a while, as for a scan) and waits
+                 *        until it is up (`status().firmware` then says its version).
+                 * @return `Ok`; `InvalidState` (disabled), `NotReady` (not up within @p timeoutMs).
+                 * @blocking
+                 */
+                Error wake(unsigned int timeoutMs);
+
+                /** @brief Has @p fn told each power-up's version (null: nobody). */
+                void setFirmwareSeen(FirmwareSeen fn, void *arg);
+
+                /** @brief An update's image: fills @p out from where it is. @return The bytes (0: the end). */
+                using ImageSource = Result<size_t> (*)(void *arg, Span<uint8_t> out);
+
+                /** @brief Told after each piece of an update's image is written. */
+                using Progress = void (*)(void *arg, size_t written);
+
+                /**
+                 * @brief Replaces the coprocessor's firmware (devplan/network.md §38.3 step 8): the
+                 *        ESP-IDF app image @p source reads, written to its other OTA slot by
+                 *        esp-hosted's OTA calls (Begin, Write, End; Activate from 2.x), then the
+                 *        coprocessor restarted into it and Wi-Fi started again. The slot it runs
+                 *        isn't touched: an image it refuses (`OTAEnd` checks it: its chip, its hash)
+                 *        leaves it as it was.
+                 * @return `Ok` once it is up on the new firmware (`status().firmware`); `InvalidState`
+                 *         (disabled), `Busy` (an update runs), `Invalid` (not an app image),
+                 *         `NotReady`, `Timeout`, the coprocessor's refusal, or @p source's error.
+                 * @blocking Tens of seconds.
+                 */
+                Error updateFirmware(ImageSource source, void *arg, Progress progress, void *progressArg);
+
                 // NetDevice
                 Kind             kind() const override { return Kind::Wifi; }
                 const char      *name() const override { return "wlan0"; }
@@ -103,6 +143,7 @@ class WifiDevice final : public NetDevice {
                 static void settingsChanged(void *arg);
 
                 void  rpcIn(Span<const uint8_t> body); // a reply or an event, the reader's
+                void  answerStartup();                 // the host's configuration, the reader's
                 void  setLink(bool up);
                 Error powerUp();
                 void  powerDown();

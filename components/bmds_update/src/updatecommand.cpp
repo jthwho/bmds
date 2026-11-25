@@ -55,6 +55,7 @@ namespace {
                         case UpdatePackage::SectionType::Rom: return "ROM:";
                         case UpdatePackage::SectionType::Recovery: return "Recovery:";
                         case UpdatePackage::SectionType::Bootloader: return "Bootloader:";
+                        case UpdatePackage::SectionType::Coprocessor: return "Wi-Fi:";
                         default: return "Section:";
                 }
         }
@@ -149,6 +150,44 @@ namespace {
                 p->started = true;
                 p->stage = stage;
                 return;
+        }
+
+        // `update coprocessor [FILE]`: the Wi-Fi coprocessor's firmware from FILE, else from the
+        // package the last update installed (devplan/update.md §22).
+        int coprocessor(CommandContext &ctx, const char *arg) {
+                String path;
+                if (arg != nullptr) {
+                        if (!absolute(ctx, arg, path)) return Shell::ExitFailure;
+                } else {
+                        Update::Status s;
+                        if (Update::status(s).isOk()) {
+                                const StringView text = s.result.view();
+                                const size_t     at = text.indexOf("package: ");
+                                if (at != StringView::NPos) {
+                                        StringView   rest = text.mid(at + 9);
+                                        const size_t nl = rest.indexOf('\n');
+                                        if (nl != StringView::NPos) rest = rest.left(nl);
+                                        (void)path.append(rest);
+                                }
+                        }
+                        if (path.isEmpty()) {
+                                ctx.eprintf("update: no update installed from a package here: name one\n");
+                                return Shell::ExitFailure;
+                        }
+                }
+                ApplyProgress  progress{&ctx, Update::Stage::Checking, false};
+                Update::Report r;
+                const Error    err = Update::installCoprocessor(path.view(), r, showProgress, &progress);
+                if (err.isError()) {
+                        ctx.eprintf("update: %.*s: %s\n", int(path.size()), path.data(),
+                                    r.problem != nullptr         ? r.problem
+                                    : err == Error::NotSupported ? "this board has no Wi-Fi coprocessor"
+                                    : err == Error::IoError      ? "the coprocessor refused it (the log says why)"
+                                                                 : err.desc());
+                        return Shell::ExitFailure;
+                }
+                ctx.printf("update: the Wi-Fi firmware is installed\n");
+                return Shell::ExitSuccess;
         }
 
         // A bootloader in a package is written only when asked for (--bootloader, devplan/update.md §20).
@@ -399,6 +438,8 @@ namespace {
                 if (args.size() >= 2 && std::strcmp(args[1], "fetch") == 0)
                         return fetch(ctx, Span<char *const>(args.data() + 2, args.size() - 2));
                 if (args.size() == 3 && std::strcmp(args[1], "check") == 0) return check(ctx, args[2]);
+                if ((args.size() == 2 || args.size() == 3) && std::strcmp(args[1], "coprocessor") == 0)
+                        return coprocessor(ctx, args.size() == 3 ? args[2] : nullptr);
                 if (args.size() >= 3 && args.size() <= 5 && std::strcmp(args[1], "apply") == 0) {
                         bool force = false, bootloader = false;
                         for (size_t i = 2; i + 1 < args.size(); ++i) {
@@ -417,12 +458,14 @@ namespace {
 } // namespace
 
 BMDS_SHELL_COMMAND(update, runUpdate,
-                   "check FILE | apply [--force] [--bootloader] FILE | status | fetch [--check] [URL]",
+                   "check FILE | apply [--force] [--bootloader] FILE | status | fetch [--check] [URL] | "
+                   "coprocessor [FILE]",
                    "Check an update package (.bmup), apply it (restarting into recovery to install it; "
                    "--force: also one not newer than what is installed; --bootloader: also write the bootloader "
                    "it carries, which a power cut while it is written leaves for a cable to fix), or show what is "
                    "pending and the last "
                    "update's result; fetch one (from URL, else the setting update/url) into update/dir and check it "
-                   "(--check: its head only, nothing written)")
+                   "(--check: its head only, nothing written); write the Wi-Fi coprocessor's firmware from FILE "
+                   "(or the package last installed) into it")
 
 BMDS_NAMESPACE_END

@@ -648,3 +648,56 @@ Since (`rom.md` §12t): a package whose ROM is another format (format 1: release
 written whole, so a board can go back to an older release; refused while the ROM holds the user's
 files.
 
+
+## 22. The Wi-Fi coprocessor's firmware in the package (planned 2026-11-24, the user's)
+
+A board whose Wi-Fi is a hosted coprocessor (the Tab5's C6, the custom board's C5: `network.md`
+§38) gets the coprocessor's firmware with BMDS's own updates. The image is programmed into the
+coprocessor's flash, so it is carried only by the package, never kept in `/rom` or the main
+firmware: the firmware keeps only the version it expects (a few bytes, built in).
+
+- **Section type 6** (`UpdatePackage::SectionType::Coprocessor`, appended): an ESP-IDF app image
+  for the board's coprocessor; `tools/mkupdate --coprocessor BIN`, added by the build's `update`
+  target for a board that has one. Checked with the rest (§2): the image's magic and appended
+  SHA-256, its chip id against the board's coprocessor (`BoardWifi`), its size against the
+  coprocessor's OTA slot (1.5 MB on the Tab5's C6). A firmware from before skips it (unknown
+  types are skipped).
+- **Written by the main firmware, at the first boot after the update** (recovery has no network
+  and no Wi-Fi driver): the `update` boot stage, finding the result of an update just applied
+  whose package carries the section, has `WifiDevice::updateFirmware()` write it from the package
+  on the card (streamed, its hash checked as it goes), unless the coprocessor already runs that
+  version. The new firmware writes it, so the driver that speaks the new coprocessor firmware is
+  the one installing it. Wi-Fi is down for it (about 20 s); a failure leaves the coprocessor on its
+  old firmware (it switches slots only after checking the image) and is said in the update's
+  notification. The Updater shows it as a stage ("Updating the Wi-Fi firmware").
+- **A mismatch at any boot:** whenever the coprocessor comes up (its version read at power-up),
+  a version other than the one the firmware expects posts one notification a boot ("Wi-Fi
+  firmware 1.4.1 isn't the 3.1.0 this BMDS expects"), its action installing it from the package
+  in `update/dir` (the newest carrying the section, its signature checked), else saying to put the
+  update package there. `wifi update [PACKAGE.bmup | IMAGE]`: from a package's section (checked as
+  `update check` does) or a bare image; with neither, the package in `update/dir`.
+- **The image is built from source** with the board's firmware (the Tab5 build: esp-hosted's
+  coprocessor for the C6, packet mode, the C6's partition table), its version the build's
+  constant that the mismatch check compares with what the coprocessor reports
+  (`GetCoprocessorFwVersion`).
+
+**As built (2026-11-24):** as above, with these details. The image is built by the board build's
+`update` target only (`coprocessor` target: `idf.py` on `coprocessor/<CONFIG_BMDS_COPROCESSOR>` in
+the build's `coprocessor/` folder, the component manager off), so a plain build costs nothing.
+The version the firmware expects is esp-hosted's (`eh_common_fw_version.h`, read by bmds_net's
+CMake into `WifiDevice::expectedFirmware()`): what the coprocessor reports. The section's check
+is the app image's header for the board's coprocessor (`BoardWifi::chipId`, 13 the C6); the image's
+own size against its slot is the C6 build's. Recovery is built without the network as before
+(`bmds_update` requires bmds_net only outside it). `Update::coprocessor()` is a boot stage after
+`wifi`: the first-boot install runs on a thread (`wifiupdate`), wakes the coprocessor and skips the
+write when it runs the version already; the mismatch notification is posted from the coprocessor's
+power-up (`WifiDevice::setFirmwareSeen()`), once a boot, not while an install runs. `update
+coprocessor [FILE]` installs from a package (the last installed one's path from the result by
+default); `wifi update IMAGE` takes a bare image. Not yet: the Updater's own stage for it (it shows
+the notification); a package of the same BMDS version whose only news is the coprocessor goes
+through `update coprocessor`, not `update apply`.
+- **Checked on the Tab5** (no card: the package pushed to `/tmp`): the mismatch notice at boot
+  (1.4.1 against 3.1.0); `update coprocessor /tmp/c6/bmds.bmup` wrote 3.1.0 (the section's hash
+  checked as it streamed: the first try found the reader finishing its hash twice); the first-boot
+  stage with a result naming a package skipped the write ("runs 3.1.0 already").
+

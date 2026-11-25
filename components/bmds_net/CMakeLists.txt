@@ -107,6 +107,24 @@ if(COMMAND idf_component_register)
                                              hal soc
                                WHOLE_ARCHIVE)
         bmds_target_options(${COMPONENT_LIB})
+        # The coprocessor firmware version the board's update package carries (devplan/update.md
+        # §22): esp-hosted's, from the vendored sources the image is built from.
+        if(BMDS_NET_HOSTED_SRCS)
+                set(bmds_eh_version ${CMAKE_CURRENT_LIST_DIR}/../../thirdparty/esp_hosted/common/eh_common/include/eh_common_fw_version.h)
+                file(STRINGS ${bmds_eh_version} bmds_eh_lines REGEX "#define PROJECT_VERSION_(MAJOR|MINOR|PATCH)_1 ")
+                set(bmds_eh_parts)
+                foreach(bmds_eh_line IN LISTS bmds_eh_lines)
+                        string(REGEX REPLACE ".*_1 +([0-9]+).*" "\\1" bmds_eh_n "${bmds_eh_line}")
+                        list(APPEND bmds_eh_parts ${bmds_eh_n})
+                endforeach()
+                list(JOIN bmds_eh_parts "." bmds_eh_text)
+                if(NOT bmds_eh_text MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+                        message(FATAL_ERROR "esp-hosted's version not read from ${bmds_eh_version}")
+                endif()
+                set_source_files_properties(src/wifidevice.cpp PROPERTIES COMPILE_DEFINITIONS
+                                            "BMDS_COPROCESSOR_FIRMWARE=\"${bmds_eh_text}\"")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${bmds_eh_version})
+        endif()
         # AES-GCM's one-shots with the 8-bit GHASH (src/tlsgcm.h, devplan/network.md §33).
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_aes_gcm_crypt_and_tag"
                                                          "-Wl,--wrap=esp_aes_gcm_auth_decrypt")

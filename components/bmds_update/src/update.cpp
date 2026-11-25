@@ -49,6 +49,13 @@
 #include <bmds/updatekeys.h>
 #include <bmds/version.h>
 #include <bmds/vfs.h>
+// The Wi-Fi coprocessor's firmware: the main firmware's, on a board with hosted Wi-Fi (§22).
+#if defined(BMDS_UPDATE_NETWORK) && CONFIG_SD_ENABLE_SDIO_SUPPORT
+#define BMDS_UPDATE_COPROCESSOR 1
+#include <bmds/wifidevice.h>
+#else
+#define BMDS_UPDATE_COPROCESSOR 0
+#endif
 
 BMDS_NAMESPACE_BEGIN
 
@@ -146,6 +153,7 @@ namespace {
                         case SectionType::Rom: return "the ROM";
                         case SectionType::Notes: return "the release notes";
                         case SectionType::Bootloader: return "the bootloader";
+                        case SectionType::Coprocessor: return "the Wi-Fi firmware";
                 }
                 return "a section";
         }
@@ -628,6 +636,15 @@ namespace {
                                         if (!UpdatePackage::runsOn(revisions, uint16_t(efuse_hal_chip_revision()),
                                                                    efuse_hal_get_disable_wafer_version_major())) {
                                                 return refuse(job, "an app image isn't for this chip's revision");
+                                        }
+                                }
+                                // The coprocessor's: an app image for the board's coprocessor (§22).
+                                if (at == 0 && s.type == uint32_t(SectionType::Coprocessor)) {
+                                        UpdatePackage::ChipRevisions revisions;
+                                        const uint16_t               chip = board().wifi.chipId;
+                                        if (chip == 0 || !UpdatePackage::appRevisions(Span<const uint8_t>(job.chunk, n),
+                                                                                      chip, revisions)) {
+                                                return refuse(job, "its Wi-Fi firmware isn't for this board's");
                                         }
                                 }
                                 if (at == 0 && s.type == uint32_t(SectionType::Rom) &&
@@ -1194,6 +1211,7 @@ const char *Update::stageText(Stage stage) {
                 case Stage::WritingFirmware: return "Writing the system";
                 case Stage::WritingRom: return "Writing the ROM";
                 case Stage::WritingBootloader: return "Writing the bootloader (keep the power on)";
+                case Stage::WritingCoprocessor: return "Updating the Wi-Fi firmware";
         }
         return "?";
 }
@@ -1474,6 +1492,190 @@ Error Update::confirm() {
         return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK ? Error::Ok : Error::IoError;
 }
 
+// ---- The Wi-Fi coprocessor's firmware (devplan/update.md §22)
+
+namespace {
+
+        // The package of the update just applied, its coprocessor's firmware written by the stage
+        // after Wi-Fi's (Update::init() notes it, before Wi-Fi exists).
+        constinit char              coprocessorPackage[256] = {};
+        constinit std::atomic<bool> coprocessorInstalling{false}; // the mismatch isn't told meanwhile
+
+#if BMDS_UPDATE_COPROCESSOR
+        constexpr unsigned int      WakeMs = 15'000;        // the coprocessor up, to read its version
+        constinit std::atomic<bool> coprocessorTold{false}; // once a boot
+        constinit Thread            coprocessorThread;
+
+        // The coprocessor's section, read from the package as the coprocessor takes it, its hash
+        // checked at the end (before it is told the end: a mismatch stops it short of switching).
+        struct SectionReader {
+                        FileHandle::Ptr               file;
+                        const UpdatePackage::Section *section = nullptr;
+                        uint32_t                      at = 0;
+                        Blake2s                       hash;
+                        bool                          checked = false; // the end's hash matched (asked again: 0)
+                        Update::Progress              progress = nullptr;
+                        void                         *arg = nullptr;
+        };
+
+        Result<size_t> readSection(void *arg, Span<uint8_t> out) {
+                auto          &r = *static_cast<SectionReader *>(arg);
+                const uint32_t left = r.section->size - r.at;
+                if (left == 0) {
+                        if (r.checked) return makeResult<size_t>(0);
+                        uint8_t digest[32];
+                        r.hash.final(digest);
+                        if (std::memcmp(digest, r.section->hash, sizeof(digest)) != 0)
+                                return makeError<size_t>(Error::CorruptData);
+                        r.checked = true;
+                        return makeResult<size_t>(0);
+                }
+                const size_t want = out.size() < left ? out.size() : left;
+                auto [at, serr] = r.file->stream().seek(int64_t(r.section->offset) + r.at, Stream::SeekFrom::Start);
+                (void)at;
+                if (serr.isError()) return makeError<size_t>(serr);
+                auto [n, err] = r.file->read(WritableByteSpan(out.data(), want), WaitForever);
+                if (err.isError()) return makeError<size_t>(err);
+                if (n == 0) return makeError<size_t>(Error::EndOfFile);
+                r.hash.update(out.data(), n);
+                r.at += uint32_t(n);
+                return makeResult(n);
+        }
+
+        void sectionWritten(void *arg, size_t written) {
+                auto &r = *static_cast<SectionReader *>(arg);
+                if (r.progress != nullptr)
+                        r.progress(r.arg, Update::Stage::WritingCoprocessor, written, r.section->size);
+                return;
+        }
+
+        void notifyCoprocessor(const char *title, const char *body, bool problem) {
+                Notification n;
+                n.urgency = problem ? Notification::Urgency::Critical : Notification::Urgency::Normal;
+                n.target = Notification::Target::Launch;
+                std::snprintf(n.targetText, sizeof(n.targetText), "updater.desktop");
+                std::snprintf(n.app, sizeof(n.app), "Updater");
+                std::snprintf(n.icon, sizeof(n.icon), "network-wireless");
+                n.timeoutMs = ResultBalloonMs;
+                std::snprintf(n.title, sizeof(n.title), "%s", title);
+                std::snprintf(n.body, sizeof(n.body), "%s", body);
+                if (Notifications::post(n, 0, nullptr).isError()) bmdsWarn("Update: can't post the notification");
+                return;
+        }
+
+        // Each time the coprocessor comes up (its control task): told once a boot when it runs a
+        // version other than the firmware's, unless an install is under way.
+        void coprocessorSeen(void *, const char *version) {
+                const char *expected = WifiDevice::expectedFirmware();
+                if (expected[0] == '\0' || std::strcmp(version, expected) == 0) return;
+                if (coprocessorInstalling.load(std::memory_order_acquire)) return;
+                if (coprocessorTold.exchange(true, std::memory_order_acq_rel)) return;
+                bmdsWarn("Update: the Wi-Fi coprocessor runs %s, not %s", version, expected);
+                char body[200];
+                std::snprintf(body, sizeof(body),
+                              "The Wi-Fi coprocessor runs firmware %s, not the %s this BMDS comes with. "
+                              "update coprocessor installs it from the update package.",
+                              version, expected);
+                notifyCoprocessor("Wi-Fi firmware differs", body, true);
+                return;
+        }
+
+        // The update just applied's coprocessor firmware, written unless it runs it already.
+        void coprocessorMain(void *) {
+                coprocessorThread.detach();
+                WifiDevice *w = WifiDevice::instance();
+                const char *expected = WifiDevice::expectedFirmware();
+                char        body[200];
+                if (w != nullptr && w->wake(WakeMs).isOk() && std::strcmp(w->status().firmware, expected) == 0) {
+                        bmdsInfo("Update: the Wi-Fi coprocessor runs %s already", expected);
+                } else if (w != nullptr) {
+                        Update::Report *report =
+                                static_cast<Update::Report *>(Memory::alloc(MemSpace::Psram, sizeof(Update::Report)));
+                        const Error err = report == nullptr ? Error(Error::NoMem)
+                                                            : Update::installCoprocessor(StringView(coprocessorPackage),
+                                                                                         *report, nullptr, nullptr);
+                        if (err.isOk()) {
+                                std::snprintf(body, sizeof(body), "The Wi-Fi coprocessor runs firmware %s.",
+                                              w->status().firmware);
+                                notifyCoprocessor("Wi-Fi firmware updated", body, false);
+                        } else if (err != Error::NotExist) { // a package without it: nothing to do
+                                std::snprintf(body, sizeof(body),
+                                              "%s. The coprocessor keeps firmware %s; update coprocessor tries again.",
+                                              report != nullptr && report->problem != nullptr ? report->problem
+                                                                                              : err.desc(),
+                                              w->status().firmware);
+                                notifyCoprocessor("The Wi-Fi firmware wasn't updated", body, true);
+                                coprocessorTold.store(true, std::memory_order_release); // said already
+                        }
+                        if (report != nullptr) Memory::free(report);
+                }
+                coprocessorInstalling.store(false, std::memory_order_release);
+                return;
+        }
+#endif
+
+} // namespace
+
+Error Update::installCoprocessor(StringView path, Report &out, Progress progress, void *arg) {
+#if BMDS_UPDATE_COPROCESSOR
+        WifiDevice *w = WifiDevice::instance();
+        if (w == nullptr) return Error::NotSupported;
+        if (Error err = check(path, out, progress, arg); err.isError()) return err;
+        const UpdatePackage::Section *section = out.package.find(SectionType::Coprocessor);
+        if (section == nullptr) {
+                out.problem = "it carries no Wi-Fi firmware";
+                return Error::NotExist;
+        }
+        if (busy.exchange(true)) return Error::Busy;
+        SectionReader *r = static_cast<SectionReader *>(Memory::alloc(MemSpace::Psram, sizeof(SectionReader)));
+        Error          err = r != nullptr ? Error(Error::Ok) : Error(Error::NoMem);
+        if (err.isOk()) {
+                ::new (r) SectionReader;
+                r->section = section;
+                r->progress = progress;
+                r->arg = arg;
+                Vfs::Context context;
+                auto [file, oerr] = Vfs::open(path, Vfs::Read, context);
+                err = oerr;
+                if (err.isOk()) {
+                        r->file = file;
+                        bmdsInfo("Update: writing the Wi-Fi firmware from %.*s (%u bytes)", int(path.size()),
+                                 path.data(), unsigned(section->size));
+                        err = w->updateFirmware(readSection, r, sectionWritten, r);
+                        if (err == Error::CorruptData) out.problem = "its Wi-Fi firmware changed on the card";
+                }
+                r->~SectionReader();
+                Memory::free(r);
+        }
+        busy.store(false);
+        return err;
+#else
+        (void)path;
+        (void)out;
+        (void)progress;
+        (void)arg;
+        return Error::NotSupported;
+#endif
+}
+
+Error Update::coprocessor() {
+#if BMDS_UPDATE_COPROCESSOR
+        WifiDevice *w = WifiDevice::instance();
+        if (w == nullptr || System::running() != System::Firmware::Main) return Error::Ok;
+        w->setFirmwareSeen(coprocessorSeen, nullptr);
+        if (coprocessorPackage[0] == '\0') return Error::Ok;
+        Thread::Config config;
+        config.name = "wifiupdate";
+        config.stackBytes = 6144;
+        config.kernel = true;
+        const Error err = coprocessorThread.start(config, coprocessorMain, nullptr);
+        if (err.isError()) coprocessorInstalling.store(false, std::memory_order_release);
+        return err;
+#else
+        return Error::Ok;
+#endif
+}
+
 Error Update::init() {
         Vfs::Context context;
         const bool   pending = Vfs::stat(IntentPath, context).isOk();
@@ -1535,9 +1737,18 @@ Error Update::init() {
                         if (line.startsWith("status: ")) status = line.mid(8);
                         if (line.startsWith("version: ")) version = line.mid(9);
                         if (line.startsWith("message: ")) message = line.mid(9);
+                        if (line.startsWith("package: ") && line.size() - 9 < sizeof(coprocessorPackage))
+                                std::snprintf(coprocessorPackage, sizeof(coprocessorPackage), "%.*s",
+                                              int(line.size() - 9), line.data() + 9);
                         rest = nl == StringView::NPos ? StringView() : rest.mid(nl + 1);
                 }
                 if (err.isOk()) notifyResult(status == "applied", version, message);
+                // Its coprocessor's firmware next, once Wi-Fi is there (coprocessor()); the mismatch
+                // not told meanwhile.
+                if (err.isOk() && status == "applied" && coprocessorPackage[0] != '\0')
+                        coprocessorInstalling.store(true, std::memory_order_release);
+                else
+                        coprocessorPackage[0] = '\0';
                 // Left by recovery without the time (appendWhen()): this firmware's clock says it.
                 const bool timed =
                         result.view().startsWith("when: ") || result.view().indexOf("\nwhen: ") != StringView::NPos;

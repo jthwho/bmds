@@ -13,6 +13,7 @@
 #include <cstring>
 #include <bmds/shell.h>
 #include <bmds/sysconf.h>
+#include <bmds/vfs.h>
 #include <bmds/wifidevice.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -37,6 +38,9 @@ namespace {
                            s.powered ? "" : " (off)", s.powered ? "up" : "off",
                            s.firmware[0] != '\0' ? ", firmware " : "", s.firmware);
                 if (s.powered) ctx.printf("  address %s\n", a);
+                const char *expected = WifiDevice::expectedFirmware();
+                if (s.firmware[0] != '\0' && expected[0] != '\0' && std::strcmp(s.firmware, expected) != 0)
+                        ctx.printf("  BMDS comes with firmware %s (update coprocessor installs it)\n", expected);
                 if (s.antennaSwitch)
                         ctx.printf("  antenna %s (net/wlan0/antenna)\n", s.externalAntenna ? "external" : "internal");
                 if (s.associated) {
@@ -82,6 +86,53 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // An update's image, read from its file; its progress every 64 KB.
+        struct Update {
+                        CommandContext  &ctx;
+                        FileHandle::Ptr &file;
+                        uint64_t         size = 0;
+                        size_t           told = 0;
+        };
+
+        Result<size_t> readImage(void *arg, Span<uint8_t> out) {
+                auto &u = *static_cast<Update *>(arg);
+                if (u.ctx.isInterrupted()) return makeError<size_t>(Error::Interrupted);
+                auto [n, err] = u.file->read(WritableByteSpan(out.data(), out.size()), WaitForever);
+                if (err == Error::EndOfFile) return makeResult<size_t>(0);
+                return err.isError() ? makeError<size_t>(err) : makeResult(n);
+        }
+
+        void updated(void *arg, size_t written) {
+                auto &u = *static_cast<Update *>(arg);
+                if (written - u.told < 64 * 1024 && written != u.size) return;
+                u.told = written;
+                u.ctx.printf("\r  %u of %u KB", unsigned(written / 1024), unsigned(u.size / 1024));
+                return;
+        }
+
+        int runUpdate(CommandContext &ctx, WifiDevice &w, const char *path) {
+                const Vfs::Context vfs = ctx.vfs();
+                auto [info, serr] = Vfs::stat(StringView(path), vfs);
+                auto [file, err] = Vfs::open(StringView(path), Vfs::Read, vfs);
+                if (serr.isError() || err.isError()) {
+                        ctx.eprintf("wifi: %s: %s\n", path, (err.isError() ? err : serr).desc());
+                        return Shell::ExitFailure;
+                }
+                Update u{ctx, file, info.size};
+                ctx.printf("wlan0: coprocessor firmware %s, writing %s (%u KB)\n", w.status().firmware, path,
+                           unsigned(u.size / 1024));
+                err = w.updateFirmware(readImage, &u, updated, &u);
+                ctx.printf("\n");
+                if (err.isError()) {
+                        ctx.eprintf("wifi: update: %s%s\n",
+                                    err == Error::Invalid ? "not an ESP-IDF app image" : err.desc(),
+                                    err == Error::IoError ? " (the coprocessor refused it: its log says why)" : "");
+                        return Shell::ExitFailure;
+                }
+                ctx.printf("wlan0: coprocessor firmware %s\n", w.status().firmware);
+                return Shell::ExitSuccess;
+        }
+
         int runWifi(CommandContext &ctx) {
                 WifiDevice *w = WifiDevice::instance();
                 if (w == nullptr) {
@@ -94,13 +145,15 @@ namespace {
                 if ((args.size() == 3 || args.size() == 4) && std::strcmp(args[1], "connect") == 0)
                         return runConnect(ctx, args[2], args.size() == 4 ? args[3] : "");
                 if (args.size() == 2 && std::strcmp(args[1], "disconnect") == 0) return runConnect(ctx, "", "");
+                if (args.size() == 3 && std::strcmp(args[1], "update") == 0) return runUpdate(ctx, *w, args[2]);
                 return ctx.usage();
         }
 
 } // namespace
 
-BMDS_SHELL_COMMAND(wifi, runWifi, "[scan | connect SSID [PASSPHRASE] | disconnect]",
+BMDS_SHELL_COMMAND(wifi, runWifi, "[scan | connect SSID [PASSPHRASE] | disconnect | update IMAGE]",
                    "Wi-Fi's station, wlan0: where it is; the networks around; the network it joins "
-                   "(net/wlan0/ssid and passphrase: sysconf save keeps them)")
+                   "(net/wlan0/ssid and passphrase: sysconf save keeps them); its coprocessor's "
+                   "firmware replaced by IMAGE (an ESP-IDF app image, written over Wi-Fi's own link)")
 
 BMDS_NAMESPACE_END

@@ -60,6 +60,7 @@ namespace Update {
                 WritingFirmware, ///< Writing `ota_0` (recovery).
                 WritingRom,      ///< Writing `rom` (recovery).
                 WritingBootloader, ///< Writing the bootloader (recovery; only when confirmed).
+                WritingCoprocessor, ///< Writing the Wi-Fi coprocessor's firmware (the main firmware).
         };
 
         /** @brief Returns the stage in English ("Writing the system"). */
@@ -182,6 +183,24 @@ namespace Update {
          *        The main firmware's last boot stage; recovery's `init()`.
          */
         Error confirm();
+
+        /**
+         * @brief Writes the Wi-Fi coprocessor's firmware from the package at @p path into the
+         *        coprocessor (devplan/update.md §22): the package checked as `check()` does, then its
+         *        coprocessor section streamed to `WifiDevice::updateFirmware()`, its hash checked as
+         *        it goes (a mismatch stops it before the coprocessor switches to it).
+         * @return `Ok`; `NotSupported` (no hosted Wi-Fi); `NotExist` (the package carries none:
+         *         `out.problem`); or as `check()` and `WifiDevice::updateFirmware()`.
+         * @blocking Tens of seconds.
+         */
+        Error installCoprocessor(StringView path, Report &out, Progress progress, void *arg);
+
+        /**
+         * @brief Boot stage after Wi-Fi's (main firmware): the coprocessor's firmware from the update
+         *        just applied written into it (a thread), and a notification at each boot whose
+         *        coprocessor runs a version other than the firmware's (`WifiDevice::expectedFirmware()`).
+         */
+        Error coprocessor();
 
 } // namespace Update
 

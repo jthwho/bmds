@@ -3421,9 +3421,34 @@ protobuf RPCs of which a station needs about twelve.
    both (the passphrase kept when the network joined now is chosen with none). Checked on the
    Tab5: `progtest net` (14 access points, strongest first; the errors), the dialog, Join; bmds0's
    page as before under "Ethernet (eth0)".)
-8. The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
+8. [x] The C6's firmware: its version checked; ours shipped and updated over the hosted OTA RPCs.
+   (2026-11-24: `WifiDevice::updateFirmware()` and `wifi update IMAGE`: an ESP-IDF app image
+   (its magic and app description checked first) in 1400-byte OTAWrites after OTABegin, then
+   OTAEnd (the coprocessor checks the image and sets it to boot; 1.x restarts there) and
+   OTAActivate (2.x), then the coprocessor power-cycled and Wi-Fi started again; requests are now
+   written in place, a whole frame long. Checked first by writing M5Stack's own 1.4.1 back, twice:
+   1 MB in 20 s, up again 1.4 s after, rejoined. Found on the way: `powerDown()` stopped the link
+   2.5 s after asking the reader to park even if it hadn't (a restarting coprocessor makes each
+   read time out), and a stale park token let it skip the wait: the slot's interrupt semaphore
+   freed under the reader, an interrupt-watchdog panic. Now it waits for the park, and the stale
+   token is drained at power-up. Ours: esp-hosted 3.1.0's coprocessor (`thirdparty/esp_hosted`,
+   trimmed; `coprocessor/esp32c6`, packet mode, the C6's table), carried by the update package
+   (`update.md` §22). Written into this Tab5's C6 from the package: it then never sent ESPInit,
+   because 2.x and on wait for the host's answer to the private start-up event (an 0x22 event of
+   TLVs: host capabilities, the chip id seen) before RPCs; Espressif's 1.x host sent it too, and
+   1.4.1 takes it. `WifiDevice::answerStartup()` sends it; 3.1.0 then: up 1.6 s, joined 4.4 s,
+   scan, ping both ways. 3.x tells StaConnected again when it resyncs the host: the repeat only
+   refreshes the status.)
 9. Inbound latency: the C6's power saving as a setting (`net/wlan0/powersave`, off on mains,
    the default on battery once `devplan/power.md` knows which), measured both ways.
+10. Saved networks (§38.5): `net/wifi/saved/N/` slots, each network saved as it is joined (the
+    Settings dialog, `wifi connect`), `wifi saved` and `wifi forget`.
+11. Joining by itself (§38.5): at boot and after a loss, the networks around that are saved and
+    allowed to join, the highest priority first, then the strongest; the network joined then is
+    the one chosen, not a setting typed.
+12. Settings' and the tray's side (§38.5): Saved Networks (allow joining by itself, the
+    priority, Forget), "Join automatically" in the chooser; the tray's networks to join once a
+    programs' Wi-Fi interface exists.
 
 ### 38.4 The antenna, the tray, Settings, and several interfaces (the user, 2026-11-24)
 
@@ -3455,3 +3480,34 @@ protobuf RPCs of which a station needs about twelve.
   and typing its passphrase (shown masked; the secret never read back), the network saved, the
   antenna, and later the power saving. Built from the settings' declarations as the other pages
   are (`SettingsTable`), with the scan list the one page of its own.
+
+### 38.5 Saved networks, joining by itself, priorities (the user, 2026-11-24)
+
+- **Saved as entered:** every network joined with a passphrase typed (Settings' chooser, `wifi
+  connect`, later the tray) is saved with it, so choosing it again needs nothing typed. Saved
+  networks belong to Wi-Fi, not to one interface (a second `wlanN` joins them too):
+  `net/wifi/saved/<N>/` for N in 0..15, each slot `ssid`, `passphrase` (a secret, never read
+  back), `auto-join` (bool) and `priority` (int, higher first; 0 by default), declared at boot
+  (64 keys: settings, not a file, as every system setting is). An empty `ssid` is a free slot;
+  the same network saved again updates its slot; with all 16 full, the one joined longest ago
+  that isn't allowed to join by itself goes first, else the saving is refused and says so.
+- **Joining by itself, only where allowed:** a network joins by itself only with `auto-join`
+  on. The chooser asks ("Join automatically", on by default as a network you type a passphrase
+  for usually is one you'll want again); `wifi connect` sets it on, `wifi connect -n` off. At
+  boot, and when the network is lost and doesn't come back within its retries, the interface
+  scans and joins the saved network around that is allowed, of the highest `priority`, ties to
+  the strongest signal. Nothing allowed around: it scans again on a slow back-off (30 s
+  doubling to 5 min, the C6 powered only for the scans), not constantly.
+- **The network chosen:** `net/wlan0/ssid` stays the user's explicit choice: set, it is joined
+  (and its saved slot used for the passphrase); empty, the interface picks from the saved
+  networks as above. Choosing a network in the chooser sets it; Disconnect (tray, `wifi
+  disconnect`) empties it and stops joining by itself until a network is chosen or the next
+  boot (otherwise disconnecting would rejoin at once). `net/wlan0/passphrase` goes: the
+  passphrase is the saved slot's (pre-release: no migration).
+- **Priority:** an int per saved network; Settings shows the saved list in priority order with
+  Up and Down (renumbering), the `auto-join` check box and Forget (the slot emptied, the
+  secret removed). `wifi saved` lists them (network, priority, auto-join, last joined),
+  `wifi forget NETWORK`, `wifi priority NETWORK N`.
+- **Programs:** joining and saving stay settings (sysconf), so a program does what Settings does;
+  the tray's menu of networks to join waits for the programs' Wi-Fi interface (§38.4).
+
