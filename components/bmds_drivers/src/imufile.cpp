@@ -132,7 +132,9 @@ ImuFile::Status ImuFile::status() {
         s.gyroRangeDps = r.gyroRangeDps;
         s.dropped = _dropped.load(std::memory_order_relaxed);
         s.delivered = _delivered.load(std::memory_order_relaxed);
-        s.rotationDegrees = uint32_t(Display::rotation()) * 90;
+        // The turn running (the setting is only what the next start takes).
+        auto [d, derr] = Display::display(0);
+        s.rotationDegrees = derr.isOk() && d->isRunning() ? uint32_t(d->turn()) * 90 : uint32_t(Display::rotation()) * 90;
         return s;
 }
 
