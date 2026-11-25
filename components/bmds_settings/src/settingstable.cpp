@@ -352,6 +352,9 @@ namespace SettingsTable {
                          .label = "Current",
                          .choices = "auto=Automatic|0.5a=0.5 A|1a=1 A",
                          .when = "power/charge=true"},
+                        section("Outputs"),
+                        {.key = "power/usb-a", .label = "USB-A port's 5 V"},
+                        {.key = "power/ext5v", .label = "5 V on the connectors"},
                         section("Low battery"),
                         {.key = "power/shutdown-at", .label = "Turn off at", .unit = "%"},
                 };

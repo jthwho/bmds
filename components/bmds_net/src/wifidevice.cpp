@@ -144,6 +144,7 @@ struct WifiDevice::Impl {
                 std::atomic<bool>     associated{false};
                 std::atomic<uint32_t> scanAskedMs{0};
                 std::atomic<bool>         restartAsked{false}; // the control task restarts the coprocessor
+                std::atomic<bool>         onBattery{false};    // `auto` power saving's light (setOnBattery())
                 std::atomic<bool>         updating{false};     // a firmware update runs
                 std::atomic<bool>         joinedNow{false};    // the control task saves the network joined
                 std::atomic<uint32_t>     framesIn{0};         // frames read since the last power-up (its warning's)
@@ -257,9 +258,9 @@ Error WifiDevice::init() {
         ps.key = KeyPowerSave;
         ps.type = Config::Type::Enum;
         ps.defaultValue = "auto";
-        ps.help = "Wi-Fi's power saving: auto (off on mains; on battery, light, once BMDS knows the "
-                  "battery), off (the quickest answers), light (wakes for each beacon's traffic map), "
-                  "deep (wakes less often: slower still)";
+        ps.help = "Wi-Fi's power saving: auto (off on external power, light on battery), off (the quickest "
+                  "answers), light (wakes for each beacon's traffic map: inbound about 60 ms), deep (wakes less "
+                  "often: slower still)";
         ps.choices = "auto|off|light|deep";
         if (auto [psId, psErr] = SysConf::declareKernel(ps); psErr.isError()) return psErr;
         // The saved networks (§38.5): Wi-Fi's, whichever interface joins them.
@@ -654,6 +655,13 @@ const char *WifiDevice::expectedFirmware() {
 #endif
 }
 
+void WifiDevice::setOnBattery(bool onBattery) {
+        Impl &m = *_impl;
+        if (m.onBattery.exchange(onBattery, std::memory_order_acq_rel) == onBattery) return;
+        m.controlWake.release(); // applyPowerSave() there: `auto` follows
+        return;
+}
+
 Error WifiDevice::wake(unsigned int timeoutMs) {
         Impl &m = *_impl;
         if (const Result<bool> on = SysConf::getBool(StringView(KeyEnabled)); on.isOk() && !on.value())
@@ -704,13 +712,19 @@ void WifiDevice::applyPowerSave() {
         (void)SysConf::get(StringView(KeyPowerSave), value);
         const StringView v = value.view();
         // wifi_ps_type_t: WIFI_PS_NONE 0, WIFI_PS_MIN_MODEM 1, WIFI_PS_MAX_MODEM 2.
-        const int8_t type = v == "light" ? 1 : v == "deep" ? 2 : 0;
+        const bool   automatic = v != "off" && v != "light" && v != "deep";
+        const int8_t type = v == "light"                                               ? 1
+                            : v == "deep"                                              ? 2
+                            : automatic && m.onBattery.load(std::memory_order_acquire) ? 1
+                                                                                       : 0;
         if (type == m.appliedPs) return;
         const Error err = simple(m, ReqWifiSetPs, [type](Protobuf::Writer &w) { w.int32(1, type); });
         if (err.isError()) {
                 bmdsWarn("wlan0: power saving not set: %s", err.desc());
                 return;
         }
+        static constexpr const char *Names[] = {"off", "light", "deep"};
+        if (m.appliedPs >= 0) bmdsInfo("wlan0: power saving %s%s", Names[type], automatic ? " (auto)" : "");
         m.appliedPs = type;
         SpinLock::Locker l(m.statusLock);
         m.status.powerSave = uint8_t(type);

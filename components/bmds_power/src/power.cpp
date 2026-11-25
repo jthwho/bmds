@@ -28,6 +28,10 @@
 #include <bmds/update.h>
 #include <bmds/vfs.h>
 
+#if CONFIG_SD_ENABLE_SDIO_SUPPORT
+#include <bmds/wifidevice.h>
+#endif
+
 #include "idle.h"
 #include <bmds/waitlist.h>
 #include <bmds/power.h>
@@ -46,6 +50,8 @@ namespace {
         constexpr const char *KeyCharge = "power/charge";
         constexpr const char *KeyChargeCurrent = "power/charge-current";
         constexpr const char *KeyShutdownAt = "power/shutdown-at";
+        constexpr const char *KeyUsbA = "power/usb-a";
+        constexpr const char *KeyExt5v = "power/ext5v";
 
         // Low battery (devplan/power.md §2): told at these, then off at `power/shutdown-at` (or a
         // cell this low) after a last warning's grace, unless external power comes.
@@ -82,6 +88,9 @@ namespace {
                         uint8_t               noComputer = 0;   // readings on external power with no computer seen
                         uint8_t               warned = 0;       // low-battery warnings told since it last charged
                         uint32_t              shutdownAtMs = 0; // the low battery's power-off then (0: none due)
+                        int16_t               loggedKey = -1;   // logState()'s: the state last logged (-1: none)
+                        int16_t               pendingKey = -1;  // a different one seen, waiting to settle
+                        uint8_t               pendingReadings = 0;
                         Mutex                 watchLock;        // the watchers' list, and their telling
                         Power::Watcher       *watchers = nullptr;
                         std::atomic<uint32_t> changes{0};
@@ -111,6 +120,22 @@ namespace {
         }
 
         // The charger's settings onto its lines (the task's: they are on an expander).
+        // The switchable supplies onto their lines (the task's: they are on an expander).
+        void applySupplies() {
+                const BoardPower &p = board().power;
+                const struct {
+                                const BoardLine &line;
+                                const char      *key;
+                } supplies[] = {{p.usbA, KeyUsbA}, {p.ext5v, KeyExt5v}};
+                for (const auto &supply : supplies) {
+                        if (!supply.line.isValid()) continue;
+                        const Result<bool> v = SysConf::getBool(StringView(supply.key));
+                        if (BoardLines::set(supply.line, !v.isOk() || v.value(), 100).isError())
+                                bmdsWarn("power: %s's switch didn't answer", supply.key);
+                }
+                return;
+        }
+
         void applyCharger(Service &s) {
                 const BoardPower &p = board().power;
                 bool              on = true, fast = false;
@@ -236,6 +261,37 @@ namespace {
                 return;
         }
 
+        // Readings a changed state holds before it is logged (a minute): the charger's status line
+        // flickers every half minute or so while it can't charge (a laptop's port), the current
+        // hovers at the thresholds as charging starts; the log tells only what stays.
+        constexpr uint8_t LogSettleReadings = uint8_t(60'000 / Power::ReadMs);
+
+        void logState(Service &s, Power::Source source, bool charging, int8_t status, int32_t mv, int32_t ma,
+                      uint8_t percent) {
+                const int16_t key = int16_t(uint8_t(source) | (charging ? 0x10 : 0) | ((status + 1) << 8));
+                if (key == s.loggedKey) {
+                        s.pendingKey = -1; // back to what was logged: nothing to tell
+                        return;
+                }
+                if (s.loggedKey >= 0) { // the first reading is logged at once
+                        if (key != s.pendingKey) {
+                                s.pendingKey = key;
+                                s.pendingReadings = 1;
+                                return;
+                        }
+                        if (++s.pendingReadings < LogSettleReadings) return;
+                }
+                s.loggedKey = key;
+                s.pendingKey = -1;
+                bmdsInfo("power: %s%s, %ld.%02ld V, %+ld mA, %u%% (charger status line %s)", Power::sourceName(source),
+                         charging ? ", charging" : "", long(mv / 1000), long(mv % 1000 / 10), long(ma),
+                         unsigned(percent),
+                         status < 0    ? "none"
+                         : status != 0 ? "high"
+                                       : "low");
+                return;
+        }
+
         void settingsChanged(void *arg) {
                 auto &s = *static_cast<Service *>(arg);
                 s.applyAsked.store(true, std::memory_order_release);
@@ -293,20 +349,23 @@ namespace {
                 chooseAuto(s, source);
                 watchLow(s, source, percent, mv);
                 if (sourceChanged) Idle::sourceChanged();
-                if (sourceChanged)
-                        bmdsInfo("power: %s%s, %ld.%02ld V, %+ld mA, %u%% (charger status line %s)",
-                                 Power::sourceName(source), charging ? ", charging" : "", long(mv / 1000),
-                                 long(mv % 1000 / 10), long(ma), unsigned(percent),
-                                 status < 0    ? "none"
-                                 : status != 0 ? "high"
-                                               : "low");
+#if CONFIG_SD_ENABLE_SDIO_SUPPORT
+                // Wi-Fi's `auto` power saving follows (network.md §38.3 step 9): told at each reading
+                // (nothing unless it changed), as wlan0 may come after the first.
+                if (WifiDevice *w = WifiDevice::instance(); w != nullptr)
+                        w->setOnBattery(source == Power::Source::Battery);
+#endif
+                logState(s, source, charging, status, mv, ma, percent);
                 return;
         }
 
         void taskEntry(void *arg) {
                 auto &s = *static_cast<Service *>(arg);
                 for (;;) {
-                        if (s.applyAsked.exchange(false, std::memory_order_acq_rel)) applyCharger(s);
+                        if (s.applyAsked.exchange(false, std::memory_order_acq_rel)) {
+                                applyCharger(s);
+                                applySupplies();
+                        }
                         readOnce(s);
                         (void)s.wake.acquire(Power::ReadMs);
                         while (s.wake.tryAcquire().isOk()) {}
@@ -356,6 +415,23 @@ namespace {
                         if (auto [id, err] = SysConf::declareKernel(current); err.isError()) return err;
                 }
 
+                // The supplies, where the board switches them.
+                const struct {
+                                const BoardLine &line;
+                                const char      *key;
+                                const char      *help;
+                } supplies[] = {{p.usbA, KeyUsbA, "The USB-A port's 5 V (off: what is plugged into it is unpowered)"},
+                                {p.ext5v, KeyExt5v,
+                                 "5 V out on the board's connectors (the Tab5's Grove, M-Bus and side header)"}};
+                for (const auto &supply : supplies) {
+                        if (!supply.line.isValid()) continue;
+                        Config::Param on;
+                        on.key = supply.key;
+                        on.type = Config::Type::Bool;
+                        on.defaultValue = "true";
+                        on.help = supply.help;
+                        if (auto [id, err] = SysConf::declareKernel(on); err.isError()) return err;
+                }
                 if (p.powerOff.isValid()) {
                         Config::Param at;
                         at.key = KeyShutdownAt;

@@ -3443,7 +3443,7 @@ protobuf RPCs of which a station needs about twelve.
    the default on battery once `devplan/power.md` knows which), measured both ways.
    (2026-11-24: `auto | off | light | deep` (ESP-IDF's WIFI_PS_NONE, MIN_MODEM, MAX_MODEM by
    WifiSetPs, RPC 270), default `auto`, which is off until BMDS knows the battery (devplan/tab5.md
-   step 11 decides it there); set at each power-up (the coprocessor starts at light) and as it
+   step 11 decides it there; since devplan/power.md §4 step 5, light on battery); set at each power-up (the coprocessor starts at light) and as it
    changes; `wifi` shows it, Settings' Wi-Fi section has it. 20 pings at 1 s, esp-hosted 3.1.0,
    -74 dBm: inbound from bmds0 (wired) off 2.0/3.1/7.6 ms (min/avg/max), light 3.7/64/117, deep
    2.3/144/398 (before the setting, ESP-IDF's light: 1.6/78/164); outbound to the router about

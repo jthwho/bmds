@@ -24,6 +24,7 @@
 #include <bmds/staticobject.h>
 #include <bmds/stats.h>
 #include <bmds/system.h>
+#include <bmds/sysconf.h>
 #include <bmds/usbhost.h>
 #include "usbmidi.h"
 
@@ -265,9 +266,13 @@ Error UsbHost::start() {
         if (board.hubReset.isValid()) {
                 if (const Error err = setHubReset(board.hubReset, true); err.isError()) return err;
         }
-        // VBUS on, where the board switches it (else the hub or the port has it on).
+        // VBUS on, where the board switches it (else the hub or the port has it on), unless the
+        // supply is switched off (power/usb-a, the power component's: devplan/power.md §2; not
+        // declared yet at boot, when it is on).
         if (board.vbusOn.isValid()) {
-                if (const Error err = BoardLines::set(board.vbusOn, true, LineTimeoutMs); err.isError()) return err;
+                const Result<bool> wanted = SysConf::getBool(StringView("power/usb-a"));
+                const bool         on = !wanted.isOk() || wanted.value();
+                if (const Error err = BoardLines::set(board.vbusOn, on, LineTimeoutMs); err.isError()) return err;
         }
         // The UTMI PHY, from ESP-IDF; TinyUSB drives the controller.
         usb_phy_config_t phy = {};

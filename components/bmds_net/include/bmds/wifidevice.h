@@ -94,6 +94,13 @@ class WifiDevice final : public NetDevice {
                  */
                 Error wake(unsigned int timeoutMs);
 
+                /**
+                 * @brief Told where the board's power comes from (the power service, devplan/power.md
+                 *        §2): `net/wlan0/powersave` = `auto` is light on battery, off otherwise.
+                 * @nonblocking
+                 */
+                void setOnBattery(bool onBattery);
+
                 /** @brief Has @p fn told each power-up's version (null: nobody). */
                 void setFirmwareSeen(FirmwareSeen fn, void *arg);
 

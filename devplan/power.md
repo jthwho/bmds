@@ -150,5 +150,15 @@ written for "a gauge", the INA226 its first.
    and 20 s: dimmed, then off; the user's tap woke it without clicking what was under it. Later:
    programs keeping
    it awake (a video playing), which needs a call for them.)
-5. The supplies as settings; Wi-Fi's `auto` power saving from the source.
+5. [x] The supplies as settings; Wi-Fi's `auto` power saving from the source.
+   (2026-11-24: `power/usb-a` and `power/ext5v` (on), declared where the board switches them and
+   applied by the power task as they change; the USB host turns VBUS on at its start only if
+   `power/usb-a` allows (not declared yet at boot: on). Settings' Power page, "Outputs". Checked on
+   the Tab5: ext5v's line followed, and USB-A off dropped the mouse, back on found it again. The
+   power task tells `WifiDevice::setOnBattery()` at each reading (wlan0 comes after its first);
+   `auto` is light on battery, off on external power, logged as it changes ("wlan0: power saving
+   light (auto)"). Checked: the user unplugged it for 30 s; light at the reading that saw the
+   battery, off at the one that saw the supply again. The log tells a state (source, charging, the
+   status line) only once it has held a minute: on a laptop's port the charger's status line flipped
+   every 35-40 s, a line each time; now none.)
 6. Later: sleep with the screen off, measured; waking by the RTC (step 13) and motion (step 14).
