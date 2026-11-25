@@ -73,6 +73,10 @@ void BatteryStatus::activated(void *arg, TrayIcon &icon, TrayIcon::Reason reason
         (void)menu.addSeparator();
         if (self._openSettings != nullptr) (void)menu.addItem("Power &Settings...", ChooseSettings);
         (void)menu.addItem("&Remove from Panel", ChooseRemove);
+        if (self._shutDown != nullptr) {
+                (void)menu.addSeparator();
+                (void)menu.addItem("Sh&ut Down...", ChooseShutDown);
+        }
         (void)menu.popup(icon.geometry());
         return;
 }
@@ -80,6 +84,7 @@ void BatteryStatus::activated(void *arg, TrayIcon &icon, TrayIcon::Reason reason
 void BatteryStatus::chosen(void *arg, int item) {
         auto &self = *static_cast<BatteryStatus *>(arg);
         if (item == ChooseSettings && self._openSettings != nullptr) self._openSettings(self._openSettingsArg, "power");
+        if (item == ChooseShutDown && self._shutDown != nullptr) self._shutDown(self._shutDownArg);
         // After the menu's call returns: the icon (and this menu) goes with the setting.
         if (item == ChooseRemove && self._app.post(removeDue, &self).isError()) removeDue(&self);
         return;

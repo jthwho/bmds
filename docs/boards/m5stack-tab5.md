@@ -173,7 +173,11 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   with the display on and Wi-Fi joined), CHG_STAT still high: it isn't USB power present, as
   M5Stack's code takes it. On a wall charger at the 0.5 A setting: -299 mA into the battery (the
   setting is the IP2326's input current: 0.5 A at 5 V is about 0.3 A at 7.7 V). From a laptop's port
-  it doesn't charge while the board runs. CHG_STAT stays high while charging too (and on battery,
+  it doesn't charge while the board runs.
+- **Power-off (2026-11-24):** PWROFF_PULSE (three 100 ms pulses) cuts the supply even on USB: once
+  it came straight back, once it stayed off until the power button. **Every start after a cut
+  reports a watchdog reset** (`esp_reset_reason()`), even from the power button; BMDS tells its own
+  power-offs apart by a note on `/flash` (devplan/power.md §4 step 3). CHG_STAT stays high while charging too (and on battery,
   and resting): what it says is unknown.
 - **Power:** 2S Li-ion (NP-F550 style; full ~8.2 V, cut-off 6.0 V). IP2326 charger (CHG_EN,
   nCHG_QC_EN). INA226 (5 mΩ shunt) is the only battery voltage and current reading (charging reads

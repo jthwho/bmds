@@ -60,6 +60,15 @@ class System {
                 [[noreturn]] static void restart();
 
                 /**
+                 * @brief Leaves the system as `restart()` would, without restarting: the records
+                 *        kept saved, the restart hooks run, then ESP-IDF's shutdown handlers (the
+                 *        flash disk's writes, the clock, the seed). For a power-off
+                 *        (devplan/power.md §2): the caller cuts the power next (or, if it can't,
+                 *        restarts). Nothing should be written after it. Sync filesystems first.
+                 */
+                static void shutDown();
+
+                /**
                  * @brief Run by `restart()` before the chip restarts (on its task, the others
                  *        still running): puts back hardware a restart leaves as it is (a
                  *        software restart resets the CPUs, not IO_MUX: `io/gpio`'s pins). It

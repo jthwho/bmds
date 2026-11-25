@@ -1464,8 +1464,16 @@ namespace {
 Error Update::watch() {
         if (System::running() != System::Firmware::Main) return Error::Ok;
         const esp_reset_reason_t reason = esp_reset_reason();
+        // After a power-off the board asked for: not a crash, however it came back.
+        Vfs::Context context;
+        const bool   poweredOff = Vfs::stat(StringView(PowerOffPath), context).isOk();
+        if (poweredOff) {
+                (void)Vfs::remove(StringView(PowerOffPath), context);
+                (void)Vfs::sync();
+                bmdsInfo("Update: started after a power-off");
+        }
         const bool     valid = restartCount.magic == RestartMagic && restartCount.check == ~restartCount.count;
-        const uint32_t count = !crashed(reason) ? 0 : valid ? restartCount.count + 1 : 1;
+        const uint32_t count = poweredOff || !crashed(reason) ? 0 : valid ? restartCount.count + 1 : 1;
         setRestartCount(count);
         Input::setAttachKeyHandler(attachKey);
         if (count == 0) return Error::Ok;

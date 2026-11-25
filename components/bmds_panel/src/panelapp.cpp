@@ -436,6 +436,9 @@ namespace {
                         static void windowsChanged(void *arg);
                         static void launcherPressed(void *arg, Button &button, uint8_t which, uint16_t x, uint16_t y);
                         static void triggered(void *arg, int item);
+                        static void          askShutDown(void *arg);
+                        static void          shutDownAnswered(void *arg, MessageBox::Answer answer);
+                        static constexpr int ShutDownItem = -2; // the Apps menu's (entries are 0 up)
                         static void dismissed(void *arg, Menu &menu);
                         static void launcherKey(void *arg);
                         static void  printScreenKey(void *arg);
@@ -850,6 +853,12 @@ namespace {
                         }
                 }
                 if (_menu->count() == 0) (void)_menu->addItem("(no applications)", -1, MenuLayout::Disabled);
+                // Shut Down, where the board can turn itself off (devplan/power.md §2).
+                if (Power::canPowerOff()) {
+                        (void)_menu->addSeparator();
+                        (void)_menu->addItem("Sh&ut Down...", ShutDownItem, 0, StringView(),
+                                             _app.icons().find(StringView("system-shutdown"), GuiStyle::IconSize));
+                }
                 return;
         }
 
@@ -916,6 +925,28 @@ namespace {
         void PanelApp::triggered(void *arg, int item) {
                 auto *self = static_cast<PanelApp *>(arg);
                 if (item >= 0 && size_t(item) < self->_entryCount) self->_actions.launch(self->_entries[item].entry);
+                if (item == ShutDownItem) askShutDown(self);
+                return;
+        }
+
+        // Shut Down... (the Apps menu's, the battery's): asked, then `poweroff` run as any program
+        // could (the panel has no call of its own for it).
+        void PanelApp::askShutDown(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                (void)MessageBox::show(self->_app, MessageBox::Kind::Question, "Shut Down",
+                                       "Turn the board off? Programs still open end without saving their work. "
+                                       "The power button starts it again.",
+                                       MessageBox::Buttons::OkCancel, shutDownAnswered, self);
+                return;
+        }
+
+        void PanelApp::shutDownAnswered(void *arg, MessageBox::Answer answer) {
+                auto *self = static_cast<PanelApp *>(arg);
+                if (answer != MessageBox::Answer::Ok) return;
+                static constexpr const char *PowerOffEntry =
+                        "[Desktop Entry]\nType=Application\nName=Shut Down\nExec=sh -c poweroff\nTerminal=false\n";
+                auto [entry, err] = DesktopEntry::parse(StringView(PowerOffEntry));
+                if (err.isOk()) self->_actions.launch(entry);
                 return;
         }
 
@@ -1888,7 +1919,10 @@ namespace {
                 if (_battery != nullptr) return;
                 void *mem = Memory::alloc(MemSpace::Psram, sizeof(BatteryStatus));
                 if (mem != nullptr) _battery = ::new (mem) BatteryStatus(_app);
-                if (_battery != nullptr) _battery->setOpenSettings(openSettings, this);
+                if (_battery != nullptr) {
+                        _battery->setOpenSettings(openSettings, this);
+                        if (Power::canPowerOff()) _battery->setShutDown(askShutDown, this);
+                }
                 if (_battery == nullptr || _battery->start().isError()) say("panel: no battery icon in the tray\n");
                 return;
         }

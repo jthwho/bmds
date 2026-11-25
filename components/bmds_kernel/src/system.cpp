@@ -13,6 +13,7 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_private/esp_sys_event_internal.h>
 #include <sdkconfig.h>
 #include <bmds/board.h>
 #include <bmds/detail/platform.h>
@@ -83,6 +84,15 @@ void System::restart() {
         for (size_t i = 0; i < n; ++i)
                 if (restartHooks[i] != nullptr) restartHooks[i]();
         esp_restart();
+}
+
+void System::shutDown() {
+        Kept::flush();
+        const size_t n = restartHookCount.load(std::memory_order_acquire);
+        for (size_t i = 0; i < n; ++i)
+                if (restartHooks[i] != nullptr) restartHooks[i]();
+        esp_sys_event_trigger(ESP_SYS_EVENT_SHUTDOWN, nullptr); // what esp_restart() runs first
+        return;
 }
 
 void System::panic(const char *message) {

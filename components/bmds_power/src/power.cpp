@@ -23,6 +23,10 @@
 #include <bmds/log.h>
 #include <bmds/memory.h>
 #include <bmds/mutex.h>
+#include <bmds/notifications.h>
+#include <bmds/system.h>
+#include <bmds/update.h>
+#include <bmds/vfs.h>
 #include <bmds/waitlist.h>
 #include <bmds/power.h>
 #include <bmds/semaphore.h>
@@ -39,6 +43,14 @@ namespace {
 
         constexpr const char *KeyCharge = "power/charge";
         constexpr const char *KeyChargeCurrent = "power/charge-current";
+        constexpr const char *KeyShutdownAt = "power/shutdown-at";
+
+        // Low battery (devplan/power.md §2): told at these, then off at `power/shutdown-at` (or a
+        // cell this low) after a last warning's grace, unless external power comes.
+        constexpr uint8_t      WarnAt[] = {15, 5};
+        constexpr uint32_t     CellShutdownMv = 3100;
+        constexpr unsigned int ShutdownGraceMs = 30'000;
+        constexpr unsigned int StillOnMs = 3000; // after the pulses: on still, external power holds it
 
         // INA226 (TI): registers, big-endian 16-bit.
         constexpr uint8_t  RegConfig = 0x00, RegShunt = 0x01, RegBus = 0x02, RegMaker = 0xfe;
@@ -66,6 +78,8 @@ namespace {
                         std::atomic<bool>     applyAsked{true};
                         bool                  autoFast = false; // `auto`'s choice: the higher current
                         uint8_t               noComputer = 0;   // readings on external power with no computer seen
+                        uint8_t               warned = 0;       // low-battery warnings told since it last charged
+                        uint32_t              shutdownAtMs = 0; // the low battery's power-off then (0: none due)
                         Mutex                 watchLock;        // the watchers' list, and their telling
                         Power::Watcher       *watchers = nullptr;
                         std::atomic<uint32_t> changes{0};
@@ -160,6 +174,66 @@ namespace {
                 return;
         }
 
+        void notify(const char *title, const char *body, bool critical, int32_t timeoutMs) {
+                Notification n;
+                n.urgency = critical ? Notification::Urgency::Critical : Notification::Urgency::Normal;
+                std::snprintf(n.app, sizeof(n.app), "Power");
+                std::snprintf(n.icon, sizeof(n.icon), "battery");
+                std::snprintf(n.title, sizeof(n.title), "%s", title);
+                std::snprintf(n.body, sizeof(n.body), "%s", body);
+                n.timeoutMs = timeoutMs;
+                if (Notifications::post(n, 0, nullptr).isError()) bmdsWarn("power: %s (no notification)", title);
+                return;
+        }
+
+        // Low battery, on battery only: a warning at each of `WarnAt` (once, until it charges), and at
+        // `power/shutdown-at` a last one, then off after the grace unless external power comes.
+        void watchLow(Service &s, Power::Source source, uint8_t percent, int32_t mv) {
+                const BoardPower &p = board().power;
+                if (source != Power::Source::Battery) {
+                        if (s.shutdownAtMs != 0) {
+                                bmdsInfo("power: external power: not turning off");
+                                notify("Power is back", "The board stays on.", false, Notification::DefaultTimeout);
+                        }
+                        s.warned = 0;
+                        s.shutdownAtMs = 0;
+                        return;
+                }
+                const Result<int32_t> at = SysConf::getInt(StringView(KeyShutdownAt));
+                const int32_t         shutdownAt = at.isOk() ? at.value() : 3;
+                const bool            empty = (shutdownAt > 0 && percent <= shutdownAt) ||
+                                   (mv > 0 && uint32_t(mv) < CellShutdownMv * p.cells);
+                const uint32_t now = uint32_t(System::uptimeUs() / 1000);
+                if (empty && Power::canPowerOff()) {
+                        if (s.shutdownAtMs == 0) {
+                                s.shutdownAtMs = now + ShutdownGraceMs;
+                                if (s.shutdownAtMs == 0) s.shutdownAtMs = 1;
+                                char body[120];
+                                std::snprintf(body, sizeof(body),
+                                              "The battery is at %u%%: the board turns off in %u seconds unless "
+                                              "it is plugged in. Save your work.",
+                                              unsigned(percent), unsigned(ShutdownGraceMs / 1000));
+                                bmdsWarn("power: the battery is empty (%u%%, %ld mV): off in %u s", unsigned(percent),
+                                         long(mv), unsigned(ShutdownGraceMs / 1000));
+                                notify("Battery empty", body, true, Notification::NoTimeout);
+                        } else if (int32_t(now - s.shutdownAtMs) >= 0) {
+                                bmdsWarn("power: the battery is empty: turning off");
+                                (void)Power::powerOff();
+                        }
+                        return;
+                }
+                for (size_t i = 0; i < sizeof(WarnAt); ++i) {
+                        if (percent > WarnAt[i] || (s.warned & (1u << i)) != 0) continue;
+                        s.warned = uint8_t(s.warned | ((2u << i) - 1)); // this one and those above it
+                        char body[96];
+                        std::snprintf(body, sizeof(body), "%u%% left. Plug the board in to charge it.",
+                                      unsigned(percent));
+                        notify("Battery low", body, i + 1 == sizeof(WarnAt), Notification::DefaultTimeout);
+                        break;
+                }
+                return;
+        }
+
         void settingsChanged(void *arg) {
                 auto &s = *static_cast<Service *>(arg);
                 s.applyAsked.store(true, std::memory_order_release);
@@ -215,6 +289,7 @@ namespace {
                 }
                 if (changed) tell(s);
                 chooseAuto(s, source);
+                watchLow(s, source, percent, mv);
                 if (sourceChanged)
                         bmdsInfo("power: %s%s, %ld.%02ld V, %+ld mA, %u%% (charger status line %s)",
                                  Power::sourceName(source), charging ? ", charging" : "", long(mv / 1000),
@@ -274,6 +349,17 @@ Error Power::init() {
                 if (auto [id, err] = SysConf::declareKernel(current); err.isError()) return err;
         }
 
+        if (p.powerOff.isValid()) {
+                Config::Param at;
+                at.key = KeyShutdownAt;
+                at.type = Config::Type::Int;
+                at.defaultValue = "3";
+                at.min = 0;
+                at.max = 20;
+                at.help = "On battery, the charge (percent) at which the board turns itself off, after a "
+                          "warning and 30 seconds (0: only when a cell is nearly flat)";
+                if (auto [id, err] = SysConf::declareKernel(at); err.isError()) return err;
+        }
         service.create();
         Service &s = *service;
         s.gauge = gauge;
@@ -415,6 +501,37 @@ Result<FileHandle::Ptr> Power::openWatch() {
         stream->~WatchStream();
         Memory::free(stream);
         return makeError<FileHandle::Ptr>(err);
+}
+
+bool Power::canPowerOff() {
+        return board().power.powerOff.isValid();
+}
+
+Error Power::powerOff() {
+        const BoardPower &p = board().power;
+        if (!p.powerOff.isValid()) return Error::NotSupported;
+        bmdsInfo("power: turning off");
+        // The next start isn't a crash (Update::watch()), however it comes back.
+        {
+                Vfs::Context context;
+                (void)Vfs::mkdir(StringView("/flash/update"), context);
+                auto [file, err] =
+                        Vfs::open(StringView(Update::PowerOffPath), Vfs::Write | Vfs::Create | Vfs::Truncate, context);
+                if (err.isError()) bmdsWarn("power: the power-off's note not written: %s", err.desc());
+        }
+        (void)Vfs::sync(); // the card's directories and allocation written back
+        System::shutDown();
+        const unsigned     pulses = p.powerOffPulses != 0 ? p.powerOffPulses : 1u;
+        const unsigned int pulseMs = p.powerOffPulseMs != 0 ? p.powerOffPulseMs : 100u;
+        for (unsigned i = 0; i < pulses; ++i) {
+                (void)BoardLines::set(p.powerOff, true, 100);
+                Task::sleep(pulseMs);
+                (void)BoardLines::set(p.powerOff, false, 100);
+                Task::sleep(pulseMs);
+        }
+        Task::sleep(StillOnMs);
+        bmdsWarn("power: still on after the power-off pulses (external power holds it up?): restarting");
+        System::restart();
 }
 
 const char *Power::sourceName(Source source) {

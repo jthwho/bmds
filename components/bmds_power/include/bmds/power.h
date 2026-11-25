@@ -68,6 +68,19 @@ namespace Power {
         /** @brief Has the gauge read now (the task's next pass), not waited for. */
         void refresh();
 
+        /** @brief Returns true if the board can turn its own power off (`BoardPower::powerOff`). */
+        bool canPowerOff();
+
+        /**
+         * @brief Turns the board off (devplan/power.md §2): the filesystems synced, the system shut
+         *        down as for a restart (`System::shutDown()`), then the board's power-off pulses.
+         *        If the board is still running a few seconds later (external power holding it
+         *        up), it restarts instead.
+         * @return Only `NotSupported` (no power-off line): otherwise it doesn't return.
+         * @blocking
+         */
+        Error powerOff();
+
         /**
          * @brief Told of a change (the source, charging, the percent by a whole point, the
          *        charger's settings), on the power task: must not block.

@@ -51,10 +51,18 @@ class BatteryStatus {
                         return;
                 }
 
+                /** @brief Has @p fn asked to shut down (its Shut Down... item; none without it). */
+                void setShutDown(void (*fn)(void *arg), void *arg) {
+                        _shutDown = fn;
+                        _shutDownArg = arg;
+                        return;
+                }
+
         private:
                 enum Choice : int {
                         ChooseSettings = 1,
                         ChooseRemove,
+                        ChooseShutDown,
                 };
 
                 static void changed(void *arg);
@@ -71,6 +79,8 @@ class BatteryStatus {
                 std::atomic<bool> _posted{false};
                 OpenSettings      _openSettings = nullptr;
                 void             *_openSettingsArg = nullptr;
+                void (*_shutDown)(void *arg) = nullptr;
+                void             *_shutDownArg = nullptr;
                 uint32_t          _pixels[BatteryView::Side * BatteryView::Side] = {};
                 char              _tip[TrayProtocol::MaxToolTip + 1] = {};
 };

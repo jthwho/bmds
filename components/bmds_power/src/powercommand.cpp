@@ -9,6 +9,7 @@
  */
 
 #include <cstdio>
+#include <bmds/console.h>
 #include <bmds/power.h>
 #include <bmds/shell.h>
 #include <bmds/task.h>
@@ -52,7 +53,27 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        constexpr unsigned int FlushMs = 500; // the message out before the console goes
+
+        int runPowerOff(CommandContext &ctx) {
+                if (ctx.args().size() != 1) return ctx.usage();
+                if (!Power::canPowerOff()) {
+                        ctx.eprintf("poweroff: this board can't turn its own power off ('reboot' restarts it)\n");
+                        return Shell::ExitFailure;
+                }
+                ctx.print("Turning off...\n");
+                (void)ctx.shell().console().flush(FlushMs);
+                const Error err = Power::powerOff(); // returns only where it can't
+                ctx.eprintf("poweroff: %s\n", err.desc());
+                return Shell::ExitFailure;
+        }
+
 } // namespace
+
+BMDS_SHELL_COMMAND(poweroff, runPowerOff, "",
+                   "Turn the board off: files written back and the system shut down as for a restart, then its "
+                   "power cut (the power button starts it again). Still on after that (external power holding it "
+                   "up): it restarts")
 
 BMDS_SHELL_COMMAND(power, runPower, "",
                    "The battery: its charge (estimated from its voltage), voltage and current; where the power "

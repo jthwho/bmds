@@ -38,6 +38,13 @@ namespace Update {
         inline constexpr const char *IntentPath = "/flash/update/intent";
         inline constexpr const char *ResultPath = "/flash/update/result"; ///< See `IntentPath`.
 
+        /**
+         * @brief Left by a power-off just before the power is cut (devplan/power.md §2): the next
+         *        start isn't a crash, whatever its reset says (a cut on USB power comes back as a
+         *        watchdog reset with the RTC's count lost). `watch()` removes it.
+         */
+        inline constexpr const char *PowerOffPath = "/flash/update/poweroff";
+
         /** @brief `Observer::finished`'s failure when recovery runs because the main firmware didn't start. */
         inline constexpr const char *SystemDidntStart = "the system didn't start";
         /** @brief As `SystemDidntStart`, when the main firmware started recovery after crashing again and again. */

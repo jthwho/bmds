@@ -347,6 +347,8 @@ namespace SettingsTable {
                          .label = "Current",
                          .choices = "auto=Automatic|0.5a=0.5 A|1a=1 A",
                          .when = "power/charge=true"},
+                        section("Low battery"),
+                        {.key = "power/shutdown-at", .label = "Turn off at", .unit = "%"},
                 };
 
                 constexpr Row SharingRows[] = {

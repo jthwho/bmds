@@ -14,7 +14,7 @@ if(COMMAND idf_component_register)
                                     src/powercommand.cpp
                                INCLUDE_DIRS include
                                REQUIRES bmds_core bmds_kernel
-                               PRIV_REQUIRES bmds_board bmds_drivers bmds_input bmds_shell bmds_sysconf esp_hal_usb
+                               PRIV_REQUIRES bmds_board bmds_console bmds_drivers bmds_fs bmds_input bmds_shell bmds_sysconf bmds_update esp_hal_usb
                                WHOLE_ARCHIVE)
         bmds_target_options(${COMPONENT_LIB})
 else()

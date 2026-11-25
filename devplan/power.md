@@ -115,7 +115,25 @@ written for "a gauge", the INA226 its first.
    charger's log (before `auto`): charging began 54 s after it was plugged in (7.77 V, -302 mA),
    58 % to 61 % in 3.5 min, and **CHG_STAT stayed high while charging too**: high on battery,
    resting and charging alike, so its meaning is still unknown (perhaps low only at fault or full).
-3. Power-off: `poweroff`, the panel's Shut Down, the low-battery warnings and the shutdown.
+3. [~] Power-off: `poweroff`, the panel's Shut Down, the low-battery warnings and the shutdown.
+   (2026-11-24: `System::shutDown()` does what `restart()` does before restarting (the kept
+   records, the restart hooks, ESP-IDF's shutdown event: the flash disk's writes, the clock, the
+   seed) without restarting; `Power::powerOff()` syncs the filesystems, shuts down, pulses the
+   board's line (the Tab5: three 100 ms pulses), and restarts if it is still running 3 s later.
+   `poweroff`; the panel's Shut Down... at the end of the Apps menu and in the battery's menu,
+   only where the board can (`Power::canPowerOff()`), asking first, then running `sh -c poweroff`
+   as a program would. Low battery on battery: notifications at 15 % and 5 % (once until it is
+   plugged in), and at `power/shutdown-at` (3 %; Settings' Power page) or a cell under 3.1 V a
+   last one, then off 30 s later unless external power comes. bmds0 refuses `poweroff` and shows
+   no Shut Down. Checked on the Tab5: the menu item and its question (cancelled). **On USB** the
+   power is really cut (the memory kept across resets lost): once it came straight back (the
+   user's Shut Down), once it stayed off until the power button (`poweroff` from the console);
+   what decides is unknown. **The Tab5 reports such a start as a watchdog reset**, even from the
+   power button, so it counted as a crash ("crash 1 of 3"): `poweroff` now leaves
+   `/flash/update/poweroff` before the cut, and `Update::watch()` takes it as "started after a
+   power-off", not a crash (checked: off from the console, on by the button). Not yet: off on
+   battery alone. A start after the battery ran flat with no note still counts as one crash (the
+   count clears after a minute up).)
 4. Idle: dimming and the backlight off, wake on input.
 5. The supplies as settings; Wi-Fi's `auto` power saving from the source.
 6. Later: sleep with the screen off, measured; waking by the RTC (step 13) and motion (step 14).
