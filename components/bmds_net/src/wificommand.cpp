@@ -41,6 +41,10 @@ namespace {
                 const char *expected = WifiDevice::expectedFirmware();
                 if (s.firmware[0] != '\0' && expected[0] != '\0' && std::strcmp(s.firmware, expected) != 0)
                         ctx.printf("  BMDS comes with firmware %s (update coprocessor installs it)\n", expected);
+                if (s.powered) {
+                        static constexpr const char *Ps[] = {"off", "light", "deep"};
+                        ctx.printf("  power saving %s (net/wlan0/powersave)\n", Ps[s.powerSave < 3 ? s.powerSave : 0]);
+                }
                 if (s.antennaSwitch)
                         ctx.printf("  antenna %s (net/wlan0/antenna)\n", s.externalAntenna ? "external" : "internal");
                 if (s.associated) {

@@ -509,7 +509,7 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   the display's turn. A tap clicks, a move past 8 logical pixels drags from where the finger went
   down, held still 500 ms clicks the right button; `PointerEvent::touch` hides the arrow until a
   mouse moves. The user: works, lands in the right place. The old panel's GT911 not done.)
-- [~] 10. `NetDevice` and the shared SDMMC host; Wi-Fi through the C6 (§6; devplan/network.md §38: steps 1-8 done (the antenna, the tray, Settings, the C6's firmware: esp-hosted 3.1.0), then its power saving and saved networks).
+- [~] 10. `NetDevice` and the shared SDMMC host; Wi-Fi through the C6 (§6; devplan/network.md §38: steps 1-9 done (the antenna, the tray, Settings, the C6's firmware: esp-hosted 3.1.0), the power saving (off by default: inbound 3 ms, not 78), then saved networks).
   (2026-11-24: `NetDevice` (§3.7): Ethernet is one, in a registry the IP stack makes its interfaces
   from; the shared types moved to it; real-time flows and PTP stay Ethernet's (`kind()`); the
   default route follows the first interface up with an address. The SDMMC host (§3.8): IDF v6.1

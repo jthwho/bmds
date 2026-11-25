@@ -46,6 +46,7 @@ namespace {
         constexpr uint32_t ReqWifiScanGetApRecords = 289;
         constexpr uint32_t ReqWifiStaGetApInfo = 294;
         constexpr uint32_t ReqGetFwVersion = 350;
+        constexpr uint32_t ReqWifiSetPs = 270;
         constexpr uint32_t ReqOtaActivate = 266; // from 2.x: 1.x restarts at OTAEnd
         constexpr uint32_t ReqOtaBegin = 272;
         constexpr uint32_t ReqOtaWrite = 273;
@@ -96,6 +97,7 @@ namespace {
         constexpr const char *KeySsid = "net/wlan0/ssid";
         constexpr const char *KeyPassphrase = "net/wlan0/passphrase";
         constexpr const char *KeyAntenna = "net/wlan0/antenna";
+        constexpr const char *KeyPowerSave = "net/wlan0/powersave";
 
         uint32_t nowMs() {
                 return uint32_t(System::uptimeUs() / 1000);
@@ -176,6 +178,7 @@ struct WifiDevice::Impl {
                 uint32_t         reconnectAtMs = 0; // 0: none due
                 uint32_t         backoffMs = 2000;
                 int8_t           appliedAntenna = -1; // the switch as set (-1: not yet)
+                int8_t           appliedPs = -1;      // wifi_ps_type_t as set on the coprocessor (-1: not yet)
                 size_t           readerErrors = 0;
 };
 
@@ -226,6 +229,17 @@ Error WifiDevice::init() {
                 SpinLock::Locker l(m.statusLock);
                 m.status.antennaSwitch = true;
         }
+        // Its power saving (devplan/network.md §38.3 step 9): ESP-IDF's modem sleep, which holds
+        // frames for it until a beacon wakes it (tens to hundreds of ms inbound).
+        Config::Param ps;
+        ps.key = KeyPowerSave;
+        ps.type = Config::Type::Enum;
+        ps.defaultValue = "auto";
+        ps.help = "Wi-Fi's power saving: auto (off on mains; on battery, light, once BMDS knows the "
+                  "battery), off (the quickest answers), light (wakes for each beacon's traffic map), "
+                  "deep (wakes less often: slower still)";
+        ps.choices = "auto|off|light|deep";
+        if (auto [psId, psErr] = SysConf::declareKernel(ps); psErr.isError()) return psErr;
         Error err = NetDevice::add(d);
         if (err.isOk()) err = m.watcher.start(StringView("net/wlan0"), &WifiDevice::settingsChanged, &d);
         Task::Config tc;
@@ -591,6 +605,8 @@ Error WifiDevice::powerUp() {
         m.configured = false;
         m.appliedAntenna = -1; // set again (the board's lines may have been reset with it)
         applyAntenna();
+        m.appliedPs = -1; // the coprocessor's own default (light) until set
+        applyPowerSave();
         bmdsInfo("wlan0: up (coprocessor firmware %s, %02x:%02x:%02x:%02x:%02x:%02x)", m.status.firmware,
                  m.mac.bytes[0], m.mac.bytes[1], m.mac.bytes[2], m.mac.bytes[3], m.mac.bytes[4], m.mac.bytes[5]);
         if (const FirmwareSeen fn = m.firmwareSeen.load(std::memory_order_acquire); fn != nullptr) {
@@ -650,6 +666,28 @@ void WifiDevice::applyAntenna() {
         m.appliedAntenna = external;
         SpinLock::Locker l(m.statusLock);
         m.status.externalAntenna = external != 0;
+        return;
+}
+
+// The power saving the settings choose, set on the coprocessor when it differs (it starts at
+// ESP-IDF's default, light). `auto` is off until BMDS knows when it runs on a battery.
+void WifiDevice::applyPowerSave() {
+        Impl &m = *_impl;
+        if (!m.powered.load(std::memory_order_acquire)) return;
+        String value;
+        (void)SysConf::get(StringView(KeyPowerSave), value);
+        const StringView v = value.view();
+        // wifi_ps_type_t: WIFI_PS_NONE 0, WIFI_PS_MIN_MODEM 1, WIFI_PS_MAX_MODEM 2.
+        const int8_t type = v == "light" ? 1 : v == "deep" ? 2 : 0;
+        if (type == m.appliedPs) return;
+        const Error err = simple(m, ReqWifiSetPs, [type](Protobuf::Writer &w) { w.int32(1, type); });
+        if (err.isError()) {
+                bmdsWarn("wlan0: power saving not set: %s", err.desc());
+                return;
+        }
+        m.appliedPs = type;
+        SpinLock::Locker l(m.statusLock);
+        m.status.powerSave = uint8_t(type);
         return;
 }
 
@@ -752,6 +790,7 @@ void WifiDevice::controlEntry(void *arg) {
                         m.status.enabled = !enabled.isOk() || enabled.value();
                 }
                 d.applyAntenna();
+                if (m.readerRun.load(std::memory_order_acquire)) d.applyPowerSave();
                 if (m.powered.load(std::memory_order_acquire) && !m.readerRun.load(std::memory_order_acquire))
                         d.powerDown(); // the coprocessor stopped answering: started again below
                 if (!wanted) {
