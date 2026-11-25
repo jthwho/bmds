@@ -24,6 +24,7 @@
 #include <bmds/boardlines.h>
 #include <bmds/i2cbus.h>
 #include <bmds/hardwareclock.h>
+#include <bmds/imu.h>
 #include <bmds/input.h>
 #include <bmds/gpiochip.h>
 #include <bmds/io.h>
@@ -110,6 +111,7 @@ namespace {
                 {"i2c", bmds::I2cBus::init},
                 {"lines", bmds::BoardLines::init},  // the board's IO expanders and power-on steps, before drivers
                 {"rtc", bmds::HardwareClock::init}, // a battery-backed clock: the time after a power-off
+                {"imu", bmds::Imu::init},           // a motion sensor: its wake-up read, its line let go
                 {"vfs", bmds::Vfs::init},
                 {"gpio", bmds::GpioChip::addFiles},   // /dev/gpiochip0 (devplan/io.md §3.9)
                 {"i2cdev", bmds::I2cBus::addFiles},   // /dev/i2c-N on the system's buses (devplan/io.md §11.3)

@@ -31,7 +31,7 @@ BMDS_NAMESPACE_BEGIN
 class Boot {
         public:
                 /** @brief The most stages `run()` takes after the kernel's own (the caller checks at build). */
-                static constexpr size_t MaxSystemStages = 48;
+                static constexpr size_t MaxSystemStages = 56;
 
                 /** @brief One init stage. Stage tables are constexpr (rodata). */
                 struct Stage {

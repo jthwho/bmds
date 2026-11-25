@@ -14,6 +14,7 @@
 #include <bmds/clock.h>
 #include <bmds/console.h>
 #include <bmds/hardwareclock.h>
+#include <bmds/imu.h>
 #include <bmds/power.h>
 #include <bmds/shell.h>
 #include <bmds/task.h>
@@ -92,29 +93,44 @@ namespace {
 
         int runPowerOff(CommandContext &ctx) {
                 const auto args = ctx.args();
-                if (args.size() != 1 && args.size() != 3) return ctx.usage();
+                if (args.size() < 1 || args.size() > 4) return ctx.usage();
                 if (!Power::canPowerOff()) {
                         ctx.eprintf("poweroff: this board can't turn its own power off ('reboot' restarts it)\n");
                         return Shell::ExitFailure;
                 }
+                // -m: woken by moving it (devplan/imu.md), with or without a time.
+                size_t     at = 1;
+                const bool motion = args.size() >= 2 && std::strcmp(args[1], "-m") == 0;
+                if (motion) ++at;
+                if (args.size() - at != 0 && args.size() - at != 2) return ctx.usage();
+                if (motion) {
+                        const Error err = Imu::wakeOnMotion();
+                        if (err.isError()) {
+                                ctx.eprintf("poweroff: %s\n", err == Error::NotSupported
+                                                                      ? "this board's motion sensor can't switch it on"
+                                                                      : err.desc());
+                                return Shell::ExitFailure;
+                        }
+                        ctx.printf("Moving it switches it on\n");
+                }
                 // Woken again by the battery-backed clock (devplan/time.md §10).
-                if (args.size() == 3) {
+                if (args.size() - at == 2) {
                         Error err = Error::Ok;
-                        if (std::strcmp(args[1], "-w") == 0) {
-                                const uint32_t seconds = parseDuration(args[2]);
+                        if (std::strcmp(args[at], "-w") == 0) {
+                                const uint32_t seconds = parseDuration(args[at + 1]);
                                 if (seconds == 0) return ctx.usage();
                                 uint32_t actual = 0;
                                 err = HardwareClock::wakeIn(seconds, &actual);
                                 if (err.isOk()) ctx.printf("Waking in %lu s\n", static_cast<unsigned long>(actual));
-                        } else if (std::strcmp(args[1], "-a") == 0) {
+                        } else if (std::strcmp(args[at], "-a") == 0) {
                                 if (!Clock::isSet()) {
                                         ctx.eprintf("poweroff: the clock isn't set, so it can't wake at a time\n");
                                         return Shell::ExitFailure;
                                 }
-                                const int64_t at = parseClockTime(args[2]);
-                                if (at == 0) return ctx.usage();
-                                err = HardwareClock::wakeAt(at);
-                                if (err.isOk()) ctx.printf("Waking at %s\n", args[2]);
+                                const int64_t when = parseClockTime(args[at + 1]);
+                                if (when == 0) return ctx.usage();
+                                err = HardwareClock::wakeAt(when);
+                                if (err.isOk()) ctx.printf("Waking at %s\n", args[at + 1]);
                         } else {
                                 return ctx.usage();
                         }
@@ -134,12 +150,12 @@ namespace {
 
 } // namespace
 
-BMDS_SHELL_COMMAND(
-        poweroff, runPowerOff, "[-w DURATION | -a HH:MM]",
-        "Turn the board off: files written back and the system shut down as for a restart, then its "
-        "power cut (the power button starts it again; -w 90s|10m|2h|3d, to the minute, or -a HH:MM, local "
-        "time, have its battery-backed clock start it). Still on after that (external power holding it up): it "
-        "restarts")
+BMDS_SHELL_COMMAND(poweroff, runPowerOff, "[-w DURATION | -a HH:MM]",
+                   "Turn the board off: files written back and the system shut down as for a restart, then its "
+                   "power cut (the power button starts it again; -w 90s|10m|2h|3d, to the minute, or -a HH:MM, local "
+                   "time, have its battery-backed clock start it; -m, moving it). Still on after that (external power "
+                   "holding it up): it "
+                   "restarts")
 
 BMDS_SHELL_COMMAND(power, runPower, "",
                    "The battery: its charge (estimated from its voltage), voltage and current; where the power "

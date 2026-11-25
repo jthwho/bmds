@@ -166,6 +166,8 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   4-channel TDM capture: two mics, a loopback of the left output for echo cancelling, the headset
   mic). Speaker through an NS4150B (SPK_EN); headphone jack HP_DET. **GPIO26/27 are the second
   full-speed USB PHY's pads**, so the console PHY swap (`usbDeviceOnConsole`) is impossible here.
+- **BMI270 (IMU):** standby rail; INT1 only to the wake line. Display frame = chip (−x, +y, −z).
+  The any-motion threshold word's bits 11-14 route its output: keep them (`devplan/imu.md` §2).
 - **RX8130CE (RTC):** standby rail, backup cell BT1 charged through R38. Its alarm switches the
   board on from off (nIRQ held low); its wake-up timer doesn't (a pulse). Stored in UTC
   (`devplan/time.md` §10).

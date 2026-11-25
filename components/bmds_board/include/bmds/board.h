@@ -269,6 +269,21 @@ enum class BoardGauge : uint8_t {
         Ina226, ///< TI INA226: the pack's voltage and the current through a shunt.
 };
 
+/** @brief Inertial sensors (devplan/imu.md). */
+enum class BoardImuChip : uint8_t {
+        None,   ///< None.
+        Bmi270, ///< Bosch BMI270: accelerometer and gyroscope.
+};
+
+/** @brief An inertial sensor. */
+struct BoardImu {
+                BoardImuChip chip = BoardImuChip::None;
+                uint8_t      i2c = 0;            ///< Its bus (`Board::i2c`'s index).
+                uint8_t      address = 0;        ///< Its 7-bit address.
+                bool         wakesBoard = false; ///< Its INT1 switches the board on from off.
+                int8_t axes[3] = {1, 2, 3}; ///< The chip's axis for the display's x, y, z (1-3; negative: flipped).
+};
+
 /** @brief Real-time clock chips (devplan/time.md §10). */
 enum class BoardRtcChip : uint8_t {
         None,   ///< None (the chip's RTC domain keeps time only across resets).
@@ -454,6 +469,7 @@ struct Board {
                 BoardWifi                  wifi = {};             ///< A Wi-Fi coprocessor, if any.
                 BoardPower                 power = {};            ///< Its battery and power lines, if any.
                 BoardRtc                   rtc = {};              ///< A battery-backed clock, if any.
+                BoardImu                   imu = {};              ///< An inertial sensor, if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {

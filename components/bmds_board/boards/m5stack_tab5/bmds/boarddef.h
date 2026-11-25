@@ -369,6 +369,13 @@ namespace Detail {
                 // The RX8130CE on the standby rail with a backup cell (charged through R38); nIRQ
                 // switches the board on through the power MCU (E_TRG).
                 .rtc = {.chip = BoardRtcChip::Rx8130, .i2c = 0, .address = 0x32, .wakesBoard = true},
+                // The BMI270 on the standby rail; INT1 only to the wake line (E_TRG). Its axes in
+                // the panel's (portrait) frame: measured, devplan/imu.md.
+                .imu = {.chip = BoardImuChip::Bmi270,
+                        .i2c = 0,
+                        .address = 0x68,
+                        .wakesBoard = true,
+                        .axes = {-1, 2, -3}},
         };
 
 } // namespace Detail

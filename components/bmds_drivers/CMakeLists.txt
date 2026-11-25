@@ -10,6 +10,7 @@
 
 set(BMDS_DRIVERS_PORTABLE_SRCS
         src/edid.cpp
+        src/imumath.cpp
         src/rx8130regs.cpp
         src/memtest.cpp
         src/videomodes.cpp)
@@ -25,6 +26,8 @@ if(COMMAND idf_component_register)
                                     src/display.cpp
                                     src/displaycommand.cpp
                                     src/hardwareclock.cpp
+                                    src/imu.cpp
+                                    ../../thirdparty/bosch-bmi270/bmi270_config.c
                                     src/displayppa.cpp
                                     src/displayregs.cpp
                                     src/dsipanel.cpp
