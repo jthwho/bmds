@@ -332,6 +332,7 @@ struct BoardEthernet {
 enum class BoardAudioCodec : uint8_t {
         None,   ///< No audio.
         Es8311, ///< Everest ES8311 mono codec.
+        Es8388, ///< Everest ES8388 stereo codec (played only: its inputs aren't the board's capture).
 };
 
 /** @brief I2S audio codec. */
@@ -345,6 +346,9 @@ struct BoardAudio {
                 GpioNum         dout = NoGpio;                 ///< I2S data out of the SoC (to the DAC).
                 GpioNum         din = NoGpio;                  ///< I2S data into the SoC (from the ADC).
                 BoardLine       powerOn = {};                  ///< Codec supply enable (asserted = powered).
+                BoardLine       speakerOn = {};                ///< The speaker's amplifier enable (on while it plays).
+                BoardLine       headphoneDetect = {};          ///< Asserted with headphones in (the speaker off then).
+                bool            speakerLeftOnly = false; ///< The amplifier takes the left output: mixed down for it.
 };
 
 /**
@@ -531,9 +535,19 @@ namespace Detail {
 
         constexpr bool boardLinesValid(const Board &b) {
                 const BoardLine lines[] = {
-                        b.statusLed,      b.userButton,        b.sdCard.cardDetect,  b.sdCard.powerOn,
-                        b.display.reset,  b.display.backlight, b.keyboard.interrupt, b.usbHost.hubReset,
-                        b.usbHost.vbusOn, b.ethernet.phyReset, b.audio.powerOn,
+                        b.statusLed,
+                        b.userButton,
+                        b.sdCard.cardDetect,
+                        b.sdCard.powerOn,
+                        b.display.reset,
+                        b.display.backlight,
+                        b.keyboard.interrupt,
+                        b.usbHost.hubReset,
+                        b.usbHost.vbusOn,
+                        b.ethernet.phyReset,
+                        b.audio.powerOn,
+                        b.audio.speakerOn,
+                        b.audio.headphoneDetect,
                 };
                 for (const BoardLine &l : lines)
                         if (!boardLineValid(b, l)) return false;

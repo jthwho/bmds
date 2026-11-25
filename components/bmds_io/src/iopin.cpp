@@ -153,6 +153,11 @@ void ioPinDetail(const IoChip &chip, unsigned pad, const IoPadState &state, Span
         Line(line(IoPinField::Drive)).add("%u", static_cast<unsigned>(state.drive));
         Line(line(IoPinField::LpIo)).add("%s", state.lpIo ? "yes" : "no");
         line(IoPinField::Edges)[0] = '\0'; // the system's to fill (Io::readPin()): io/gpio's edges
+        line(IoPinField::UsbPhy)[0] = '\0';
+        if (state.usbPad >= 0)
+                Line(line(IoPinField::UsbPhy))
+                        .add("%s", state.usbPad != 0 ? "pad enabled: the PHY has the pad, not the GPIO matrix"
+                                                     : "pad disabled (GPIO)");
         return;
 }
 
@@ -173,6 +178,7 @@ const char *ioPinFieldName(IoPinField field) {
                 case IoPinField::Drive: return "Drive";
                 case IoPinField::LpIo: return "LP IO";
                 case IoPinField::Edges: return "Edges";
+                case IoPinField::UsbPhy: return "USB PHY";
         }
         return "?";
 }

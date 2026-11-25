@@ -24,6 +24,7 @@
 #include <bmds/audiomix.h>
 #include <bmds/audiostream.h>
 #include <bmds/es8311regs.h>
+#include <bmds/es8388regs.h>
 #include <bmds/interrupt.h>
 #include <bmds/memspace.h>
 #include <bmds/resampler.h>
@@ -240,6 +241,31 @@ TEST_CASE("Es8311: DAC volume register mapping") {
         CHECK(R::volumeRegister(150) == 0xc2);
         for (int reg = 0; reg <= 0xff; ++reg)
                 CHECK(R::volumeRegister(R::volumeCentiDb(static_cast<uint8_t>(reg))) == reg);
+}
+
+TEST_CASE("Es8388: DAC and output volume registers, clock ratios") {
+        namespace E = bmds::Es8388Regs;
+        CHECK(E::volumeRegister(0) == 0x00);
+        CHECK(E::volumeRegister(500) == 0x00);
+        CHECK(E::volumeRegister(-50) == 0x01);
+        CHECK(E::volumeRegister(-75) == 0x02); // rounds toward quieter
+        CHECK(E::volumeRegister(-9600) == 0xc0);
+        CHECK(E::volumeRegister(-20000) == 0xc0);
+        for (int reg = 0; reg <= 0xc0; ++reg)
+                CHECK(E::volumeRegister(E::volumeCentiDb(static_cast<uint8_t>(reg))) == reg);
+        CHECK(E::outVolumeRegister(0) == 0x1e);
+        CHECK(E::outVolumeRegister(-4500) == 0x00);
+        CHECK(E::outVolumeRegister(450) == 0x21);
+        CHECK(E::outVolumeRegister(1000) == 0x21);
+        CHECK(E::outVolumeRegister(-100) == 0x1d); // rounds down: -1.5 dB
+        for (const uint32_t rate : {8000u, 11025u, 16000u, 22050u, 32000u, 44100u, 48000u}) {
+                const auto [code, err] = E::clockRegister(rate * 256, rate);
+                CHECK(err.isOk());
+                CHECK(code == 0x02);
+        }
+        CHECK(E::clockRegister(96000 * 256, 96000).isError()); // double speed isn't used
+        CHECK(E::clockRegister(48000 * 100, 48000).isError()); // no such ratio
+        CHECK(E::clockRegister(48000 * 384, 48000).value() == 0x03);
 }
 
 TEST_CASE("SineTone: frequency, level, slots and fades") {

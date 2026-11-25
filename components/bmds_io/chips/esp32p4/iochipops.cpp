@@ -27,6 +27,10 @@ BMDS_NAMESPACE_BEGIN
 
 namespace IoChipOps {
 
+        namespace {
+                int8_t usbPadEnabled(unsigned pad); // below
+        } // namespace
+
         void readPad(unsigned pad, IoPadState &out) {
                 gpio_io_config_t c = {};
                 gpio_ll_get_io_config(&GPIO, pad, &c);
@@ -47,6 +51,7 @@ namespace IoChipOps {
                 // clock can't pass for "no pad in the LP domain" without saying so in the code.
                 const bool lpReadable = HP_SYS_CLKRST.soc_clk_ctrl3.reg_iomux_apb_clk_en != 0;
                 out.lpIo = lpReadable && pad < SOC_RTCIO_PIN_COUNT && LP_IOMUX.pad[pad].mux_sel != 0;
+                out.usbPad = usbPadEnabled(pad);
                 return;
         }
 

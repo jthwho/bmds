@@ -134,6 +134,9 @@ namespace {
                                    s.toneActive ? ", tone playing" : "");
                 if (s.state == AudioDevice::State::Faulted) ctx.printf(": %s", d.lastError().desc());
                 ctx.printf("\n");
+                if (const char *output = d.outputName(); output != nullptr)
+                        ctx.printf("Output:   %s%s\n", output,
+                                   s.state == AudioDevice::State::Running ? "" : " (when it last played)");
                 printFault(ctx, d);
                 if (s.rateHz == 0) return Shell::ExitSuccess;
                 ctx.printf("MCLK:     %lu Hz asked, %lu Hz set; APLL %lu Hz\n",

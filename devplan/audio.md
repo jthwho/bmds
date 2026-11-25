@@ -3119,3 +3119,60 @@ As designed, with three things the board found:
   and closes its fd at once, the close takes the allowance back, and the audio thread left its
   ahead loop before its next period saw the cancel (`cancels 0`, the ring played out); a cancel
   still pending as the loop ends is now acted on there.
+
+## 28. The Tab5's codecs: ES8388 playback, the speaker, headphones; ES7210 capture (design, 2026-11-24)
+
+devplan/tab5.md step 12. The Tab5 has one I²S bus (MCLK 30, BCLK 27, LRCK 29, DOUT 26, DIN 28)
+shared by two Everest chips on the system I²C bus:
+
+- **ES8388** (0x10): a stereo codec, played only. LOUT1/ROUT1 go to the jack (`HPOUT_L/R`); the
+  left (`HPOUT_L`) also feeds the NS4150B 3 W mono amplifier (SPK_EN, expander 0x43 P1) and, as
+  `AEC_P`, the ES7210's MIC3. Its own inputs and OUT2 are unconnected. No id register.
+- **ES7210** (0x40): a 4-channel ADC. MIC1/MIC2 the two MEMS mics, MIC3 the left output's loopback
+  (the echo reference, and a self-test with no cable), MIC4 the headset mic. Only SDOUT1 is wired:
+  four channels need its TDM mode.
+- **HP_DET** (0x43 P7, high with a plug in): the expander's interrupt isn't wired.
+
+### 12a: playback (built 2026-11-24)
+
+- `Es8388` behind `AudioCodec`, beside `Es8311`; its register arithmetic in `Es8388Regs`
+  (portable, host-tested). An I²S slave taking 32-bit words, as the ES8311 does: the device's
+  frames don't change. MCLK 256 × rate, single speed, 8-48 kHz (96 kHz would need double speed
+  and an MCLK of 24.6 MHz: not now). Each start resets it and sets it up in M5Unified's order;
+  stopping mutes it and leaves the outputs biased, as the ES8311 learned. The ADC side is off.
+- **Found on the board (2026-11-24):** set up in Espressif's order (esp_codec_dev: CONTROL1 = 0x12,
+  EnRef off, written after the power registers) the chip answered, read back every register and
+  stayed silent; writing M5Unified's values while it ran changed nothing (the chip takes CONTROL1's
+  EnRef and SeqEn only as it powers up). From a reset in M5Unified's order it plays, 32-bit words
+  and all. So `start()` follows that order. The user: the tone plays from the speaker, no pop as
+  it starts or stops. Not yet tried (no headphones to hand): switching to headphones and back, and
+  whether the reset at each start clicks in them.
+- Controls (`audio ctl`, an interface once shipped): `dac-volume` (−96 to 0 dB, 0.5 dB; the
+  device volume drives it), `dac-mute`, `dac-ramp` (`off|4|32|64|128` frames a 0.5 dB step; 32 by
+  default: 60 dB in 80 ms, the ES8311's), `out-volume` (LOUT1/ROUT1, −45 to +4.5 dB, 1.5 dB).
+- The board: `BoardAudioCodec::Es8388`; `BoardAudio::speakerOn`, `headphoneDetect`,
+  `speakerLeftOnly`. The device picks the codec from the board; the rate checks go through it.
+- **Speaker or headphones:** read as it starts and every 250 ms while it plays, between periods
+  on the engine's task (as the settings' codec writes are; nothing while stopped). Headphones in:
+  the amplifier off, stereo. Out: the amplifier on after the codec has started, off before it
+  stops (no pop), and stereo mixed down (the amplifier takes the left only). Logged as it changes;
+  `audio status` gains `Output:` on boards with both (appended).
+
+### 12b: capture (next)
+
+- **Framing.** Playback and capture share BCLK and LRCK, so one frame serves both: I2S0 in TDM,
+  full duplex. Playback keeps two 32-bit words a frame (slots 0 and 2 of four, so the ES8388 sees
+  its left and right words at each LRCK half; `skip_mask`: the DMA carries only those two). Capture
+  takes all four slots from the ES7210 in its 1×FS I²S TDM mode. Which slot carries which mic is
+  measured with MIC3's loopback (a tone out, found in its slot), not taken on trust.
+- **Word size**, to decide by measurement: four 16-bit slots in 64 BCLKs (the vendor's choice; the
+  ES8388 then sees 32-bit halves as today), or four 32-bit slots in 128 BCLKs (24 bits of the
+  ES7210's ADC kept; BCLK 6.1 MHz, MCLK / 2). The second keeps the converter's resolution and is
+  preferred if the ES8388 takes the longer frame cleanly.
+- **The ABI:** opening `/dev/dsp0` for reading has failed with `ENOTSUP` since §18 for this. It
+  will capture: the channels and format asked (OSS's `SNDCTL_DSP_CHANNELS`, `SETFMT`, `SPEED`), the
+  rate converted as playback's is. Real-time clients get their `in` pointer (§20). Which inputs a
+  stereo read takes (the mics, or the headset mic when HP_DET says one is in) is a setting
+  (`audio/dsp0/input`). Designed in full, with the calls, before it is built.
+- **`record`** (WAV), and the loopback self-test of §10 step 9: the round-trip latency measured
+  through MIC3, with no cable.

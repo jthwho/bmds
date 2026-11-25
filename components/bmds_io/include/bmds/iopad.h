@@ -39,6 +39,7 @@ struct IoPadState {
                 bool level = false;              ///< The level read at the pad (meaningful while its input is on).
                 bool outputLevel = false;        ///< The GPIO output register's bit for it.
                 bool lpIo = false;               ///< Given to the LP IO domain (the LP core or LP peripherals have it).
+                int8_t usbPad = -1; ///< A USB PHY's pad enable (1: the PHY has the pad), or -1: not a USB pad.
 };
 
 /** @brief Room for `ioRouteText()`'s text, NUL included. */

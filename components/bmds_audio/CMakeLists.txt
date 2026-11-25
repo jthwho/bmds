@@ -19,6 +19,7 @@ set(BMDS_AUDIO_PORTABLE_SRCS
         src/audiomix.cpp
         src/audiostream.cpp
         src/es8311regs.cpp
+        src/es8388regs.cpp
         src/resampler.cpp
         src/sampleformat.cpp
         src/sinetone.cpp
@@ -34,6 +35,7 @@ if(COMMAND idf_component_register)
                                     src/audiodevice.cpp
                                     src/audiofile.cpp
                                     src/es8311.cpp
+                                    src/es8388.cpp
                                     src/playcommand.cpp
                                INCLUDE_DIRS include
                                PRIV_INCLUDE_DIRS ${BMDS_CODEC_INCLUDES}

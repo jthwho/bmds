@@ -177,6 +177,7 @@ namespace Detail {
         // The lines the power-on steps set (and their drivers will).
         inline constexpr BoardLine AntennaExternal = expanderLine(Exp0, 0);
         inline constexpr BoardLine SpeakerOn = expanderLine(Exp0, 1);
+        inline constexpr BoardLine HeadphoneDetect = expanderLine(Exp0, 7); // HP_DET: high with a plug in
         inline constexpr BoardLine Ext5vOn = expanderLine(Exp0, 2);
         inline constexpr BoardLine LcdReset = expanderLine(Exp0, 4, true, true); // open drain: let go
         inline constexpr BoardLine TouchReset = expanderLine(Exp0, 5, true);
@@ -280,8 +281,23 @@ namespace Detail {
                                 .vbusOn = UsbAPower,
                         },
                 .ethernet = {}, // none
-                // ES8388 (playback) and ES7210 (capture) come with their drivers (step 12).
-                .audio = {},
+                // ES8388 playback on one I2S bus with the ES7210's capture (devplan/audio.md §28):
+                // LOUT1/ROUT1 to the jack; the amplifier (NS4150B, SPK_EN) takes the left alone.
+                .audio =
+                        {
+                                .codec = BoardAudioCodec::Es8388,
+                                .i2c = 0,
+                                .i2cAddr = 0x10,
+                                .mclk = 30,
+                                .bclk = 27,
+                                .ws = 29,
+                                .dout = 26,
+                                .din = 28,
+                                .powerOn = {},
+                                .speakerOn = SpeakerOn,
+                                .headphoneDetect = HeadphoneDetect,
+                                .speakerLeftOnly = true,
+                        },
                 // No serial number of its own: the chip's factory MAC address.
                 .serial = chipMacSerial,
                 .pins = BoardPins,

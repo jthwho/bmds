@@ -317,6 +317,12 @@ class AudioDevice {
                 /** @brief Returns the state's name: `stopped`, `running`, `faulted`. */
                 static const char *stateName(State state);
 
+                /**
+                 * @brief Returns where it plays on a board with a speaker and headphones
+                 *        (`"speaker"`, `"headphones"`; as last seen while playing), or null.
+                 */
+                const char *outputName() const;
+
         private:
                 friend struct AudioDeviceIsr;
 
@@ -351,6 +357,8 @@ class AudioDevice {
                 Error       makeChannel(uint32_t periodFrames);
                 Error       startLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       stopLocked(bool keepStreams);
+                void        setSpeaker(bool on);
+                void        routeLocked(bool starting);
                 Error       restartLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       attachLocked(AudioStream &stream);
                 void        reclaim(AudioStream &stream); // a pool stream that is over, for reuse
@@ -393,7 +401,11 @@ class AudioDevice {
                 float                *_mix = nullptr;     // MaxPeriodFrames stereo, internal RAM
                 float                *_scratch = nullptr; // as big: a stream's conversions
                 AudioLimiter          _limiter;
-                bool                  _mono = false; // the codec plays one channel
+                bool                  _mono = false;       // one channel: the codec's, or the speaker's alone
+                bool                  _headphones = false; // routeLocked()'s: headphones in
+                bool                  _speakerOn = false;  // the amplifier's line as set
+                bool                  _speakerKnown = false;
+                uint32_t              _jackPeriods = 0; // periods since headphones were looked for
                 uint32_t              _idlePeriods = 0;
                 uint32_t              _firstSequence = 0;
                 int64_t               _firstUs = 0;

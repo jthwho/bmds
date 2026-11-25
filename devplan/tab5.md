@@ -518,8 +518,11 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   it); the card driver no longer calls the host-wide `sdmmc_host_deinit()`. Both checked on the
   Olimex board: eth0's link, DHCP, mDNS, NTP, ping; the card and a rescan. Wi-Fi: the host
   driver's choice, below.)
-- [~] 11. Power and battery (`devplan/power.md`: steps 1-2, the battery read, `power`, the ABI, the tray and Settings, done).
-- [ ] 12. Audio: ES8388, the amplifier, headphones, ES7210 capture.
+- [x] 11. Power and battery (`devplan/power.md` steps 1-5: the battery, `power`, the ABI, the
+  tray and Settings, power-off, low battery, idle dimming, the outputs; its step 6, sleep, waits
+  for the RTC and IMU, steps 13-14).
+- [~] 12. Audio (`devplan/audio.md` §28): 12a, ES8388 playback, the amplifier, headphones; 12b,
+  ES7210 capture.
 - [ ] 13. RTC (RX8130CE) as a clock source and the wake alarm.
 - [ ] 14. IMU (BMI270): orientation, a sensor device for programs, wake on motion.
 - [ ] 15. Tablet support (`devplan/tablet.md`).

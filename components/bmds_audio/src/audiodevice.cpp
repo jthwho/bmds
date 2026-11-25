@@ -23,8 +23,10 @@
 #include <bmds/audiofile.h>
 #include <bmds/board.h>
 #include <bmds/deadline.h>
+#include <bmds/boardlines.h>
 #include <bmds/es8311.h>
 #include <bmds/es8311regs.h>
+#include <bmds/es8388.h>
 #include <bmds/flashwrites.h>
 #include <bmds/i2cbus.h>
 #include <bmds/interrupt.h>
@@ -46,9 +48,21 @@ namespace {
         constexpr uint32_t StopMarginMs = 20;   // scheduling, on top of the fades and the DMA
         constexpr uint32_t DetachWaitMs = 1000; // the engine lets go within a period
 
+        constexpr uint32_t JackMs = 250; // headphones looked for this often while playing
+
+        // The board's codec takes @p rate from MCLK at MclkMultiple times it.
+        Error rateSupported(uint32_t rate) {
+                switch (board().audio.codec) {
+                        case BoardAudioCodec::Es8311: return Es8311Regs::clockPlan(rate * MclkMultiple, rate).error();
+                        case BoardAudioCodec::Es8388:
+                                return Es8388Regs::clockRegister(rate * MclkMultiple, rate).error();
+                        case BoardAudioCodec::None: break;
+                }
+                return Error::NotSupported;
+        }
+
         Error checkRate(StringView value) {
-                const auto rate = static_cast<uint32_t>(Config::toInt(value));
-                return Es8311Regs::clockPlan(rate * MclkMultiple, rate).error();
+                return rateSupported(static_cast<uint32_t>(Config::toInt(value)));
         }
 
         // devplan/audio.md §6.4, §17: the keys are an interface once shipped.
@@ -211,7 +225,8 @@ namespace {
         };
         static_assert(sizeof(AudioStats) / sizeof(AudioStats[0]) == StatCount);
 
-        constinit StaticObject<Es8311>      codecs[AudioDevice::MaxDevices];
+        constinit StaticObject<Es8311>      es8311s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es8388>      es8388s[AudioDevice::MaxDevices];
         constinit StaticObject<AudioDevice> devices[AudioDevice::MaxDevices];
 
         // dsp0's pads, its I2S controller and the codec's power switch, held for good
@@ -226,6 +241,8 @@ namespace {
                         {Io::pad(a.dout), "I2S DOUT"},
                         {Io::pad(a.din), "I2S DIN"},
                         {Io::pad(a.powerOn.gpio), "codec power"},
+                        {Io::pad(a.speakerOn.gpio), "speaker amplifier"},
+                        {Io::pad(a.headphoneDetect.gpio), "headphone detect"},
                         {Io::instance(IoKind::I2s, 0), "the codec's I2S"},
                 };
                 IoResource blocked = NoIoResource;
@@ -277,12 +294,19 @@ struct AudioDeviceIsr {
 
 Error AudioDevice::init() {
         const BoardAudio &a = board().audio;
-        if (a.codec != BoardAudioCodec::Es8311) return Error::Ok;
+        if (a.codec == BoardAudioCodec::None) return Error::Ok;
         I2cBus *bus = I2cBus::bus(static_cast<size_t>(a.i2c));
         if (bus == nullptr) return Error::NotExist;
         if (Error err = claimPins(a); err.isError()) return err;
-        codecs[0].create(*bus, a.i2cAddr, a.powerOn);
-        devices[0].create(*codecs[0], static_cast<uint8_t>(0));
+        AudioCodec *codec = nullptr;
+        if (a.codec == BoardAudioCodec::Es8388) {
+                es8388s[0].create(*bus, a.i2cAddr, a.powerOn);
+                codec = &*es8388s[0];
+        } else {
+                es8311s[0].create(*bus, a.i2cAddr, a.powerOn);
+                codec = &*es8311s[0];
+        }
+        devices[0].create(*codec, static_cast<uint8_t>(0));
         AudioDevice &d = *devices[0];
         d._settings = d.readSettings();
         if (SysConf::isReady()) {
@@ -414,6 +438,46 @@ void AudioDevice::applySettingsLocked() {
 
 // ---- Starting and stopping
 
+void AudioDevice::setSpeaker(bool on) {
+        const BoardLine &amp = board().audio.speakerOn;
+        if (!amp.isValid() || (on == _speakerOn && _speakerKnown)) return;
+        if (const Error err = BoardLines::set(amp, on, 100); err.isError()) {
+                bmdsWarn("audio: dsp%u: the speaker's amplifier didn't answer: %s", _number, err.desc());
+                return;
+        }
+        _speakerOn = on;
+        _speakerKnown = true;
+        return;
+}
+
+// Headphones in: the speaker off and the output stereo; out: the speaker on, and mixed down
+// where the amplifier takes one side. @p starting: as it starts (logged only on a change after).
+void AudioDevice::routeLocked(bool starting) {
+        const BoardAudio &a = board().audio;
+        bool              headphones = false;
+        if (a.headphoneDetect.isValid()) {
+                const Result<bool> in = BoardLines::isAsserted(a.headphoneDetect, 100);
+                if (in.isError()) return; // tried again in a moment
+                headphones = in.value();
+        }
+        const bool changed = headphones != _headphones;
+        _headphones = headphones;
+        const bool speaker = a.speakerOn.isValid() && !headphones;
+        // The engine reads _mono on its task (where this runs while playing), between fills.
+        _mono = _codec.outputChannels() == 1 || (speaker && a.speakerLeftOnly);
+        setSpeaker(speaker);
+        if (changed && !starting && a.speakerOn.isValid())
+                bmdsInfo("audio: dsp%u: %s", _number,
+                         headphones ? "headphones in: the speaker off" : "headphones out: the speaker");
+        return;
+}
+
+const char *AudioDevice::outputName() const {
+        const BoardAudio &a = board().audio;
+        if (!a.speakerOn.isValid()) return nullptr; // one output: nothing to tell
+        return _headphones ? "headphones" : "speaker";
+}
+
 Error AudioDevice::makeChannel(uint32_t periodFrames) {
         const BoardAudio &a = board().audio;
         i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -448,7 +512,7 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
 
 Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
         // Check the rate and period before touching anything.
-        if (Es8311Regs::clockPlan(rateHz * MclkMultiple, rateHz).isError()) return Error::NotSupported;
+        if (rateSupported(rateHz).isError()) return Error::NotSupported;
         if (periodFrames < MinClientPeriodFrames || periodFrames > MaxPeriodFrames) return Error::NotSupported;
         if (_state == State::Running) {
                 if (rateHz == _rateHz && periodFrames == _periodFrames) return Error::Ok;
@@ -501,7 +565,6 @@ Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
         }
         _rateHz = rateHz;
         _periodFrames = periodFrames;
-        _mono = _codec.outputChannels() == 1;
         _mclkHz = 0;
         _apllHz = 0;
         _haveFirst = false;
@@ -547,6 +610,9 @@ Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
                 _apllHz = apll;
         _state = State::Running;
         _lastError = Error::Ok;
+        // The speaker or the headphones, the codec playing (the amplifier on after it: no pop).
+        _jackPeriods = 0;
+        routeLocked(true);
         // /flash's writes wait while it plays: a flash write stops the engine (devplan/cfg.md §3).
         if (!_holdingFlash) FlashWrites::hold();
         _holdingFlash = true;
@@ -576,6 +642,8 @@ Error AudioDevice::stopLocked(bool keepStreams) {
                 while (entry.isAdded() && attachedCount() > 0)
                         if (wake.acquire(deadline).isError()) break;
         }
+        // The amplifier off before the codec stops (no pop).
+        setSpeaker(false);
         const Error err = _state == State::Running ? _codec.stop() : Error::Ok;
         _active.store(false, std::memory_order_release);
         _wake.release(); // an engine waiting for its real-time clients gives up
@@ -610,7 +678,7 @@ Error AudioDevice::stop() {
 
 Error AudioDevice::hold(uint32_t rateHz) {
         Mutex::Locker locker(_lock, WaitForever);
-        if (rateHz != 0 && Es8311Regs::clockPlan(rateHz * MclkMultiple, rateHz).isError()) return Error::NotSupported;
+        if (rateHz != 0 && rateSupported(rateHz).isError()) return Error::NotSupported;
         _rateOverride = rateHz;
         const Error err = startLocked(wantedRate(), wantedPeriod());
         if (err.isOk()) _held = true;
@@ -861,8 +929,15 @@ void AudioDevice::control() {
         const bool settings = _settingsChanges.load(std::memory_order_acquire) != _settingsSeen;
         const bool idle = _active.load(std::memory_order_acquire) && !_held &&
                           _idlePeriods * periodMs(_periodFrames, _rateHz) >= IdleMs;
-        if (!settings && !idle) return;
+        // Headphones (no interrupt from the board's detect line: looked at while playing).
+        const bool jack = board().audio.headphoneDetect.isValid() && _active.load(std::memory_order_acquire) &&
+                          ++_jackPeriods * periodMs(_periodFrames, _rateHz) >= JackMs;
+        if (!settings && !idle && !jack) return;
         if (_lock.tryLock().isError()) return;
+        if (jack && _state == State::Running) {
+                _jackPeriods = 0;
+                routeLocked(false);
+        }
         if (settings) applySettingsLocked();
         if (idle && !_held && _state == State::Running && attachedCount() == 0) (void)stopLocked(false);
         _lock.unlock();
@@ -1111,8 +1186,7 @@ Error AudioDevice::attachRealtime(RtStream &stream, bool exclusive, uint32_t rat
                         const AudioStream *a = slot.load(std::memory_order_acquire);
                         if (a != nullptr && a->kind() != AudioStream::Kind::Tone) return Error::Busy;
                 }
-                if (rateHz != 0 && Es8311Regs::clockPlan(rateHz * MclkMultiple, rateHz).isError())
-                        return Error::NotSupported;
+                if (rateHz != 0 && rateSupported(rateHz).isError()) return Error::NotSupported;
         }
         const uint32_t oldOverride = _periodOverride;
         _periodOverride = realtimePeriodLocked(&stream, nullptr);

@@ -71,10 +71,11 @@ enum class IoPinField : uint8_t {
         Drive,     ///< Drive strength, 0-3.
         LpIo,      ///< Whether the LP IO domain has it.
         Edges,     ///< The edges watched and seen (`io/gpio`'s; empty: not shown).
+        UsbPhy,    ///< A USB PHY's pad enable, on its pads only (empty: not shown).
 };
 
 /** @brief The number of `IoPinField`s. */
-inline constexpr size_t IoPinFieldCount = 15;
+inline constexpr size_t IoPinFieldCount = 16;
 
 /**
  * @brief Everything about one pad, as lines of text by `IoPinField`.
@@ -133,7 +134,8 @@ const char *ioPinFieldName(IoPinField field);
 
 /** @brief True for a field shown only when it says something (`Note`, `Forced`, `Edges`). */
 constexpr bool ioPinFieldIsOptional(IoPinField field) {
-        return field == IoPinField::Note || field == IoPinField::Forced || field == IoPinField::Edges;
+        return field == IoPinField::Note || field == IoPinField::Forced || field == IoPinField::Edges ||
+               field == IoPinField::UsbPhy;
 }
 
 BMDS_NAMESPACE_END
