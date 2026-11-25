@@ -383,6 +383,15 @@ class AudioDevice {
                  */
                 Error measureInputs(uint32_t ms, InputLevels &out, uint32_t toneHz = 0);
 
+                /**
+                 * @brief Measures the round trip (`audio loopback`): a click played, found in the
+                 *        loopback input; from when its frame leaves the DMA to when it was captured.
+                 *        Plays a click (heard on the speaker). The device must be running.
+                 * @return The time in ns, or `NotSupported` (no loopback), `Timeout` (not found).
+                 * @blocking About 150 ms.
+                 */
+                Result<int64_t> measureLoopback();
+
         private:
                 friend struct AudioDeviceIsr;
 
@@ -456,6 +465,15 @@ class AudioDevice {
                 void       *_rxChannel = nullptr; // capture's (i2s_chan_handle_t), with a capture chip
                 std::atomic<CaptureStream *> _captures[MaxCaptures] = {};
                 size_t                       _captureCount = 0;  // attached (under _lock)
+                enum : uint8_t {
+                        ProbeIdle,
+                        ProbeArmed,
+                        ProbeSent,
+                        ProbeFound
+                };
+                std::atomic<uint8_t>         _probe{ProbeIdle};  // measureLoopback()'s click
+                int64_t                      _probeOutNs = 0;    // when it leaves the DMA
+                int64_t                      _probeInNs = 0;     // when it was captured
                 size_t                       _rtInputs = 0;      // real-time clients taking input (under _lock)
                 bool                         _captureOn = false; // the chip and the DMA running
                 Captured                     _rxRing[DmaBuffers * 2] = {};

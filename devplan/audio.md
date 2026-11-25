@@ -3256,5 +3256,13 @@ duplex; a full ring drops its oldest frames; a capture fd may ask for all four i
   tone's 2nd and 3rd harmonics).
 - Checked on the Tab5: `progtest audio` (capture, raw, drop, non-blocking, duplex, OSS, the mixer,
   a real-time client's input in 200 of 200 periods) and `progtest rt`; `record` 3.0 s exactly; on
-  bmds0 (no capture) `progtest audio` with opening to read `ENOTSUP`. Not yet: `audio loopback`
-  (the round trip through MIC3) and the headset mic (no headset to hand).
+  bmds0 (no capture) `progtest audio` with opening to read `ENOTSUP`. Not yet: the headset mic
+  (no headset to hand).
+- **`audio loopback [COUNT]`** (2026-11-24): the engine puts a click (4 frames, a quarter of full
+  scale) at the first frames of a buffer it fills and notes when that buffer leaves the DMA (a
+  real-time client's `play_ns`); the capture path finds it in the loopback and dates its frame from
+  the period's interrupt. Measured on the Tab5: **0.57 ms, 27 frames at 48 kHz, through the
+  converters** (the ES8388's DAC and the ES7210's ADC filters and the analog path; 0.01 ms apart
+  over 10 clicks, the same at 240- and 64-frame periods). A duplex real-time client adds its
+  buffering (the DMA's 3 periods queued, up to one more where the two directions' periods meet):
+  4.5 to 5.9 ms in to out at 64 frames, 15.5 to 20.5 ms at 240. bmds0: `NotSupported`.

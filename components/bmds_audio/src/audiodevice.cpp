@@ -269,6 +269,11 @@ namespace {
         // Capture's TDM frame (devplan/audio.md §28): four 16-bit slots in playback's 64 BCLKs.
         constexpr uint32_t CaptureSlots = 4;
         constexpr auto     CaptureController = I2S_NUM_1; // claimPins()' second controller
+        // `audio loopback`'s click: 4 frames at a quarter of full scale (slots are 32-bit), found
+        // where the loopback passes 3 % (its floor is −68 dBFS; the click arrives near −22).
+        constexpr uint32_t ProbeFrames = 4;
+        constexpr int32_t  ProbeLevel = 0x20000000;
+        constexpr float    ProbeThreshold = 0.03f;
         // The loopback's gain: at 0 dB it reads 7 dB under the output (devplan/audio.md §28); 3 dB
         // leaves 4 dB of headroom at full scale.
         constexpr int32_t LoopbackGainCentiDb = 300;
@@ -603,6 +608,28 @@ Error AudioDevice::measureInputs(uint32_t ms, InputLevels &out, uint32_t toneHz)
                                 out.tone[h][c] = 2.0f * std::sqrt(power > 0 ? power : 0) / float(out.frames);
                         }
         return err;
+}
+
+// devplan/audio.md §28: the round trip through the loopback, by the engine's own clocks.
+Result<int64_t> AudioDevice::measureLoopback() {
+        if (_adc == nullptr) return makeError<int64_t>(Error::NotSupported);
+        const uint32_t rate = timing().rateHz;
+        CaptureStream  stream("loopback"); // keeps capture running; nobody reads it
+        Error err = stream.open({SampleFormat::F32Le, CaptureStream::RawChannels, rate}, rate / 10, MemSpace::Psram);
+        if (err.isOk()) err = attachCapture(stream);
+        if (err.isError()) {
+                stream.close();
+                return makeError<int64_t>(err);
+        }
+        Task::sleep(100); // the ES7210's filters settle
+        _probe.store(ProbeArmed, std::memory_order_release);
+        const Deadline deadline(1000);
+        while (_probe.load(std::memory_order_acquire) != ProbeFound && !deadline.isExpired()) Task::sleep(5);
+        const bool found = _probe.exchange(ProbeIdle, std::memory_order_acq_rel) == ProbeFound;
+        detachCapture(stream);
+        stream.close();
+        if (!found) return makeError<int64_t>(Error::Timeout);
+        return makeResult(_probeInNs - _probeOutNs);
 }
 
 void AudioDevice::setSpeaker(bool on) {
@@ -1190,6 +1217,16 @@ void AudioDevice::capture(const Captured &c) {
                 CaptureStream *s = slot.load(std::memory_order_acquire);
                 if (s != nullptr) s->push(_inStereo, _inRaw, frames, ns);
         }
+        // `audio loopback`: the click found in the loopback; its frame's time from the period's.
+        if (_probe.load(std::memory_order_acquire) == ProbeSent)
+                for (uint32_t f = 0; f < frames; ++f) {
+                        const float v = _inRaw[f * CaptureStream::RawChannels + 2];
+                        if (v > ProbeThreshold || v < -ProbeThreshold) {
+                                _probeInNs = ns - int64_t(frames - 1 - f) * 1'000'000'000 / _rateHz;
+                                _probe.store(ProbeFound, std::memory_order_release);
+                                break;
+                        }
+                }
         // Real-time clients that take input: the period, for their next cycle.
         if (_rtInputs != 0)
                 for (auto &slot : _slots) {
@@ -1402,6 +1439,15 @@ void AudioDevice::fill(const Finished &f) {
                 _idlePeriods = 0;
         } else {
                 ++_idlePeriods;
+        }
+        // `audio loopback`'s click: at this buffer's first frames, which leave the DMA when the
+        // buffers ahead of it have (as a real-time client's play_ns).
+        if (_probe.load(std::memory_order_acquire) == ProbeArmed) {
+                for (uint32_t i = 0; i < ProbeFrames && i < frames; ++i)
+                        f.buffer[2 * i] = f.buffer[2 * i + 1] = ProbeLevel;
+                (void)esp_cache_msync(f.buffer, frames * FrameBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+                _probeOutNs = (f.timeUs + int64_t(DmaBuffers - 1) * int64_t(frames) * 1'000'000 / _rateHz) * 1000;
+                _probe.store(ProbeSent, std::memory_order_release);
         }
         // Late: the DMA has come round to this buffer (DmaBuffers - 1 EOFs on).
         if (_sequence.load(std::memory_order_relaxed) - f.sequence >= DmaBuffers - 1 &&

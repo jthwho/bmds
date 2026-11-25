@@ -312,6 +312,56 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // `audio loopback [COUNT]`: the round trip, a click out and back in (devplan/audio.md §28).
+        int runLoopback(CommandContext &ctx, AudioDevice &d, Args args, size_t at) {
+                uint32_t count = 5;
+                if (at < args.size() && (!parseNumber(args[at++], count) || count == 0 || count > 50))
+                        return ctx.usage();
+                if (at != args.size()) return ctx.usage();
+                bool stopAfter = false;
+                if (d.status().state != AudioDevice::State::Running) {
+                        if (const Error err = d.hold(0); err.isError()) {
+                                ctx.eprintf("audio: dsp%u: start: %s\n", static_cast<unsigned>(d.number()), err.desc());
+                                return Shell::ExitFailure;
+                        }
+                        stopAfter = true;
+                }
+                const AudioDevice::Timing t = d.timing();
+                int64_t                   least = INT64_MAX, most = 0, sum = 0;
+                uint32_t                  done = 0;
+                Error                     err = Error::Ok;
+                for (uint32_t i = 0; i < count && err.isOk(); ++i) {
+                        auto [ns, merr] = d.measureLoopback();
+                        err = merr;
+                        if (err.isError()) break;
+                        least = ns < least ? ns : least;
+                        most = ns > most ? ns : most;
+                        sum += ns;
+                        ++done;
+                }
+                if (stopAfter) (void)d.stop();
+                if (err.isError()) {
+                        ctx.eprintf("audio: dsp%u: loopback: %s\n", static_cast<unsigned>(d.number()),
+                                    err == Error::Timeout ? "the click didn't come back" : err.desc());
+                        return Shell::ExitFailure;
+                }
+                const int64_t mean = sum / done;
+                // A duplex real-time client adds its buffering: the periods queued ahead of the
+                // DMA, a period of capture, and up to one more where the two directions' periods meet.
+                const int64_t periodNs = int64_t(t.periodFrames) * 1'000'000'000 / t.rateHz;
+                const int64_t clientLeast = mean + int64_t(AudioDevice::DmaBuffers) * periodNs;
+                const int64_t clientMost = clientLeast + periodNs;
+                ctx.printf("converters: %lld.%02lld ms (%lld frames at %lu Hz; least %lld.%02lld, most %lld.%02lld, "
+                           "over %lu)\n",
+                           mean / 1000000, mean / 10000 % 100, mean * t.rateHz / 1'000'000'000,
+                           static_cast<unsigned long>(t.rateHz), least / 1000000, least / 10000 % 100, most / 1000000,
+                           most / 10000 % 100, static_cast<unsigned long>(done));
+                ctx.printf("a duplex real-time client at a %lu-frame period: in to out %lld.%01lld to %lld.%01lld ms\n",
+                           static_cast<unsigned long>(t.periodFrames), clientLeast / 1000000, clientLeast / 100000 % 10,
+                           clientMost / 1000000, clientMost / 100000 % 10);
+                return Shell::ExitSuccess;
+        }
+
         int runSound(CommandContext &ctx, AudioDevice &d, Args args, size_t at) {
                 if (at + 1 != args.size()) return ctx.usage();
                 for (size_t i = 0; i < SystemSoundCount; ++i) {
@@ -565,7 +615,7 @@ namespace {
                     std::strcmp(what, "stop") == 0 || std::strcmp(what, "tone") == 0 || std::strcmp(what, "ctl") == 0 ||
                     std::strcmp(what, "regs") == 0 || std::strcmp(what, "reg") == 0 ||
                     std::strcmp(what, "sound") == 0 || std::strcmp(what, "sweep") == 0 ||
-                    std::strcmp(what, "levels") == 0) {
+                    std::strcmp(what, "levels") == 0 || std::strcmp(what, "loopback") == 0) {
                         AudioDevice *d = deviceArg(ctx, args, at);
                         if (d == nullptr) return Shell::ExitFailure;
                         if (std::strcmp(what, "status") == 0)
@@ -586,6 +636,7 @@ namespace {
                         if (std::strcmp(what, "sound") == 0) return runSound(ctx, *d, args, at);
                         if (std::strcmp(what, "sweep") == 0) return runSweep(ctx, *d, args, at);
                         if (std::strcmp(what, "levels") == 0) return runLevels(ctx, *d, args, at);
+                        if (std::strcmp(what, "loopback") == 0) return runLoopback(ctx, *d, args, at);
                         if (std::strcmp(what, "ctl") == 0) return runCtl(ctx, *d, args, at);
                         if (std::strcmp(what, "regs") == 0)
                                 return at == args.size() ? showRegisters(ctx, *d) : ctx.usage();
@@ -599,7 +650,7 @@ namespace {
 BMDS_SHELL_COMMAND(audio, runAudio,
                    "[status|start [RATE]|stop|tone FREQ [SECONDS] [left|right|both] [dBFS]|ctl [NAME [VALUE]]|"
                    "regs|reg REG [VALUE]|sound bell|click|error|notify|sweep [RATE] [FORMAT] [SECONDS]|"
-                   "levels [MS] [FREQ]] "
+                   "levels [MS] [FREQ]|loopback [COUNT]] "
                    "(each may name a device first: dsp0)",
                    "Audio devices: status, start and stop, test tones and sounds, a sweep, the codec's controls and "
                    "registers")

@@ -521,9 +521,10 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
 - [x] 11. Power and battery (`devplan/power.md` steps 1-5: the battery, `power`, the ABI, the
   tray and Settings, power-off, low battery, idle dimming, the outputs; its step 6, sleep, waits
   for the RTC and IMU, steps 13-14).
-- [~] 12. Audio (`devplan/audio.md` §28): 12a, ES8388 playback, the amplifier, headphones (done;
-  headphones untested); 12b, ES7210 capture: capture streams, the ABI, OSS, `record`, real-time
-  input (done, 2026-11-24); `audio loopback`'s round-trip measurement to come.
+- [x] 12. Audio (`devplan/audio.md` §28): 12a, ES8388 playback, the amplifier, headphones; 12b,
+  ES7210 capture: capture streams, the ABI, OSS, `record`, real-time input, `audio loopback` (0.57
+  ms through the converters). (2026-11-24. Not yet tried, nothing to hand: headphones and the
+  headset mic.)
 - [ ] 13. RTC (RX8130CE) as a clock source and the wake alarm.
 - [ ] 14. IMU (BMI270): orientation, a sensor device for programs, wake on motion.
 - [ ] 15. Tablet support (`devplan/tablet.md`).
