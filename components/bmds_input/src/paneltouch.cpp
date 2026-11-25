@@ -115,10 +115,10 @@ void PanelTouch::run() {
                 }
                 (void)_wake.acquire(wait);
                 while (_wake.tryAcquire().isOk()) {} // one read sees them all
-                bool     down = false;
-                uint16_t x = 0, y = 0;
-                if (read(down, x, y).isError()) continue; // the next edge, or check, reads again
-                finger(down, x, y, nowMs());
+                Point  points[2];
+                size_t count = 0;
+                if (read(points, count).isError()) continue; // the next edge, or check, reads again
+                finger(points, count, nowMs());
         }
 }
 
@@ -147,31 +147,29 @@ Error PanelTouch::attach() {
         return Error::Ok;
 }
 
-// The first valid point of its report, on the desktop (@p down false: no finger).
-Error PanelTouch::read(bool &down, uint16_t &x, uint16_t &y) {
-        down = false;
+// The first two valid points of its report, on the desktop (@p count 0: no finger).
+Error PanelTouch::read(Point (&points)[2], size_t &count) {
+        count = 0;
         const uint8_t sreg[] = {uint8_t(RegStatus >> 8), uint8_t(RegStatus)};
         uint8_t       status = 0;
         Error         err = _device->writeRead(ByteSpan(sreg, 2), WritableByteSpan(&status, 1), BusTimeoutMs);
         if (err.isError() || (status & StatusWithPoints) == 0) return err;
         const uint8_t preg[] = {uint8_t(RegPoints >> 8), uint8_t(RegPoints)};
-        uint8_t       count = 0;
-        err = _device->writeRead(ByteSpan(preg, 2), WritableByteSpan(&count, 1), BusTimeoutMs);
+        uint8_t       n = 0;
+        err = _device->writeRead(ByteSpan(preg, 2), WritableByteSpan(&n, 1), BusTimeoutMs);
         if (err.isError()) return err;
-        if (count > MaxPoints) count = MaxPoints;
-        if (count == 0) return Error::Ok;
+        if (n > MaxPoints) n = MaxPoints;
+        if (n == 0) return Error::Ok;
         uint8_t       reports[MaxPoints * PointBytes];
         const uint8_t rreg[] = {uint8_t(RegReports >> 8), uint8_t(RegReports)};
-        err = _device->writeRead(ByteSpan(rreg, 2), WritableByteSpan(reports, size_t(count) * PointBytes),
-                                 BusTimeoutMs);
+        err = _device->writeRead(ByteSpan(rreg, 2), WritableByteSpan(reports, size_t(n) * PointBytes), BusTimeoutMs);
         if (err.isError()) return err;
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; i < n && count < 2; ++i) {
                 const uint8_t *p = reports + i * PointBytes;
                 if ((p[0] & 0x80) == 0) continue;
                 const uint32_t px = uint32_t(p[0] & 0x3f) << 8 | p[1];
                 const uint32_t py = uint32_t(p[2]) << 8 | p[3];
-                down = toDesktop(px, py, x, y);
-                return Error::Ok;
+                if (toDesktop(px, py, points[count].x, points[count].y)) ++count;
         }
         return Error::Ok;
 }
@@ -212,41 +210,92 @@ bool PanelTouch::toDesktop(uint32_t px, uint32_t py, uint16_t &x, uint16_t &y) c
         return true;
 }
 
-// The finger @p down at (@p x, @p y), or lifted, as the pointer's tap, drag or long press.
-void PanelTouch::finger(bool down, uint16_t x, uint16_t y, uint32_t now) {
+// The fingers as the pointer (devplan/tablet.md §2): a tap clicks; a drag is a finger's drag
+// (what is under it may scroll); held still, it is the right button if it lifts, a selection
+// (the left button's drag) if it moves; two fingers tapped are the right button, moved they
+// scroll what is under them.
+void PanelTouch::finger(const Point (&points)[2], size_t count, uint32_t now) {
         const int slop = UiScale::px(SlopLogical);
-        if (!down) {
-                if (_gesture == Gesture::Down) { // a tap: a click where it went down
-                        send(_downX, _downY, PointerEvent::Left);
-                        send(_downX, _downY, 0);
-                } else if (_gesture == Gesture::Dragging) {
-                        send(_lastX, _lastY, 0);
+        auto      far = [&](int x0, int y0, int x1, int y1) {
+                const int dx = x1 - x0, dy = y1 - y0;
+                return dx * dx + dy * dy > slop * slop;
+        };
+        if (count == 0) {
+                switch (_gesture) {
+                        case Gesture::Down: // a tap: a click where it went down
+                                send(_downX, _downY, PointerEvent::Left);
+                                send(_downX, _downY, 0);
+                                break;
+                        case Gesture::Held: // held and lifted: the right button there
+                                send(_downX, _downY, PointerEvent::Right);
+                                send(_downX, _downY, 0);
+                                break;
+                        case Gesture::Dragging:
+                        case Gesture::Selecting: send(_lastX, _lastY, 0); break;
+                        case Gesture::Two: // two tapped: the right button between them
+                                if (now - _downMs < LongPressMs) {
+                                        send(_lastX, _lastY, PointerEvent::Right);
+                                        send(_lastX, _lastY, 0);
+                                }
+                                break;
+                        default: break;
                 }
                 _gesture = Gesture::None;
                 return;
         }
-        if (_gesture == Gesture::None) {
-                _gesture = Gesture::Down;
-                _downX = _lastX = x;
-                _downY = _lastY = y;
-                _downMs = now;
-                send(x, y, 0); // the pointer there: what it is over shows it
-                return;
-        }
-        if (_gesture == Gesture::Held) return;
-        if (_gesture == Gesture::Down) {
-                const int ddx = int(x) - int(_downX), ddy = int(y) - int(_downY);
-                if (ddx * ddx + ddy * ddy > slop * slop) {
-                        send(_downX, _downY, PointerEvent::Left); // pressed where it went down
-                        _gesture = Gesture::Dragging;
-                } else if (now - _downMs >= LongPressMs) {
-                        send(_downX, _downY, PointerEvent::Right);
-                        send(_downX, _downY, 0);
-                        _gesture = Gesture::Held;
-                        return;
-                } else {
-                        return; // still: a tap or a long press yet
+        if (count >= 2) {
+                const uint16_t mx = uint16_t((points[0].x + points[1].x) / 2);
+                const uint16_t my = uint16_t((points[0].y + points[1].y) / 2);
+                switch (_gesture) {
+                        case Gesture::None:
+                        case Gesture::Down:
+                        case Gesture::Held: // a second finger: a two-finger gesture, nothing sent yet
+                                _gesture = Gesture::Two;
+                                _downX = _lastX = mx;
+                                _downY = _lastY = my;
+                                _downMs = now;
+                                return;
+                        case Gesture::Two:
+                                if (!far(_downX, _downY, mx, my)) return;
+                                _gesture = Gesture::TwoScrolling;
+                                [[fallthrough]];
+                        case Gesture::TwoScrolling:
+                                send(mx, my, 0, false, int(mx) - int(_lastX), int(my) - int(_lastY));
+                                _lastX = mx;
+                                _lastY = my;
+                                return;
+                        default: break; // a drag or a selection goes on with the first finger
                 }
+        }
+        const uint16_t x = points[0].x, y = points[0].y;
+        switch (_gesture) {
+                case Gesture::None:
+                        _gesture = Gesture::Down;
+                        _downX = _lastX = x;
+                        _downY = _lastY = y;
+                        _downMs = now;
+                        send(x, y, 0); // the pointer there: what it is over shows it
+                        return;
+                case Gesture::Down:
+                        if (far(_downX, _downY, x, y)) {
+                                send(_downX, _downY, PointerEvent::Left,
+                                     true); // a finger's drag, from where it went down
+                                _gesture = Gesture::Dragging;
+                                break;
+                        }
+                        if (now - _downMs >= LongPressMs) _gesture = Gesture::Held;
+                        return;
+                case Gesture::Held:
+                        if (!far(_downX, _downY, x, y)) return;
+                        send(_downX, _downY, PointerEvent::Left); // a selection, from where it was held
+                        _gesture = Gesture::Selecting;
+                        break;
+                case Gesture::Dragging:
+                case Gesture::Selecting: break;
+                default:
+                        // One of two lifted: the gesture is over until both are.
+                        _gesture = Gesture::TwoDone;
+                        return;
         }
         _lastX = x;
         _lastY = y;
@@ -254,10 +303,13 @@ void PanelTouch::finger(bool down, uint16_t x, uint16_t y, uint32_t now) {
         return;
 }
 
-void PanelTouch::send(uint16_t x, uint16_t y, uint8_t buttons) {
+void PanelTouch::send(uint16_t x, uint16_t y, uint8_t buttons, bool touchDrag, int scrollX, int scrollY) {
         PointerEvent e;
         e.absolute = true;
         e.touch = true;
+        e.touchDrag = touchDrag;
+        e.scrollX = static_cast<int16_t>(scrollX);
+        e.scrollY = static_cast<int16_t>(scrollY);
         e.x = x;
         e.y = y;
         e.buttons = buttons;

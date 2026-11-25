@@ -569,7 +569,7 @@ void WindowManager::pointer(const PointerEvent &event) {
                 PointerEvent    *last =
                         _pointerCount > 0 ? &_pointers[(_pointerHead + _pointerCount - 1) % PointerQueue] : nullptr;
                 if (last != nullptr && last->buttons == event.buttons && last->absolute == event.absolute &&
-                    last->touch == event.touch) {
+                    last->touch == event.touch && last->touchDrag == event.touchDrag) {
                         // Motion alone: merged, so a fast mouse costs one event a round (a position
                         // replaces the one before it).
                         last->dx = static_cast<int16_t>(last->dx + event.dx);
@@ -577,6 +577,8 @@ void WindowManager::pointer(const PointerEvent &event) {
                         last->x = event.x;
                         last->y = event.y;
                         last->wheel = static_cast<int8_t>(last->wheel + event.wheel);
+                        last->scrollX = static_cast<int16_t>(last->scrollX + event.scrollX);
+                        last->scrollY = static_cast<int16_t>(last->scrollY + event.scrollY);
                 } else if (_pointerCount < PointerQueue) {
                         _pointers[(_pointerHead + _pointerCount) % PointerQueue] = event;
                         ++_pointerCount;
@@ -601,6 +603,9 @@ void WindowManager::applyPointer() {
                         --_pointerCount;
                 }
                 const uint8_t captured = _fullScreenId != 0 ? _fullScreenId : lockedId();
+                // A finger's or a mouse's: the windows told (mouseTo()).
+                _eventTouch = event.touch;
+                _eventTouchDrag = event.touchDrag;
                 if (event.absolute) {
                         // A position (an injected tablet's): the motion to it from the pointer, or,
                         // captured (pointer lock, a full screen: the pointer doesn't move), from the
@@ -738,6 +743,21 @@ void WindowManager::applyPointer() {
                 if (_mouseId != 0 && _buttons == 0) {
                         _mouseId = 0;
                         hoverAt(nx, ny);
+                }
+                if (event.scrollX != 0 || event.scrollY != 0) {
+                        // Two fingers: pixels to the window under them, or wheel notches (a notch a
+                        // scroll step: 40 logical pixels, the content following the fingers).
+                        const uint8_t id = windowAt(nx, ny);
+                        const Window *w = id != 0 ? &_windows[id - 1] : nullptr;
+                        if (w != nullptr && w->scroll != nullptr) {
+                                w->scroll(w->arg, event.scrollX, event.scrollY);
+                        } else if (w != nullptr && w->wheel != nullptr) {
+                                const int notch = UiScale::px(40);
+                                _scrollRest += event.scrollY;
+                                const int notches = _scrollRest / notch;
+                                _scrollRest -= notches * notch;
+                                if (notches != 0) w->wheel(w->arg, notches); // fingers down: content down, wheel up
+                        }
                 }
                 if (event.wheel != 0) {
                         // To the window under the pointer, focused or not; over its title bar, it rolls
@@ -2314,6 +2334,7 @@ Result<uint8_t> WindowManager::openLocked(const WindowConfig &config) {
         w.pointer = config.pointer;
         w.hideWhileTyping = config.hidePointerWhileTyping;
         w.wheel = config.wheel;
+        w.scroll = config.scroll;
         w.client = config.client <= _clients.size() ? config.client : 0;
         w.dump = config.dump;
         w.reference = config.reference;
@@ -2657,6 +2678,8 @@ void WindowManager::mouseTo(uint8_t id, MouseEvent::Type type, uint16_t x, uint1
         event.modifiers = _modifiers;
         event.dx = dx;
         event.dy = dy;
+        event.touch = _eventTouch;
+        event.touchDrag = _eventTouchDrag && type == MouseEvent::Type::Press;
         w.mouse(w.arg, event);
         return;
 }

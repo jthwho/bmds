@@ -322,6 +322,18 @@ void ScrollArea::barChanged(void *arg, ScrollBar &, uint32_t) {
         return;
 }
 
+// devplan/tablet.md §2: a finger drags the content (it has more than shows).
+bool ScrollArea::canTouchScroll() const {
+        const Rect v = viewport();
+        return _contentHeight > v.height || _contentWidth > v.width;
+}
+
+bool ScrollArea::touchScroll(int dx, int dy) {
+        const uint32_t x = _scrollX, y = _scrollY;
+        scrollTo(int64_t(_scrollX) - dx, int64_t(_scrollY) - dy);
+        return _scrollX != x || _scrollY != y;
+}
+
 bool ScrollArea::wheelTurned(int notches) {
         // Up is positive: the content moves down, so the offset goes back.
         if (_vertical != nullptr && _vertical->isVisible()) {

@@ -74,3 +74,26 @@ The questions as they were asked:
    selects (scroll with two fingers or the bar).
 4. **Input method interface.** A new GUI class for it (`InputMethod`: focus events and injection,
    a non-activating window; appended, an extension name), or extend `ScreenShare` and `Window`.
+
+## 4. Built
+
+### Phase 1: touch inside the system (2026-11-25)
+
+- **PanelTouch** reads the first two contacts and decides the gesture: a tap clicks; a drag past
+  8 logical pixels is *a finger's drag* (its press marked `PointerEvent::touchDrag`); held still
+  500 ms, then lifted: the right button; held, then moved: the left button's drag (a selection);
+  two fingers tapped (within 500 ms): the right button at their midpoint; two fingers moved: pixel
+  scrolls (`PointerEvent::scrollX`/`scrollY`, the content following them). A finger that comes
+  or goes mid-gesture ends it until every finger lifts. The right button now comes at the lift,
+  not while still holding (a held finger may yet select).
+- **The window manager** tells windows a press's `touch` and `touchDrag` (`MouseEvent`), and
+  gives two fingers' pixels to a window's new `scroll` callback, or to its wheel (a notch every 40
+  logical pixels) where it has none: programs' surfaces and canvases see wheel notches.
+- **The toolkit:** `Widget::canTouchScroll()`/`touchScroll()`; `ScrollArea` (so `ScrollView`,
+  `TextEdit`, `ItemView`, `FormLayout`, `ChatView`) scrolls by pixels when it has more than shows.
+  A finger's drag over one drags its content (the press isn't the widget's); let go while still
+  moving (within 100 ms, faster than 0.3 px/ms) it coasts on a 16 ms timer, slowing by 5 % a step
+  (about half in 200 ms), until it stops or meets an end; a touch stops it. Two fingers scroll
+  what scrolls under them, else turn the wheel.
+- Checked by the user on the Tab5 ("seems ok for now"). The terminal (not a `ScrollArea`) scrolls
+  with two fingers only. No ABI.

@@ -53,12 +53,21 @@ class PanelTouch {
                 PanelTouch &operator=(const PanelTouch &) = delete;
 
         private:
-                // The finger's state.
+                // The fingers' state (devplan/tablet.md §2).
                 enum class Gesture : uint8_t {
-                        None,     // no finger
-                        Down,     // down, not yet a drag or a long press
-                        Dragging, // moved: the left button held
-                        Held,     // a long press: the right button clicked; nothing until it lifts
+                        None,         // no finger
+                        Down,         // one down, not yet a drag or a long press
+                        Dragging,     // moved: a finger's drag (it may scroll what is under it)
+                        Held,         // held still: the right button if it lifts, a selection if it moves
+                        Selecting,    // held, then moved: the left button's drag (selects)
+                        Two,          // two down, still: the right button if they lift soon
+                        TwoScrolling, // two moved: scrolling what is under them
+                        TwoDone,      // a two-finger gesture over: nothing until every finger lifts
+                };
+
+                // A finger on the desktop.
+                struct Point {
+                                uint16_t x = 0, y = 0;
                 };
 
                 static void entry(void *arg);
@@ -66,9 +75,10 @@ class PanelTouch {
 
                 void  run();
                 Error attach();
-                Error read(bool &down, uint16_t &x, uint16_t &y); // the first finger, on the desktop
-                void  finger(bool down, uint16_t x, uint16_t y, uint32_t nowMs);
-                void  send(uint16_t x, uint16_t y, uint8_t buttons);
+                Error read(Point (&points)[2], size_t &count); // the first two fingers, on the desktop
+                void  finger(const Point (&points)[2], size_t count, uint32_t nowMs);
+                void  send(uint16_t x, uint16_t y, uint8_t buttons, bool touchDrag = false, int scrollX = 0,
+                           int scrollY = 0);
                 bool  toDesktop(uint32_t px, uint32_t py, uint16_t &x, uint16_t &y) const;
 
                 Task       _task;
@@ -81,7 +91,7 @@ class PanelTouch {
                 uint16_t   _downX = 0; // where the finger went down (the desktop's)
                 uint16_t   _downY = 0;
                 uint32_t   _downMs = 0;
-                uint16_t   _lastX = 0; // where it was last seen (the desktop's)
+                uint16_t   _lastX = 0; // where it was last seen (the desktop's; two: their midpoint)
                 uint16_t   _lastY = 0;
 };
 

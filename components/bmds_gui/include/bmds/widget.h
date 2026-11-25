@@ -440,6 +440,22 @@ class Widget {
                 virtual void mouseLeft() {}
 
                 /**
+                 * @brief Returns true if a finger's drag over it should scroll it (devplan/tablet.md
+                 *        §2): it scrolls, and has somewhere to go. The default: no.
+                 */
+                virtual bool canTouchScroll() const { return false; }
+
+                /**
+                 * @brief Scrolls by a finger's (or two's) motion, the content following it:
+                 *        @p dx right, @p dy down. @return True if it moved (false: at its end).
+                 */
+                virtual bool touchScroll(int dx, int dy) {
+                        (void)dx;
+                        (void)dy;
+                        return false;
+                }
+
+                /**
                  * @brief The wheel turned @p notches (up: positive) with the pointer
                  *        over it; offered to its parents if it returns false.
                  * @return True if used.

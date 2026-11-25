@@ -175,6 +175,13 @@ class WindowManager {
                 using Wheel = void (*)(void *arg, int notches);
 
                 /**
+                 * @brief Pixels to scroll, as two fingers moved (devplan/tablet.md §2; the content
+                 *        follows them: positive right and down). A window without it is given wheel
+                 *        notches for them.
+                 */
+                using Scroll = void (*)(void *arg, int dx, int dy);
+
+                /**
                  * @brief A window's icon (`bmds::Icon`: 0xAARRGGBB), kept by the
                  *        window's owner while it is set. 16 × 16 is drawn (the title
                  *        bar, Alt+Tab's list); a panel copies it (`copyIcon()`).
@@ -225,6 +232,8 @@ class WindowManager {
                                 uint8_t modifiers = 0; ///< `KeyEvent::Modifier` bits down with it.
                                 int16_t dx = 0; ///< `Motion`: the mouse's, in screen pixels (held or at an edge too).
                                 int16_t dy = 0;
+                                bool    touch = false;     ///< A finger's (a touch screen's), not a mouse's.
+                                bool    touchDrag = false; ///< `Press`: a finger's drag starts (it may scroll instead).
                 };
 
                 /**
@@ -404,6 +413,7 @@ class WindowManager {
                                 Pointer     pointer = Pointer::Arrow;       ///< The shape over the client area.
                                 bool        hidePointerWhileTyping = false; ///< Until the mouse moves again.
                                 Wheel       wheel = nullptr;                ///< May be null: the wheel ignored over it.
+                                Scroll      scroll = nullptr; ///< May be null: two fingers' scrolling as wheel notches.
                                 uint8_t     client = 0;     ///< Its application's connection (`connect()`); 0: none.
                                 const char *kind = nullptr; ///< What it is, for `win list` (copied, `MaxKind` bytes).
                                 Dump        dump = nullptr; ///< May be null.
@@ -1062,6 +1072,7 @@ class WindowManager {
                                 const Icon *icon = nullptr;      // the owner's
                                 const Icon *largeIcon = nullptr; // the owner's
                                 Wheel       wheel = nullptr;
+                                Scroll           scroll = nullptr;
                                 uint8_t     client = 0;
                                 char        kind[MaxKind + 1] = {};
                                 Dump        dump = nullptr;
@@ -1272,6 +1283,9 @@ class WindowManager {
                 Mutex         _lock;
                 Display      *_display = nullptr;
                 bool _swallowPointer = false; // pointerEntry()'s: what woke the output, until its buttons are up
+                bool          _eventTouch = false;     // applyPointer()'s event: a finger's
+                bool          _eventTouchDrag = false; // and a finger's drag starting
+                int           _scrollRest = 0;         // two fingers' pixels not yet a wheel notch
                 Surface      *_surface = nullptr;
                 WindowStack   _stack{0, 0};
                 List<Window>  _windows; // by number - 1, grown as numbers are used

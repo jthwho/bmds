@@ -339,6 +339,11 @@ class GuiWindow : public Widget {
                 void        key(const KeyEvent &event);
                 static void resizedEntry(void *arg, uint16_t width, uint16_t height);
                 static void wheelEntry(void *arg, int notches);
+                static void scrollEntry(void *arg, int dx, int dy);
+                static void flickEntry(void *arg);
+                void        scroll(int dx, int dy);
+                void        flickTick();
+                void        stopFlick();
                 static void mouseEntry(void *arg, const WindowManager::MouseEvent &event);
                 static void dropEntry(void *arg, const WindowManager::DropEvent &event);
                 static void dragEndedEntry(void *arg, uint32_t drag, DropAction done);
@@ -367,6 +372,12 @@ class GuiWindow : public Widget {
                 Widget              *_focus = nullptr;
                 Widget              *_grab = nullptr;  // pressed: has the mouse until the release
                 Widget              *_hover = nullptr; // under the pointer
+                Widget                *_flick = nullptr; // a finger drags it (or it coasts after)
+                int                    _flickTimer = -1;
+                float                  _flickVx = 0, _flickVy = 0; // pixels a ms, the finger's
+                float                  _flickRestX = 0, _flickRestY = 0;
+                uint64_t               _flickUs = 0;          // the last motion's
+                int                    _scrollRest = 0;       // two fingers' pixels not yet a wheel notch
                 Widget                *_dropWidget = nullptr; // a drag over it: the widget that answered
                 uint32_t               _dragId = 0;           // this window's drag under way
                 GuiDrag::Ended         _dragEnded = nullptr;  // and whom to tell its end

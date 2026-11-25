@@ -157,6 +157,8 @@ class ScrollArea : public Widget {
                 int windowY(uint32_t contentY) const { return int(viewport().y) + int(contentY) - int(_scrollY); }
 
                 bool wheelTurned(int notches) override;
+                bool canTouchScroll() const override;
+                bool touchScroll(int dx, int dy) override;
                 void paint(Painter &painter) override;
 
         protected:

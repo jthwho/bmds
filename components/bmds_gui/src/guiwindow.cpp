@@ -12,6 +12,8 @@
 #include <cstring>
 #include <bmds/guiapplication.h>
 #include <bmds/guiwindow.h>
+#include <bmds/uiscale.h>
+#include <bmds/system.h>
 #include <bmds/menubar.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -67,6 +69,7 @@ Error GuiWindow::show(const Rect &rect) {
         c.pad = padEntry;
         c.resized = resizedEntry;
         c.wheel = wheelEntry;
+        c.scroll = scrollEntry;
         c.mouse = mouseEntry;
         c.drop = dropEntry;
         c.arg = this;
@@ -143,6 +146,7 @@ void GuiWindow::close() {
                 (void)_app.windowManager().close(id);
         }
         _screen = Rect();
+        stopFlick();
         _grab = _hover = nullptr;
         _active = false;
         _dirty.clear();
@@ -370,6 +374,12 @@ void GuiWindow::forget(Widget *widget) {
                         }
                 }
         }
+        if (_flick != nullptr)
+                for (Widget *p = _flick; p != nullptr; p = p->parent())
+                        if (p == widget) {
+                                stopFlick();
+                                break;
+                        }
         for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget}) {
                 for (Widget *p = *w; p != nullptr; p = p->parent()) {
                         if (p == widget) {
@@ -484,6 +494,15 @@ void GuiWindow::wheelEntry(void *arg, int notches) {
         return;
 }
 
+void GuiWindow::scrollEntry(void *arg, int dx, int dy) {
+        GuiApplication::Event e;
+        e.type = Type::Scroll;
+        e.x = static_cast<uint16_t>(static_cast<int16_t>(dx));
+        e.y = static_cast<uint16_t>(static_cast<int16_t>(dy));
+        static_cast<GuiWindow *>(arg)->queue(e);
+        return;
+}
+
 void GuiWindow::mouseEntry(void *arg, const WindowManager::MouseEvent &event) {
         GuiApplication::Event e;
         e.type = Type::Mouse;
@@ -591,6 +610,7 @@ void GuiWindow::handle(const GuiApplication::Event &event) {
                 case Type::Key: key(event.key); break;
                 case Type::Pad: padEvent(event.pad); break;
                 case Type::Wheel: wheel(event.wheel); break;
+                case Type::Scroll: scroll(static_cast<int16_t>(event.x), static_cast<int16_t>(event.y)); break;
                 case Type::Drop: dropEvent(event.drop); break;
                 case Type::DragEnded: dragEnded(event.drop.drag, static_cast<DropAction>(event.width)); break;
                 case Type::Activated: {
@@ -680,6 +700,48 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                 auto [client, err] = _app.windowManager().clientRect(id());
                 if (err.isOk()) _screen = client;
         }
+        // devplan/tablet.md §2: a finger's drag over what scrolls drags its content, and it
+        // coasts after; a touch stops the coasting.
+        if (event.type == MType::Press && event.touch) stopFlick();
+        if (event.type == MType::Press && event.touchDrag) {
+                for (Widget *c = widgetAt(event.x, event.y); c != nullptr; c = c->parent())
+                        if (c->isVisible() && c->isEnabled() && c->canTouchScroll()) {
+                                _app.hideToolTip();
+                                _flick = c;
+                                _flickVx = _flickVy = 0;
+                                _flickUs = System::uptimeUs();
+                                return; // the press isn't the widget's
+                        }
+        }
+        if (_flick != nullptr && _flickTimer < 0) {
+                if (event.type == MType::Motion) {
+                        (void)_flick->touchScroll(event.dx, event.dy);
+                        // Its speed, smoothed over the last few moves.
+                        const uint64_t now = System::uptimeUs();
+                        const float    ms = float(now - _flickUs) / 1000.0f;
+                        _flickUs = now;
+                        if (ms > 0.5f) {
+                                _flickVx = 0.5f * _flickVx + 0.5f * float(event.dx) / ms;
+                                _flickVy = 0.5f * _flickVy + 0.5f * float(event.dy) / ms;
+                        }
+                        return;
+                }
+                if (event.type == MType::Release) {
+                        // Still moving (and lifted promptly): it coasts.
+                        const bool recent = System::uptimeUs() - _flickUs < 100'000;
+                        if (recent && _flickVx * _flickVx + _flickVy * _flickVy > 0.09f) {
+                                _flickRestX = _flickRestY = 0;
+                                auto [id, err] = _app.startTimer(16, true, flickEntry, this);
+                                if (err.isOk()) _flickTimer = id;
+                        }
+                        if (_flickTimer < 0) _flick = nullptr;
+                        return;
+                }
+                if (event.type == MType::Leave) {
+                        _flick = nullptr;
+                        return;
+                }
+        }
         switch (event.type) {
                 case MType::Press: {
                         _app.hideToolTip();
@@ -748,6 +810,53 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                         _grab = nullptr;
                         break;
         }
+        return;
+}
+
+void GuiWindow::flickEntry(void *arg) {
+        static_cast<GuiWindow *>(arg)->flickTick();
+        return;
+}
+
+// Coasting: a 16 ms step at the speed it was let go with, slowing (about half in 200 ms) until
+// it stops or reaches the end.
+void GuiWindow::flickTick() {
+        if (_flick == nullptr) {
+                stopFlick();
+                return;
+        }
+        _flickRestX += _flickVx * 16.0f;
+        _flickRestY += _flickVy * 16.0f;
+        const int dx = int(_flickRestX), dy = int(_flickRestY);
+        _flickRestX -= float(dx);
+        _flickRestY -= float(dy);
+        const bool moved = (dx == 0 && dy == 0) || _flick->touchScroll(dx, dy);
+        _flickVx *= 0.95f;
+        _flickVy *= 0.95f;
+        if (!moved || _flickVx * _flickVx + _flickVy * _flickVy < 0.0004f) stopFlick();
+        return;
+}
+
+void GuiWindow::stopFlick() {
+        if (_flickTimer >= 0) _app.stopTimer(_flickTimer);
+        _flickTimer = -1;
+        _flick = nullptr;
+        return;
+}
+
+// Two fingers: pixels to what scrolls under them, else wheel notches (40 logical pixels a notch).
+void GuiWindow::scroll(int dx, int dy) {
+        stopFlick();
+        for (Widget *w = _hover; w != nullptr; w = w->parent())
+                if (w->isVisible() && w->isEnabled() && w->canTouchScroll()) {
+                        (void)w->touchScroll(dx, dy);
+                        return;
+                }
+        const int notch = UiScale::px(40);
+        _scrollRest += dy;
+        const int notches = _scrollRest / notch;
+        _scrollRest -= notches * notch;
+        if (notches != 0) wheel(notches);
         return;
 }
 

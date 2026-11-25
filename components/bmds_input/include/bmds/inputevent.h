@@ -136,6 +136,14 @@ struct PointerEvent {
                 uint16_t x = 0;            ///< The screen's pixel to move to (`absolute`).
                 uint16_t y = 0;
                 bool     touch = false; ///< From a touch screen: the arrow hides until a mouse moves.
+                /**
+                 * @brief With `touch`: this press starts a finger's drag (devplan/tablet.md §2): what
+                 *        is under it may scroll instead of being dragged.
+                 */
+                bool    touchDrag = false;
+                int16_t scrollX =
+                        0; ///< Two fingers moved this far (pixels, right positive): scroll what is under them.
+                int16_t scrollY = 0; ///< Down positive (the content follows the fingers).
 };
 
 /**
