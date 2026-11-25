@@ -398,6 +398,9 @@ namespace {
                         // Placed smaller than asked (the screen's edge): the size it got.
                         auto [placed, cerr] = _wm->clientRect(id);
                         if (cerr.isOk()) resized(this, placed.width, placed.height);
+                        // It takes typing anywhere: an on-screen keyboard is offered for it all
+                        // (devplan/tablet.md §5; cut to the client area, as it is resized).
+                        (void)_wm->setTextField(id, Rect{0, 0, 0xffff, 0xffff});
                         if (_context.launcher == nullptr) err = Error::NotSupported;
                 }
                 if (err.isOk()) {

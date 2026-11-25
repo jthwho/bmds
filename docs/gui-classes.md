@@ -67,6 +67,7 @@ only. What the protocol carries and what the classes mean are in
 | [FontButton](#fontbutton) | Widget | yes |
 | [ChatView](#chatview) | Widget | yes |
 | [ScreenShare](#screenshare) | - | yes |
+| [InputMethod](#inputmethod) | - | yes |
 
 ## Widget
 
@@ -859,3 +860,24 @@ Made by `Create`.
 |---|---|---|
 | `changed` | none | on |
 | `pointerChanged` | none | on |
+
+## InputMethod
+
+Made by `Create`.
+
+| Property | Tag | Access | Values |
+|---|---|---|---|
+| `window` | Id | read, written |  |
+| `keyboards` | Int | read only |  |
+
+| Method | Arguments | Result |
+|---|---|---|
+| `start` | none | none |
+| `stop` | none | none |
+| `commitText` | String | none |
+| `sendKey` | Int, Int | none |
+
+| Event | Values | Sent |
+|---|---|---|
+| `fieldChanged` | Bool, Rect | on |
+| `keyboardsChanged` | Int | on |

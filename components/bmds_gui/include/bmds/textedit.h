@@ -174,6 +174,7 @@ class TextEdit : public ScrollArea {
                 // ---- Widget
 
                 GuiSize                sizeHint() const override;
+                bool                   acceptsText() const override { return !_readOnly; }
                 bool                   keyPressed(const KeyEvent &event) override;
                 void                   mousePressed(const WindowManager::MouseEvent &event) override;
                 void                   mouseMoved(const WindowManager::MouseEvent &event) override;

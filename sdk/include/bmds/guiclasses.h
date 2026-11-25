@@ -1510,6 +1510,37 @@ static inline int bmds_window_get_device_pixels(bmds_gui_t *gui, uint32_t id, bm
 }
 #define BMDS_GUI_WINDOW_SCREEN_CHANGED "screenChanged" /**< Window's event (Rect, Rect). */
 
+/* ---- InputMethod */
+/** @brief A new InputMethod under @p parent (0: none): its id, or 0. */
+static inline uint32_t bmds_input_method_new(bmds_gui_t *gui, uint32_t parent) {
+        return bmds_gui_new(gui, "InputMethod", parent);
+}
+static inline int bmds_input_method_start(bmds_gui_t *gui, uint32_t id) {
+        return bmds_gui_call_named(gui, id, "start", NULL, 0, NULL);
+}
+static inline int bmds_input_method_stop(bmds_gui_t *gui, uint32_t id) {
+        return bmds_gui_call_named(gui, id, "stop", NULL, 0, NULL);
+}
+static inline int bmds_input_method_set_window(bmds_gui_t *gui, uint32_t id, uint32_t value) {
+        return bmds_gui_set_named(gui, id, "window", bmds_gui_id(value));
+}
+static inline int bmds_input_method_get_window(bmds_gui_t *gui, uint32_t id, bmds_gui_value_t *out) {
+        return bmds_gui_get_named(gui, id, "window", out);
+}
+static inline int bmds_input_method_get_keyboards(bmds_gui_t *gui, uint32_t id, bmds_gui_value_t *out) {
+        return bmds_gui_get_named(gui, id, "keyboards", out);
+}
+static inline int bmds_input_method_commit_text(bmds_gui_t *gui, uint32_t id, const char *a0) {
+        const bmds_gui_value_t args[] = {bmds_gui_string(a0)};
+        return bmds_gui_call_named(gui, id, "commitText", args, 1, NULL);
+}
+static inline int bmds_input_method_send_key(bmds_gui_t *gui, uint32_t id, int32_t a0, int32_t a1) {
+        const bmds_gui_value_t args[] = {bmds_gui_int(a0), bmds_gui_int(a1)};
+        return bmds_gui_call_named(gui, id, "sendKey", args, 2, NULL);
+}
+#define BMDS_GUI_INPUT_METHOD_FIELD_CHANGED "fieldChanged" /**< InputMethod's event (Bool, Rect). */
+#define BMDS_GUI_INPUT_METHOD_KEYBOARDS_CHANGED "keyboardsChanged" /**< InputMethod's event (Int). */
+
 #ifdef __cplusplus
 }
 #endif

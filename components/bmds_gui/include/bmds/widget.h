@@ -498,6 +498,13 @@ class Widget {
                 /** @brief Makes Tab stop on it, or not (`devplan/gui.md` §4r; buttons and line edits do). */
                 void setFocusable(bool focusable) { _focusable = focusable; }
 
+                /**
+                 * @brief Returns true if it takes typed text while it has the focus: the window
+                 *        manager's input method (an on-screen keyboard) is offered for it
+                 *        (devplan/tablet.md §5). False by default.
+                 */
+                virtual bool acceptsText() const { return false; }
+
                 /** @brief Returns true if it is its window's focus widget. */
                 bool hasFocus() const;
 

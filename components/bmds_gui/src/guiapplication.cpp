@@ -15,7 +15,10 @@
 #include <bmds/log.h>
 #include <bmds/guiclipboard.h>
 #include <bmds/guiwindow.h>
+#include <bmds/input.h>
 #include <bmds/interrupt.h>
+#include <bmds/keyboarddecoder.h>
+#include <bmds/utf8.h>
 #include <bmds/memory.h>
 #include <bmds/staticobject.h>
 #include <bmds/stats.h>
@@ -77,6 +80,7 @@ GuiApplication::~GuiApplication() {
                 _clipboard->~GuiClipboard();
                 Memory::free(_clipboard);
         }
+        clearInputMethod();
         if (_wm != nullptr && !_gone.load(std::memory_order_acquire)) _wm->disconnect(_client);
         // After the connection: no notification can come for them now.
         for (Service *&s : _services) {
@@ -275,6 +279,111 @@ void GuiApplication::servicesDue(void *arg) {
         for (size_t i = 0; i < MaxServiceWatches; ++i) {
                 const Watcher w = self->_serviceWatches[i]; // one may stop itself
                 if (w.fn != nullptr) w.fn(w.arg);
+        }
+        return;
+}
+
+// ---- The input method (devplan/tablet.md §5)
+
+Error GuiApplication::setInputMethod(Callback fn, void *arg) {
+        if (fn == nullptr) return Error::Invalid;
+        if (_wm == nullptr) return Error::InvalidState;
+        if (_imFn != nullptr) return Error::Busy;
+        _imFn = fn;
+        _imArg = arg;
+        _imPending.setCall(imDue, this);
+        const Error err = _wm->setInputMethod(imNotified, this);
+        if (err.isError()) _imFn = nullptr;
+        return err;
+}
+
+void GuiApplication::clearInputMethod() {
+        if (_imFn == nullptr) return;
+        if (_wm != nullptr) _wm->clearInputMethod(this); // no notification after it returns
+        cancel(_imPending);
+        _imFn = nullptr;
+        _imArg = nullptr;
+        return;
+}
+
+WindowManager::TextFocus GuiApplication::textFocus() {
+        SpinLock::Locker lock(_imLock);
+        return _imFocus;
+}
+
+// The window manager's task, its lock held: kept, and told on the loop once for any number.
+void GuiApplication::imNotified(void *arg, const WindowManager::TextFocus &focus) {
+        auto *self = static_cast<GuiApplication *>(arg);
+        {
+                SpinLock::Locker lock(self->_imLock);
+                self->_imFocus = focus;
+        }
+        self->post(self->_imPending);
+        return;
+}
+
+void GuiApplication::imDue(void *arg) {
+        auto *self = static_cast<GuiApplication *>(arg);
+        if (self->_imFn != nullptr) self->_imFn(self->_imArg);
+        return;
+}
+
+namespace {
+
+        // The US map's key and modifiers for @p c (false: none types it).
+        bool keyFor(uint32_t c, uint8_t &usage, uint8_t &modifiers) {
+                if (c == '\n' || c == '\r') {
+                        usage = HidKey::Enter;
+                        modifiers = 0;
+                        return true;
+                }
+                if (c == '\t') {
+                        usage = HidKey::Tab;
+                        modifiers = 0;
+                        return true;
+                }
+                for (uint8_t shift : {uint8_t(0), uint8_t(KeyEvent::LeftShift)})
+                        for (unsigned u = HidKey::A; u < HidKey::CapsLock; ++u) // letters to /
+                                if (Keymap::us(uint8_t(u), shift, 0) == c) {
+                                        usage = uint8_t(u);
+                                        modifiers = shift;
+                                        return true;
+                                }
+                return false;
+        }
+
+} // namespace
+
+void GuiApplication::typeKey(uint8_t usage, uint8_t modifiers) {
+        if (_wm == nullptr) return;
+        KeyEvent e;
+        e.usage = usage;
+        e.modifiers = modifiers;
+        e.locks = Input::locks();
+        e.action = KeyEvent::Action::Press;
+        e.codepoint = Keymap::us(usage, modifiers, 0);
+        _wm->key(e);
+        e.action = KeyEvent::Action::Release;
+        e.codepoint = 0;
+        _wm->key(e);
+        return;
+}
+
+void GuiApplication::typeText(StringView text) {
+        if (_wm == nullptr) return;
+        size_t at = 0;
+        while (at < text.size()) {
+                const uint32_t c = Utf8::decode(text, at);
+                if (c == 0 || c == Utf8::Replacement) continue;
+                KeyEvent e;
+                e.locks = Input::locks();
+                if (!keyFor(c, e.usage, e.modifiers)) e.usage = HidKey::None;
+                e.action = KeyEvent::Action::Press;
+                e.codepoint = c == '\n' || c == '\r' || c == '\t' ? 0 : c;
+                _wm->key(e);
+                e.action = KeyEvent::Action::Release;
+                e.codepoint = 0;
+                _wm->key(e);
         }
         return;
 }
@@ -487,13 +596,19 @@ void GuiApplication::flush() {
         for (size_t i = 0;; ++i) {
                 Region  dirty;
                 uint8_t id = 0;
+                Rect    field;
+                bool    fieldChanged = false;
                 {
                         Mutex::Locker lock(_lock, WaitForever);
                         if (i >= _slots.size()) break;
-                        if (_slots[i].window != nullptr) id = _slots[i].window->takeDirty(dirty);
+                        if (_slots[i].window != nullptr) {
+                                id = _slots[i].window->takeDirty(dirty);
+                                if (id != 0) fieldChanged = _slots[i].window->takeTextField(field);
+                        }
                 }
                 if (id == 0) continue;
                 (void)_wm->invalidate(id, dirty.rects()); // in one round
+                if (fieldChanged) (void)_wm->setTextField(id, field); // the input method's (tablet.md §5)
         }
         return;
 }

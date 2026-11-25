@@ -68,6 +68,15 @@ namespace {
         constinit LocksListener        locksListeners[Input::MaxLocksListeners];
         constinit std::atomic<size_t>  locksListenerCount{0};
 
+        // The keyboards attached (keyboardAttached()), and who is told of them.
+        struct KeyboardsListener {
+                        std::atomic<Input::KeyboardsChanged> fn{nullptr};
+                        void                                *arg = nullptr;
+        };
+        constinit std::atomic<size_t> keyboardCount{0};
+        constinit KeyboardsListener   keyboardsListeners[Input::MaxKeyboardsListeners];
+        constinit std::atomic<size_t> keyboardsListenerCount{0};
+
 } // namespace
 
 Error Input::init() {
@@ -148,6 +157,38 @@ void Input::setLocks(uint8_t locks) {
         for (size_t i = 0; i < n && i < MaxLocksListeners; ++i) {
                 const LocksChanged fn = locksListeners[i].fn.load(std::memory_order_acquire);
                 if (fn != nullptr) fn(locksListeners[i].arg, locks);
+        }
+        return;
+}
+
+size_t Input::keyboards() {
+        return keyboardCount.load(std::memory_order_acquire);
+}
+
+Error Input::addKeyboardsListener(KeyboardsChanged listener, void *arg) {
+        const size_t i = keyboardsListenerCount.fetch_add(1, std::memory_order_acq_rel);
+        if (i >= MaxKeyboardsListeners) {
+                keyboardsListenerCount.fetch_sub(1, std::memory_order_acq_rel);
+                return Error::Full;
+        }
+        keyboardsListeners[i].arg = arg;
+        keyboardsListeners[i].fn.store(listener, std::memory_order_release); // read only once it is set
+        return Error::Ok;
+}
+
+void Input::keyboardAttached(bool attached) {
+        size_t count = 0;
+        if (attached) {
+                count = keyboardCount.fetch_add(1, std::memory_order_acq_rel) + 1;
+        } else {
+                size_t was = keyboardCount.load(std::memory_order_acquire);
+                while (was > 0 && !keyboardCount.compare_exchange_weak(was, was - 1, std::memory_order_acq_rel)) {}
+                count = was > 0 ? was - 1 : 0;
+        }
+        const size_t n = keyboardsListenerCount.load(std::memory_order_acquire);
+        for (size_t i = 0; i < n && i < MaxKeyboardsListeners; ++i) {
+                const KeyboardsChanged fn = keyboardsListeners[i].fn.load(std::memory_order_acquire);
+                if (fn != nullptr) fn(keyboardsListeners[i].arg, count);
         }
         return;
 }

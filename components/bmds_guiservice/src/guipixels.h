@@ -77,6 +77,7 @@ namespace GuiPixels {
                 {"TreeView", "menuRequested", 0b110},
                 {"Shell", "workAreaChanged", 0b1},
                 {"Window", "screenChanged", 0b11},
+                {"InputMethod", "fieldChanged", 0b10},
         };
 
         constexpr bool same(const char *a, const char *b) {

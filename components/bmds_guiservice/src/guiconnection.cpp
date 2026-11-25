@@ -499,7 +499,7 @@ void GuiConnection::hello(GP::Reader &body) {
         w.u32(GP::MaxMessage);
         // The extensions (their first opcode and event code 0: classes and a system call, not
         // requests): the clipboard and the service bus; a local client's canvases take surfaces.
-        w.u32(2u + (_clientEnd != nullptr ? 1u : 0u) + (_shellAllowed ? 1u : 0u));
+        w.u32(2u + (_clientEnd != nullptr ? 2u : 0u) + (_shellAllowed ? 1u : 0u));
         w.string("CLIPBOARD");
         w.string("1");
         w.u32(0);
@@ -516,6 +516,12 @@ void GuiConnection::hello(GP::Reader &body) {
         }
         if (_shellAllowed) { // the programs gui/shell-clients names (devplan/guiprograms.md §12 4c)
                 w.string("SHELL");
+                w.string("1");
+                w.u32(0);
+                w.u32(0);
+        }
+        if (_clientEnd != nullptr) { // an input method (devplan/tablet.md §5)
+                w.string("INPUT-METHOD");
                 w.string("1");
                 w.u32(0);
                 w.u32(0);

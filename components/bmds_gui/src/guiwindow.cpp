@@ -363,6 +363,22 @@ uint8_t GuiWindow::takeDirty(Region &out) {
         return id();
 }
 
+bool GuiWindow::takeTextField(Rect &field) {
+        Rect now;
+        if (isShown() && _focus != nullptr && _focus != this && _focus->isEnabled() && _focus->acceptsText()) {
+                bool shown = true;
+                for (const Widget *w = _focus; w != nullptr && w != this && shown; w = w->parent())
+                        shown = w->isVisible();
+                if (shown) now = _focus->geometry();
+        }
+        if (now.x == _textField.x && now.y == _textField.y && now.width == _textField.width &&
+            now.height == _textField.height)
+                return false;
+        _textField = now;
+        field = now;
+        return true;
+}
+
 void GuiWindow::forget(Widget *widget) {
         _app.forgetToolTip(widget);
         _app.forgetDragSource(widget);
@@ -651,6 +667,7 @@ void GuiWindow::handle(const GuiApplication::Event &event) {
                                 _dropWidget = nullptr;
                                 _active = false;
                                 _dirty.clear();
+                                _textField = Rect(); // the window manager forgot it: told again when shown
                                 closedByManager();
                         }
                         break;

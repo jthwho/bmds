@@ -263,6 +263,15 @@ class GuiWindow : public Widget {
                  */
                 uint8_t takeDirty(Region &out);
 
+                /**
+                 * @brief Puts the focus widget's rectangle (window coordinates) in @p field while
+                 *        it takes text (`Widget::acceptsText()`), else an empty one, if that
+                 *        changed since last taken (the application's, for the window manager's
+                 *        input method: `WindowManager::setTextField()`).
+                 * @return True if it changed.
+                 */
+                bool takeTextField(Rect &field);
+
                 /** @brief Forgets the widget being destroyed (`Widget::destroy()`). */
                 void forget(Widget *widget);
 
@@ -391,6 +400,7 @@ class GuiWindow : public Widget {
                 GuiDrag::Ended         _dragEnded = nullptr;  // and whom to tell its end
                 void                  *_dragEndedArg = nullptr;
                 Region               _dirty;
+                Rect                   _textField; // as last taken (takeTextField())
                 Closed               _closed = nullptr;
                 void                *_closedArg = nullptr;
                 TabOut               _tabOut = nullptr;

@@ -277,6 +277,7 @@ Error M5Tab5Keyboard::attach() {
         if (err.isOk()) err = _device->writeRegister(RegIntConfig, 0x01, BusTimeoutMs);
         if (err.isOk()) err = _device->writeRegister(RegLedMode, 1, BusTimeoutMs);
         if (err.isError()) return err;
+        const bool was = _attached;
         _attached = true;
         _attachedMs = nowMs();
         _ctrl = _alt = _aa = _aaUsed = _oneShot = _sym = false;
@@ -285,10 +286,12 @@ Error M5Tab5Keyboard::attach() {
         _ledsShown = 0xff;
         showLeds();
         bmdsInfo("Keyboard: Tab5 Keyboard attached (firmware %u)", unsigned(version));
+        if (!was) Input::keyboardAttached(true);
         return Error::Ok;
 }
 
 void M5Tab5Keyboard::detach() {
+        if (_attached) Input::keyboardAttached(false);
         _attached = false;
         _decoder.releaseAll(emit, this);
         for (Down &d : _down) d = Down();

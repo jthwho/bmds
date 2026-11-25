@@ -516,6 +516,7 @@ system call), with no opcodes or event codes of its own.
 | `SERVICES` | every connection | the `Services` class: the service bus (§11.2) |
 | `CANVAS-SURFACE` | local connections | a canvas's surface by a system call (§11.3) |
 | `SHELL` | programs `gui/shell-clients` names | the `Shell` class, the desktop and panel levels (§11.4) |
+| `INPUT-METHOD` | local connections | the `InputMethod` class: an on-screen keyboard (§11.5) |
 | `REMOTE-FILES` | reserved | a remote program's file dialog listing its own machine's files: not built |
 
 A client checks for an extension before using it. A class whose extension the connection hasn't
@@ -589,6 +590,29 @@ run, `;` between; empty by default). Remote connections never have it.
   - **Launch feedback:** `programStarting(pid)` shows the starting pointer until the program opens
     a window.
 - **`Window.level`** `desktop` and `panel`, and `reserve` (§10.2), need it too.
+
+### 11.5. `INPUT-METHOD`
+
+An input method (an on-screen keyboard: the system's own is the program `keyboard`), for local
+connections. One runs at a time.
+
+- **`InputMethod`:** `start()` makes the object the system's input method (`BadAccess` while
+  another runs, the on-screen keyboard included); `stop()`, or destroying it, gives that up.
+- **Told:** `fieldChanged(focused, field)` when a text field takes or loses the focus or moves:
+  the focused window's field (an editable line edit, text edit or terminal; a whole terminal),
+  on the screen in logical pixels (§10.2); `keyboardsChanged(count)` when a keyboard is attached
+  or detached (USB keyboards and the Tab5 Keyboard; not a remote one). Both at once on `start()`.
+  `keyboards` reads the count.
+- **Typing:** `commitText(text)` types UTF-8 into the focused window, each character a key's
+  press and release: the US map's key where it has one (so a shortcut works), else the character
+  alone; `\n` is Enter, `\t` Tab. `sendKey(usage, modifiers)` types a key (a HID usage, 1 to 255)
+  with `KeyEvent`'s modifier bits. Before `start()`, `BadAccess`.
+- **Its window:** `window` names the window its keys show in, set before that window is shown
+  (`BadAccess` after): above the panel, never focused (a tap on it leaves the focus in the
+  field), in no window list and not in Alt+Tab.
+- **When to show:** the client's choice. The system's keyboard shows with a field focused and no
+  keyboard attached. The window manager starts the command `wm/input-method` names (default
+  `keyboard`) when a field takes the focus in touch mode with no keyboard attached and none runs.
 
 ## 12. Flow and limits
 

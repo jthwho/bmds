@@ -91,6 +91,30 @@ namespace Input {
         /** @brief Sets the locks (a keyboard's lock key changed them): every listener told. */
         void setLocks(uint8_t locks);
 
+        /**
+         * @brief Returns how many keyboards are attached (devplan/tablet.md §5): USB keyboards
+         *        and the Tab5 Keyboard; not a remote one (`ScreenShare`'s injected keys). @nonblocking
+         */
+        size_t keyboards();
+
+        /**
+         * @brief Told the keyboards attached changed (@p count now): on the driver's task; mustn't
+         *        block for long.
+         */
+        using KeyboardsChanged = void (*)(void *arg, size_t count);
+
+        /** @brief Listeners `addKeyboardsListener()` takes. */
+        inline constexpr size_t MaxKeyboardsListeners = 2;
+
+        /**
+         * @brief Adds a listener for the keyboards attached (the window manager, once).
+         * @return `Ok`, or `Full`.
+         */
+        Error addKeyboardsListener(KeyboardsChanged listener, void *arg);
+
+        /** @brief A keyboard's driver: one was attached (@p attached) or detached. Listeners told. */
+        void keyboardAttached(bool attached);
+
 } // namespace Input
 
 BMDS_NAMESPACE_END

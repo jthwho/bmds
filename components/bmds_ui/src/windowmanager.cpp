@@ -33,6 +33,8 @@
 #include <bmds/vfs.h>
 #include <bmds/windowmanager.h>
 #include <bmds/uiscale.h>
+#include <bmds/sysconf.h>
+#include "desktopmenu.h"
 
 BMDS_NAMESPACE_BEGIN
 
@@ -299,6 +301,10 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         sink.pad = padEntry;
         sink.arg = this;
         Input::setSink(&sink);
+        // Keyboards coming and going: the input method told (devplan/tablet.md §5). Once: a
+        // listener isn't taken back.
+        if (!_keyboardsListening.exchange(true, std::memory_order_acq_rel))
+                (void)Input::addKeyboardsListener(keyboardsEntry, this);
         _requests.fetch_add(1, std::memory_order_acq_rel);
         _wake.release();
         return Error::Ok;
@@ -394,6 +400,7 @@ void WindowManager::run() {
                 void            *dragEndedArg = nullptr;
                 uint32_t         dragEndedDrag = 0;
                 DropAction       dragEndedDone = DropAction::None;
+                bool             launchIm = false;
                 // Touch mode wanted by the last round's pointer (automatic), applied with the lock
                 // free: its listeners lay everything out again, the window manager too.
                 if (const int8_t want = _touchWanted.exchange(-1, std::memory_order_acq_rel); want >= 0)
@@ -426,6 +433,7 @@ void WindowManager::run() {
                                                 if (w.screenChanged != nullptr)
                                                         w.screenChanged(w.arg, _stack.screen(), _workArea);
                                 }
+                                launchIm = textFocusLocked();
                                 if (_listChanged) {
                                         _listChanged = false;
                                         for (const Client &c : _clients)
@@ -457,6 +465,7 @@ void WindowManager::run() {
                 if (programPicked >= 0 && programFn != nullptr) programFn(programArg, size_t(programPicked));
                 if (itemFn != nullptr) itemFn(itemArg);
                 if (dragEnded != nullptr) dragEnded(dragEndedArg, dragEndedDrag, dragEndedDone);
+                if (launchIm) launchInputMethod();
                 _idle.notify();
                 // A round a frame at most: what comes meanwhile is drawn together. Not while another
                 // surface is scanned (a program's full screen): surface 0 counts no frames then.
@@ -474,6 +483,112 @@ void WindowManager::keyEntry(void *arg, const KeyEvent &event) {
 
 void WindowManager::key(const KeyEvent &event) {
         keyTo(0, event);
+        return;
+}
+
+// ---- The input method (devplan/tablet.md §5)
+
+Error WindowManager::setTextField(uint8_t id, const Rect &field) {
+        {
+                Mutex::Locker lock(_lock, WaitForever);
+                if (_surface == nullptr) return Error::InvalidState;
+                if (id == 0 || id > _windows.size() || _stack.rectOf(id).isError()) return Error::NotFound;
+                _windows[id - 1].textField = field;
+        }
+        _requests.fetch_add(1, std::memory_order_acq_rel);
+        _wake.release();
+        return Error::Ok;
+}
+
+Error WindowManager::setInputMethod(TextFocusChanged fn, void *arg) {
+        if (fn == nullptr) return Error::Invalid;
+        {
+                Mutex::Locker lock(_lock, WaitForever);
+                if (_imFn != nullptr) return Error::Busy;
+                _imFn = fn;
+                _imArg = arg;
+                _imTell = true; // told at once, by the next round
+        }
+        _requests.fetch_add(1, std::memory_order_acq_rel);
+        _wake.release();
+        return Error::Ok;
+}
+
+void WindowManager::clearInputMethod(void *arg) {
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_imFn == nullptr || _imArg != arg) return;
+        _imFn = nullptr;
+        _imArg = nullptr;
+        _imTold = TextFocus();
+        _imLaunchUs = 0; // gone: started again when next wanted
+        return;
+}
+
+void WindowManager::keyboardsEntry(void *arg, size_t) {
+        auto *self = static_cast<WindowManager *>(arg);
+        self->_requests.fetch_add(1, std::memory_order_acq_rel);
+        self->_wake.release(); // the next round tells the input method
+        return;
+}
+
+// Each round, with the lock held: the text focus (the focused window's field, on the screen) told
+// to the input method when it changed. With none registered, true when one should be started: a
+// field took the focus, in touch mode, with no keyboard attached (and not started in the last 10 s).
+bool WindowManager::textFocusLocked() {
+        TextFocus     now;
+        const size_t  keyboards = Input::keyboards();
+        const uint8_t id = focusId();
+        now.keyboards = uint8_t(keyboards < 255 ? keyboards : 255);
+        if (id != 0 && !_windows[id - 1].textField.isEmpty()) {
+                auto [z, err] = _stack.layerOf(id);
+                if (err.isOk() && !_stack.isHidden(id)) {
+                        const Rect  client = frame(id, _stack.rectAt(z)).client();
+                        const Rect &f = _windows[id - 1].textField;
+                        const Rect  on =
+                                Rect{uint16_t(client.x + f.x), uint16_t(client.y + f.y), f.width, f.height}.intersected(
+                                        client);
+                        if (!on.isEmpty()) {
+                                now.window = id;
+                                now.field = on;
+                        }
+                }
+        }
+        const bool taken = now.window != 0 && now.window != _textFocus.window;
+        _textFocus = now;
+        if (_imFn != nullptr) {
+                const bool same = now.window == _imTold.window && now.keyboards == _imTold.keyboards &&
+                                  now.field.x == _imTold.field.x && now.field.y == _imTold.field.y &&
+                                  now.field.width == _imTold.field.width && now.field.height == _imTold.field.height;
+                if (same && !_imTell) return false;
+                _imTell = false;
+                _imTold = now;
+                _imFn(_imArg, now);
+                return false;
+        }
+        if (!taken || keyboards != 0 || !UiScale::touch()) return false;
+        const uint64_t us = System::uptimeUs();
+        if (_imLaunchUs != 0 && us - _imLaunchUs < 10'000'000) return false;
+        _imLaunchUs = us;
+        return true;
+}
+
+namespace {
+
+        // wm/input-method: the program started when a text field wants an input method and none
+        // runs (devplan/tablet.md §5).
+        BMDS_SYSCONF(wmInputMethod, "wm/input-method", Config::Type::String, "keyboard",
+                     "The input method started when a text field takes the focus in touch mode with no "
+                     "keyboard attached (an on-screen keyboard); empty: none",
+                     0, 128, nullptr, nullptr)
+
+} // namespace
+
+// Without the lock: the command may start a program.
+void WindowManager::launchInputMethod() {
+        String command;
+        if (SysConf::get(bmdsConf_wmInputMethod.key, command).isError() || command.isEmpty()) return;
+        const Error err = runDesktopCommand(command.view());
+        if (err.isError()) bmdsWarn("WindowManager: %s: %s", command.cStr(), err.desc());
         return;
 }
 

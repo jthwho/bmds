@@ -268,6 +268,31 @@ class GuiApplication {
                 void unwatchServices(Callback fn, void *arg);
 
                 /**
+                 * @brief Makes the application the input method (an on-screen keyboard,
+                 *        devplan/tablet.md §5): @p fn(@p arg) is called on the loop's thread, the
+                 *        lock held, at once and whenever the text focus changes (`textFocus()`).
+                 * @return `Ok`, `Busy` (this application or another is one), or the window
+                 *         manager's error.
+                 */
+                Error setInputMethod(Callback fn, void *arg);
+
+                /** @brief Stops being the input method (`setInputMethod()`), if it is. */
+                void clearInputMethod();
+
+                /** @brief Returns the text focus as the input method was last told it. */
+                WindowManager::TextFocus textFocus();
+
+                /**
+                 * @brief Types @p text (UTF-8) into the focused window as a keyboard would: each
+                 *        character a key's press and release, the US map's key where it has one
+                 *        (`\n` is Enter, `\t` Tab), else the character alone. @nonblocking
+                 */
+                void typeText(StringView text);
+
+                /** @brief Types key @p usage (`HidKey`) with @p modifiers: a press and a release. @nonblocking */
+                void typeKey(uint8_t usage, uint8_t modifiers);
+
+                /**
                  * @brief Returns the application's clipboard (`devplan/clipboard.md`
                  *        C13), made the first time; null without the memory. Its copies
                  *        on request are kept when `exec()` returns.
@@ -450,6 +475,14 @@ class GuiApplication {
                 Watcher           _serviceWatches[MaxServiceWatches];
                 bool              _watchingServices = false; // told by the window manager
                 std::atomic<bool> _servicesPosted{false};
+                // The input method (setInputMethod()): whom to tell, what the window manager said.
+                Callback                 _imFn = nullptr;
+                void                    *_imArg = nullptr;
+                SpinLock                 _imLock; // _imFocus: written on the window manager's task
+                WindowManager::TextFocus _imFocus;
+                Pending                  _imPending; // told once for any number of changes
+                static void              imNotified(void *arg, const WindowManager::TextFocus &focus);
+                static void              imDue(void *arg);
                 // The tray icons (TrayIcon's, its file): their service for the tray's replies.
                 friend class TrayIcon;
                 TrayIcon         *_trayIcons[MaxTrayIcons] = {};

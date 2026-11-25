@@ -421,3 +421,14 @@ property Window.devicePixels Bool RW
 
 # 2026-11-25 (devplan/tablet.md §2, phase 3): the screen turned, told to every window.
 event Window.screenChanged(Rect, Rect) on
+
+# 2026-11-25 (devplan/tablet.md §5, phase 4): INPUT-METHOD, an on-screen keyboard's
+class InputMethod : None Concrete
+method InputMethod.start() -> None
+method InputMethod.stop() -> None
+property InputMethod.window Id RW
+property InputMethod.keyboards Int RO
+method InputMethod.commitText(String) -> None
+method InputMethod.sendKey(Int, Int) -> None
+event InputMethod.fieldChanged(Bool, Rect) on
+event InputMethod.keyboardsChanged(Int) on

@@ -122,6 +122,7 @@ class TerminalWidget : public Widget {
 
                 GuiSize                sizeHint() const override;
                 void                   paint(Painter &painter) override;
+                bool                   acceptsText() const override { return true; }
                 bool                   keyPressed(const KeyEvent &event) override;
                 void                   mousePressed(const WindowManager::MouseEvent &event) override;
                 void                   mouseMoved(const WindowManager::MouseEvent &event) override;

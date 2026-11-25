@@ -532,8 +532,8 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   (2026-11-24: shaken while off, the board came on); 14b, `/dev/imu0` for programs: a timestamped
   stream in SI units from the FIFO, `imu_config`/`imu_status` (slots 151-152), 2026-11-25.
 - [~] 15. Tablet support (`devplan/tablet.md`: planned 2026-11-25, the user's decisions in its
-  §3; phases 1-3 (touch inside the system, touch mode, rotation at run time) done 2026-11-25; 4-7 to
-  build).
+  §3; phases 1-4 (touch inside the system, touch mode, rotation at run time, the on-screen
+  keyboard) done 2026-11-25; 5-7 to build).
 - [ ] 16. Later: the SC2356 camera, RS-485 as an `io` port, the Tab5X.
 - [ ] 17. After the panel and keyboard work: measure, then maybe draw into the turned buffer
   directly (§3.5, "Later").

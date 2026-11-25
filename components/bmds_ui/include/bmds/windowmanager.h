@@ -948,6 +948,39 @@ class WindowManager {
                 /** @brief Queues a key for window @p id rather than the focused one (`win type`). */
                 void keyTo(uint8_t id, const KeyEvent &event);
 
+                /** @brief The text focus, as the input method is told it (devplan/tablet.md §5). */
+                struct TextFocus {
+                                uint8_t window = 0;    ///< The focused window, its field taking text; 0: none.
+                                Rect    field;         ///< That field on the screen (empty: none).
+                                uint8_t keyboards = 0; ///< Keyboards attached (`Input::keyboards()`).
+                };
+
+                /**
+                 * @brief Told the text focus changed (a field took or lost it, moved, or a keyboard
+                 *        came or went): on the window manager's task with its lock held; mustn't
+                 *        block or call it (queue the work).
+                 */
+                using TextFocusChanged = void (*)(void *arg, const TextFocus &focus);
+
+                /**
+                 * @brief Window @p id's field that takes text now (client coordinates; empty:
+                 *        none): its toolkit's, as its focus widget changes (`GuiWindow`).
+                 * @return `Ok`, or `NotFound`.
+                 * @nonblocking
+                 */
+                Error setTextField(uint8_t id, const Rect &field);
+
+                /**
+                 * @brief Registers the input method (an on-screen keyboard): told the text focus
+                 *        at once and whenever it changes. It types into the focused window with
+                 *        `key()`. One at a time.
+                 * @return `Ok`, or `Busy` (another is registered).
+                 */
+                Error setInputMethod(TextFocusChanged fn, void *arg);
+
+                /** @brief Unregisters the input method registered with @p arg (none else). */
+                void clearInputMethod(void *arg);
+
                 /** @brief Writes window @p id's contents as text. @return `Ok`, `NotFound`, or `NotSupported`. */
                 Error dump(uint8_t id, Stream &out);
 
@@ -1005,6 +1038,9 @@ class WindowManager {
                 void        applyTurn();              // its wanted turn, from run() (lock free)
                 Error       turnLocked(uint8_t turn); // a Surface::Turn
                 void        screenChangedLocked();    // a turn's new screen: the windows fitted
+                bool        textFocusLocked();        // the input method told; true: start one
+                static void launchInputMethod();
+                static void keyboardsEntry(void *arg, size_t count);
 
                 /**
                  * @brief Shows window @p id's outline with its top-left corner at
@@ -1110,6 +1146,7 @@ class WindowManager {
                                 CloseRequest     closeRequested = nullptr;
                                 uint16_t         minWidth = 0; // the client area's, a resize by hand's floor
                                 uint16_t         minHeight = 0;
+                                Rect             textField; // setTextField(): client coordinates
                 };
 
                 struct Client {
@@ -1309,6 +1346,15 @@ class WindowManager {
                 std::atomic<bool>   _turnAsked{false}; // the display's turn handler: run() applies it
                 bool                _turnHeld = false; // holdLandscape()
                 std::atomic<int8_t> _touchWanted{-1};  // applyPointer()'s touch mode for run() (-1: none)
+                // The input method (devplan/tablet.md §5): who is told, what it was told, and
+                // the text focus as last worked out (to start `wm/input-method` once wanted).
+                TextFocusChanged    _imFn = nullptr;
+                void               *_imArg = nullptr;
+                TextFocus           _imTold;
+                bool                _imTell = false; // registered: told at once
+                TextFocus           _textFocus;
+                uint64_t            _imLaunchUs = 0; // the last start of wm/input-method's command
+                std::atomic<bool>   _keyboardsListening{false};
                 bool                _frameTouch = false;     // the frames' sizes are touch mode's
                 bool          _eventTouch = false;     // applyPointer()'s event: a finger's
                 bool          _eventTouchDrag = false; // and a finger's drag starting

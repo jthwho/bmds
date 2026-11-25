@@ -23,6 +23,7 @@
 #include <bmds/combobox.h>
 #include <bmds/detailsview.h>
 #include <bmds/filedialog.h>
+#include <bmds/input.h>
 #include <bmds/formlayout.h>
 #include <bmds/furniture.h>
 #include <bmds/iconview.h>
@@ -4656,6 +4657,97 @@ namespace {
         }
         Value get_Widget_font(GuiObject &o) {
                 return Value::string(o.widget->fontText());
+        }
+
+        // ---- INPUT-METHOD (devplan/tablet.md §5): an input method (an on-screen keyboard), for
+        // local connections: told the text focus, typing into the focused window; one at a time
+
+        struct InputMethodData {
+                        bool       started = false;
+                        bool       focused = false; // as last told the client
+                        bmds::Rect field;
+                        int32_t    keyboards = -1; // -1: not told yet
+        };
+        InputMethodData &inputMethodData(GuiObject &o) {
+                return *dataOf<InputMethodData>(o);
+        }
+        // The application's loop: what changed since the client was last told.
+        void inputMethodChanged(void *arg) {
+                auto                          &o = *static_cast<GuiObject *>(arg);
+                InputMethodData               &d = inputMethodData(o);
+                const WindowManager::TextFocus f = o.connection->application().textFocus();
+                const bool                     focused = f.window != 0;
+                if (focused != d.focused || f.field.x != d.field.x || f.field.y != d.field.y ||
+                    f.field.width != d.field.width || f.field.height != d.field.height || d.keyboards < 0) {
+                        d.focused = focused;
+                        d.field = f.field;
+                        const Value v[] = {Value::boolean(focused), rectValue(f.field)};
+                        o.connection->emit(o, "fieldChanged", Args(v, 2));
+                }
+                if (int32_t(f.keyboards) != d.keyboards) {
+                        d.keyboards = f.keyboards;
+                        const Value v[] = {Value::integer(f.keyboards)};
+                        o.connection->emit(o, "keyboardsChanged", Args(v, 1));
+                }
+                return;
+        }
+        GuiStatus call_InputMethod_start(GuiObject &o, Args, Value &) {
+                InputMethodData &d = inputMethodData(o);
+                if (d.started) return Ok;
+                const Error err = o.connection->application().setInputMethod(inputMethodChanged, &o);
+                if (err.isError()) return BadAccess; // another input method runs
+                d = InputMethodData();
+                d.started = true;
+                return Ok;
+        }
+        GuiStatus call_InputMethod_stop(GuiObject &o, Args, Value &) {
+                InputMethodData &d = inputMethodData(o);
+                if (d.started) o.connection->application().clearInputMethod();
+                d.started = false;
+                return Ok;
+        }
+        // The window its keys show in: at the input method's level (above the panel, never focused,
+        // in no window list). Set before that window is shown.
+        GuiStatus set_InputMethod_window(GuiObject &o, const Value &v) {
+                GuiObject *win = o.connection->find(uint32_t(v.number));
+                if (win == nullptr) return GuiStatus(GuiProtocol::ErrorCode::BadId);
+                if (win->window == nullptr) return BadMatch;
+                if (win->window->isShown()) return BadAccess;
+                return win->window->setLevel(WindowManager::Level::Notification, 0).isOk() ? Ok : BadAccess;
+        }
+        Value get_InputMethod_window(GuiObject &o) {
+                for (GuiObject *other : o.connection->objects())
+                        if (other->window != nullptr && other->window->level() == WindowManager::Level::Notification)
+                                return Value::id(other->id);
+                return Value::id(0);
+        }
+        Value get_InputMethod_keyboards(GuiObject &o) {
+                return Value::integer(int64_t(bmds::Input::keyboards()));
+        }
+        GuiStatus call_InputMethod_commitText(GuiObject &o, Args args, Value &) {
+                if (!inputMethodData(o).started) return BadAccess;
+                o.connection->application().typeText(args[0].text);
+                return Ok;
+        }
+        GuiStatus call_InputMethod_sendKey(GuiObject &o, Args args, Value &) {
+                if (!inputMethodData(o).started) return BadAccess;
+                if (args[0].number <= 0 || args[0].number > 255 || args[1].number < 0 || args[1].number > 255)
+                        return BadValue;
+                o.connection->application().typeKey(uint8_t(args[0].number), uint8_t(args[1].number));
+                return Ok;
+        }
+        void disposeInputMethod(GuiObject &o) {
+                if (o.data == nullptr) return;
+                if (inputMethodData(o).started) o.connection->application().clearInputMethod();
+                freeData<InputMethodData>(o);
+                return;
+        }
+        GuiStatus create_InputMethod(GuiObject &o, GuiObject *parent) {
+                (void)parent;
+                if (!o.connection->isLocal()) return BadAccess;
+                if (makeData<InputMethodData>(o) == nullptr) return NoMem;
+                o.dispose = disposeInputMethod;
+                return Ok;
         }
 
         // ---- The schema's tables, from classes.def

@@ -152,3 +152,75 @@ The questions as they were asked:
   720×1280 surface, read the screen from the info (an older 60-byte info untouched), was refused a
   2049-pixel side (2048×2048 opened: 16 MB), and was told the turn to portrait (720×1280 at 0°, work
   area 720×1200). bmds0 (HDMI) unchanged.
+
+## 5. Phase 4: the on-screen keyboard (designed 2026-11-25)
+
+Nothing in the system knows the keyboard: it is an input method like any other, which a separate
+program could replace through the GUI protocol.
+
+- **Text focus, from the toolkit:** `Widget::acceptsText()` (an editable `LineEdit` or `TextEdit`,
+  a `TerminalWidget`); a `GuiWindow` tells the window manager its focus widget's rectangle when it
+  takes text, else none (`WindowManager::setTextField()`, in the window's client coordinates),
+  checked where it sends its updates. A GUI-protocol client's widgets live in the service, so its
+  fields count by themselves; a program's surface or canvas has none (later, a property).
+- **The window manager** keeps each window's field and, each round, works out *the* text focus:
+  the focused window's field, on the screen. A change is told to the one **input method**
+  registered (`setInputMethod()`; `Busy` if another has it): the field (or none), the window, and
+  how many keyboards are attached. The input method types into the focused window as any keyboard
+  does (`key()`: a press and a release with the character, `codepoint`, and the key where the US
+  map has it), so shortcuts and every text field work unchanged. Its window is `focusable = false`
+  (already built for notifications): a tap on it leaves the focus where it was.
+- **Started when first wanted:** with no input method registered, a field focused, touch mode on
+  and no keyboard attached, the window manager runs the command `wm/input-method` names (default
+  `keyboard`; empty: none) once, as `wm/controls` is run. Nothing runs on a board without a touch
+  screen.
+- **Keyboards attached:** `Input::keyboards()` (USB keyboards and the Tab5 Keyboard), with
+  listeners; the window manager re-tells the input method when it changes.
+- **The protocol:** the extension `INPUT-METHOD` (local connections, as `CANVAS-SURFACE`): the
+  class `InputMethod` (`start()`, `BadAccess` while another runs; `stop()`; the events
+  `fieldChanged(Bool focused, Rect field)` in logical pixels and `keyboardsChanged(Int)`;
+  `keyboards`; `commitText(String)` types each character, `sendKey(Int usage, Int modifiers)` a
+  key's press and release). `Window.focusable` (before `show`) for anyone. Appended: an `ABI:`
+  change.
+- **`keyboard`, the on-screen keyboard** (`bmds_keyboard`, a built-in program on the toolkit):
+  shown when a field takes the focus and no keyboard is attached, hidden when it loses it or by
+  its own key; across the work area's width, at its bottom (its top when the field would be
+  under it); an `above` window without a frame. Layouts are data (rows of keys: a label, what it
+  types, a width): US letters with Shift (a double tap: Caps Lock), digits and symbols, more
+  symbols; Backspace repeats while held; a key shows pressed. Finger-sized at any scale.
+
+### Phase 4: the on-screen keyboard, as built (2026-11-25)
+
+- **As designed above,** with these choices: the toolkit checks a window's field where it sends
+  its redraws (`GuiApplication::flush()`), so a focus change costs one call to the window
+  manager. The terminal (its own window, no widgets) says its whole client area is its field.
+  `GuiApplication::setInputMethod()`/`typeText()`/`typeKey()` serve both the keyboard and the
+  protocol's class; news reaches the application's loop by a `Pending` call (never lost to a full
+  queue).
+- **The keyboard's window is at the `Notification` level** (above the panel, never focused, in no
+  window list or Alt+Tab): the protocol's `InputMethod.window` puts a client's there. A general
+  `Window.focusable` wasn't needed.
+- **`keyboard`** (`bmds_keyboard`): pages letters, digits and symbols, more symbols (Latin-1:
+  £ ¥ ¢ ° § « » © ® ± × ÷ ¿ ¡), a top row for terminals (Esc, Tab, Ctrl, the arrows), Shift (twice:
+  Caps Lock), Ctrl and a letter as the letter's key with Ctrl. Rows 44 logical pixels, or what
+  keeps it within 45 % of the work area. A key lights as a finger goes down (the pointer's move
+  that comes first) and for 120 ms after the tap. `keyboard -a` shows it with a keyboard
+  attached too. Each showing starts on letters.
+- **`wm/input-method`** (the Settings app's Display page, "On-screen keyboard command"), default
+  `keyboard`.
+- **Not yet:** a key repeating while held (a held finger becomes the right button at its lift:
+  phase 5's raw touch will let the keyboard see it); a field reporting just its cursor's line
+  (an editor's or terminal's whole area is its field, so the keyboard stays at the bottom over
+  its last lines); Hide lasts until the focus leaves the window (tapping the same field doesn't
+  bring it back).
+- **Checked on the Tab5** (portrait, the Tab5 Keyboard attached, so with `keyboard -a`): shown
+  720×389 at the bottom over a terminal, which kept the focus; `ls` and Enter typed and ran; the
+  symbol pages typed `£` and `` ` `` (a character no key types) and Backspace removed them; Hide
+  hid it; another window focused (Settings, no field) left it hidden; the terminal raised again
+  showed it; typed into the editor's `TextEdit`. `guitest`'s new part: told the keyboards at
+  once and a line edit's field when focused, `commitText("ab£")` and Backspace typed into it,
+  a second `start()` refused, the window property, the field's loss told. **Not checked:** the
+  window manager starting `keyboard` by itself (the Tab5 Keyboard attached: unplugged, a field
+  tapped should bring it up).
+- `guitest` with touch mode on fails its font check (a label's height doesn't grow with a 40 pt
+  font: finger-sized widgets fill its window); off, it passes. Not this phase's.

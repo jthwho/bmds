@@ -14,7 +14,8 @@
  * badges, attention, close buttons and places for up to 256 pages and a tree's marks (their events
  * the user's too: guigallery's Tabs tab), a line edit's cursor and taken keys, finding in a chat
  * view, a list's menu and a line's pasted lines described (their events the user's: guigallery's
- * Chat and Lists tabs), and many objects made and destroyed. Prints "guitest: ok", or each failure and exits 1.
+ * Chat and Lists tabs), an input method's news and typing, and many objects made and destroyed.
+ * Prints "guitest: ok", or each failure and exits 1.
  */
 
 #include <bmds/guiclasses.h>
@@ -462,7 +463,7 @@ static void canvasSurfaceTest(bmds_gui_t *gui, uint32_t window) {
         config.format = BMDS_PIXEL_RGB565;
         config.width = 0;
         CHECK(bmds_gui_canvas_surface_open(gui, c, &config) == -1 && errno == EINVAL);
-        config.width = 2000;
+        config.width = BMDS_SURFACE_MAX_SIDE + 4;
         CHECK(bmds_gui_canvas_surface_open(gui, c, &config) == -1 && errno == EINVAL);
         const uint32_t label = bmds_label_new(gui, window);
         CHECK(bmds_gui_canvas_surface_open(gui, label, NULL) == -1 && errno == EINVAL);
@@ -1298,6 +1299,74 @@ static void shellTest(bmds_gui_t *gui) {
         return;
 }
 
+// A string property becomes @p want within a second (keys typed reach it through the window
+// manager's task).
+static int stringBecomes(bmds_gui_t *gui, uint32_t id, const char *name, const char *want) {
+        for (int i = 0; i < 20; ++i) {
+                if (stringIs(gui, id, name, want)) return 1;
+                usleep(50 * 1000);
+        }
+        return 0;
+}
+
+// INPUT-METHOD (devplan/tablet.md §5): told the field at once and when a line edit takes and loses
+// the focus; text and a key typed into it; one at a time; its window's property. Skipped when
+// another input method runs (the on-screen keyboard).
+static void inputMethodTest(bmds_gui_t *gui, uint32_t window) {
+        const uint32_t im = bmds_input_method_new(gui, 0);
+        EXPECT_NONE();
+        bmds_input_method_start(gui, im);
+        bmds_gui_sync(gui);
+        if (errorCount == 1 && lastCode == BMDS_GUI_BAD_ACCESS) {
+                errorCount = 0;
+                printf("guitest: another input method runs: its test skipped\n");
+                bmds_gui_destroy(gui, im);
+                return;
+        }
+        EXPECT_NONE();
+        bmds_gui_event_t e;
+        CHECK(waitFor(gui, im, "keyboardsChanged", 2000, &e) && e.count == 1 && e.values[0].number >= 0);
+        bmds_gui_value_t v;
+        CHECK(bmds_input_method_get_keyboards(gui, im, &v) == 0 && v.number == e.values[0].number);
+        // A line edit takes the focus in the focused window: its field, on the screen.
+        bmds_window_raise(gui, window);
+        const uint32_t edit = bmds_line_edit_new(gui, window);
+        bmds_gui_sync(gui);
+        usleep(200 * 1000);
+        bmds_widget_set_focus(gui, edit);
+        CHECK(waitFor(gui, im, "fieldChanged", 2000, &e) && e.count == 2 && e.values[0].number == 1 &&
+              e.values[1].width > 0 && e.values[1].height > 0);
+        // Typed: text (a character no key types too), then a key.
+        bmds_input_method_commit_text(gui, im, "ab\xc2\xa3");
+        CHECK(stringBecomes(gui, edit, "text", "ab\xc2\xa3"));
+        bmds_input_method_send_key(gui, im, 0x2a, 0); /* Backspace */
+        CHECK(stringBecomes(gui, edit, "text", "ab"));
+        bmds_input_method_send_key(gui, im, 0, 0);
+        EXPECT(BMDS_GUI_BAD_VALUE);
+        // One at a time.
+        const uint32_t other = bmds_input_method_new(gui, 0);
+        bmds_input_method_start(gui, other);
+        EXPECT(BMDS_GUI_BAD_ACCESS);
+        bmds_input_method_commit_text(gui, other, "x");
+        EXPECT(BMDS_GUI_BAD_ACCESS);
+        bmds_gui_destroy(gui, other);
+        // Its window: before it is shown.
+        const uint32_t keys = bmds_window_new(gui, 0);
+        bmds_input_method_set_window(gui, im, keys);
+        EXPECT_NONE();
+        CHECK(bmds_input_method_get_window(gui, im, &v) == 0 && v.number == keys);
+        bmds_input_method_set_window(gui, im, window);
+        EXPECT(BMDS_GUI_BAD_ACCESS);
+        bmds_gui_destroy(gui, keys);
+        // The field gone: told.
+        bmds_gui_destroy(gui, edit);
+        CHECK(waitFor(gui, im, "fieldChanged", 2000, &e) && e.values[0].number == 0);
+        bmds_input_method_stop(gui, im);
+        bmds_gui_destroy(gui, im);
+        EXPECT_NONE();
+        return;
+}
+
 // Many windows with children made and destroyed; the service answers throughout.
 static void many(bmds_gui_t *gui) {
         for (int i = 0; i < 100; ++i) {
@@ -1343,6 +1412,7 @@ int main(void) {
         trayTest(gui);
         servicesTest(gui);
         shellTest(gui);
+        inputMethodTest(gui, window);
         many(gui);
         bmds_gui_close(gui);
         if (failures != 0) {

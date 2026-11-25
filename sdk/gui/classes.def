@@ -524,3 +524,21 @@ GUI_PROP(Window, devicePixels, Bool, RW)
  * values gave, in logical pixels. A window the turn left too large is fitted to the screen first
  * (told resized as usual) */
 GUI_EVENT(Window, screenChanged, On, Rect, Rect)
+
+/* ---- 2026-11-25 (devplan/tablet.md §5, phase 4): INPUT-METHOD, for local connections: an input
+ * method (an on-screen keyboard). start() makes this object the system's one (BadAccess while
+ * another runs); it is told fieldChanged(focused, field) when a text field takes or loses the
+ * focus or moves (the field on the screen, logical pixels) and keyboardsChanged(count) when a
+ * keyboard comes or goes, both at once on start. commitText types UTF-8 into the focused window,
+ * each character a key's press and release; sendKey a key (a HID usage) with its modifiers.
+ * window: the window its keys show in, set before it is shown: above the panel, never focused (a
+ * tap on it leaves the focus in the field), in no window list */
+GUI_CLASS(InputMethod, None, Concrete)
+GUI_METHOD(InputMethod, start, None)
+GUI_METHOD(InputMethod, stop, None)
+GUI_PROP(InputMethod, window, Id, RW)
+GUI_PROP(InputMethod, keyboards, Int, RO)
+GUI_METHOD(InputMethod, commitText, None, String)
+GUI_METHOD(InputMethod, sendKey, None, Int, Int)
+GUI_EVENT(InputMethod, fieldChanged, On, Bool, Rect)
+GUI_EVENT(InputMethod, keyboardsChanged, On, Int)

@@ -4151,3 +4151,19 @@ void Window::set_devicePixels(bool)
 # 2026-11-25 (devplan/tablet.md §2, phase 3): a window told the screen turned.
 funcdef void RectRectCallback(const Rect&in, const Rect&in)
 void Window::onScreenChanged(RectRectCallback@)
+
+# 2026-11-25 (devplan/tablet.md §5, phase 4): INPUT-METHOD, an on-screen keyboard's.
+class InputMethod
+InputMethod@ InputMethod(GuiObject@ = null)
+GuiObject@ InputMethod::opImplCast()
+void InputMethod::destroy()
+void InputMethod::start()
+void InputMethod::stop()
+GuiObject@ InputMethod::get_window() const
+void InputMethod::set_window(GuiObject@)
+int InputMethod::get_keyboards() const
+void InputMethod::commitText(const string&in)
+void InputMethod::sendKey(int, int)
+funcdef void BoolRectCallback(bool, const Rect&in)
+void InputMethod::onFieldChanged(BoolRectCallback@)
+void InputMethod::onKeyboardsChanged(IntCallback@)
