@@ -33,6 +33,7 @@ if(COMMAND idf_component_register)
                                     src/loader.cpp
                                     src/midicalls.cpp
                                     src/netcalls.cpp
+                                    src/imucalls.cpp
                                     src/powercalls.cpp
                                     src/notifycalls.cpp
                                     src/proccommand.cpp

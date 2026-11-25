@@ -52,6 +52,7 @@
  *   progtest mainexit     the first thread ends (pthread_exit) before the other (200 ms)
  *   progtest threadexec SELF  a thread execs SELF status 42
  *   progtest audio        /dev/dsp: the audio calls, OSS's ioctls and their errors (plays silence)
+ *   progtest imu          /dev/imu0: two motion streams (the board lying still)
  *   progtest audioexit    queue 500 ms of silence on /dev/dsp and exit without closing it
  *   progtest decode FLAC  the decoder calls on FLAC (tests/host/audio/tone.flac): info, tags, reads,
  *                         seeks, a buffer, and their errors
@@ -1815,6 +1816,79 @@ static int audio_capture(uint32_t device_rate) {
         printf("capture: real-time input in %d of 200 periods, energy %g\n", with_input, energy);
         CHECK(with_input == 200 && energy > 0);
         CHECK(close(fd) == 0);
+        return 0;
+}
+
+/* /dev/imu0 (devplan/imu.md §3): a stream at 200 Hz, another at 25 beside it; the board still. */
+static int imu(void) {
+        int fd = open("/dev/imu0", O_RDONLY);
+        if (fd < 0 && (errno == ENOENT || errno == ENODEV)) {
+                printf("imu: no motion sensor here\n");
+                return 0;
+        }
+        CHECK(fd >= 0);
+        bmds_imu_config_t c = {.size = sizeof(c)};
+        CHECK(bmds_imu_config(fd, NULL, &c) == 0);
+        CHECK(c.rate == 100 && c.accel_range == 4 && c.gyro_range == 1000 && c.ring_records == 100 &&
+              c.wake_records == 10 && c.flags == (BMDS_IMU_ACCEL | BMDS_IMU_GYRO));
+        CHECK(write(fd, "x", 1) < 0);
+        bmds_imu_config_t bad = {.size = sizeof(bad), .flags = 0x4};
+        CHECK(bmds_imu_config(fd, &bad, NULL) == -BMDS_EINVAL);
+        bmds_imu_config_t odd = {.size = sizeof(odd), .rate = 30};
+        CHECK(bmds_imu_config(fd, &odd, &c) == 0 && c.rate == 50);
+        const bmds_imu_config_t fast = {.size = sizeof(fast), .rate = 200, .ring_records = 400};
+        CHECK(bmds_imu_config(fd, &fast, &c) == 0 && c.rate == 200);
+        /* Non-blocking, just configured: nothing yet, or a few. */
+        static bmds_imu_sample_t buf[400];
+        CHECK(fcntl(fd, F_SETFL, O_NONBLOCK) == 0);
+        const long nb = read(fd, buf, sizeof(buf));
+        CHECK((nb < 0 && errno == EAGAIN) || (nb > 0 && nb % (long)sizeof(bmds_imu_sample_t) == 0));
+        CHECK(fcntl(fd, F_SETFL, 0) == 0);
+        /* A second stream at 25 Hz: the sensor runs at the faster. */
+        const int slow = open("/dev/imu", O_RDONLY);
+        CHECK(slow >= 0);
+        const bmds_imu_config_t quarter = {.size = sizeof(quarter), .rate = 25};
+        CHECK(bmds_imu_config(slow, &quarter, NULL) == 0);
+        /* A second's records, in order and evenly spaced, gravity and no rotation. */
+        int     n = 0;
+        int64_t first = 0, last = 0;
+        double  ax = 0, ay = 0, az = 0, worstGyro = 0;
+        while (n < 200) {
+                const long r = read(fd, buf, sizeof(buf));
+                CHECK(r > 0 && r % (long)sizeof(bmds_imu_sample_t) == 0);
+                for (long i = 0; i < r / (long)sizeof(bmds_imu_sample_t); ++i, ++n) {
+                        const bmds_imu_sample_t *x = &buf[i];
+                        if (n == 0) first = x->ns;
+                        CHECK(n == 0 || x->ns > last);
+                        last = x->ns;
+                        ax += x->accel[0];
+                        ay += x->accel[1];
+                        az += x->accel[2];
+                        for (int k = 0; k < 3; ++k)
+                                if (fabs(x->gyro[k]) > worstGyro) worstGyro = fabs(x->gyro[k]);
+                }
+        }
+        const double g = sqrt(ax * ax + ay * ay + az * az) / n;
+        const double periodMs = (double)(last - first) / (n - 1) / 1e6;
+        printf("imu: %d records, %.3f ms apart, gravity %.2f m/s2 (%.2f %.2f %.2f), gyro at most %.3f rad/s\n", n,
+               periodMs, g, ax / n, ay / n, az / n, worstGyro);
+        CHECK(periodMs > 4.5 && periodMs < 5.5);
+        CHECK(g > 8.8 && g < 10.8);
+        CHECK(worstGyro < 0.2);
+        struct timespec ts;
+        CHECK(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
+        const int64_t nowNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+        CHECK(last <= nowNs && nowNs - last < 500000000LL);
+        bmds_imu_status_t st = {.size = sizeof(st)};
+        CHECK(bmds_imu_status(fd, &st) == 0);
+        CHECK(st.chip == BMDS_IMU_CHIP_BMI270 && st.rate == 200 && st.chip_rate == 200 && st.delivered >= 200);
+        CHECK(st.rotation == 0 || st.rotation == 90 || st.rotation == 180 || st.rotation == 270);
+        bmds_imu_status_t ss = {.size = sizeof(ss)};
+        CHECK(bmds_imu_status(slow, &ss) == 0 && ss.rate == 25 && ss.chip_rate == 200);
+        /* The slow one's second: about 25 records (it filled meanwhile). */
+        CHECK(ss.queued >= 20 && ss.queued <= 30);
+        CHECK(bmds_imu_status(1, &st) == -BMDS_ENOTTY);
+        CHECK(close(slow) == 0 && close(fd) == 0);
         return 0;
 }
 
@@ -6297,6 +6371,7 @@ int main(int argc, char **argv) {
                 return rommap_test(argv[2], argc > 3 && strcmp(argv[3], "write") == 0);
         }
         if (strcmp(what, "audio") == 0) return audio();
+        if (strcmp(what, "imu") == 0) return imu();
         if (strcmp(what, "decode") == 0) return decode(arg);
         if (strcmp(what, "rt") == 0) return rt();
         if (strcmp(what, "midi") == 0) return midi();

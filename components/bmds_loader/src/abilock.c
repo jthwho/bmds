@@ -1264,6 +1264,25 @@ _Static_assert(offsetof(bmds_net_ap_t, network) == 4 && offsetof(bmds_net_ap_t, 
                "ABI: bmds_net_ap_t");
 /* The board's power (devplan/power.md §2, 2026-11-24). */
 _Static_assert(BMDS_SYS_POWER_INFO == 149 && BMDS_SYS_POWER_WATCH == 150, "ABI: slots POWER_INFO, POWER_WATCH");
+/* The motion sensor's stream (devplan/imu.md §3, 2026-11-24). */
+_Static_assert(BMDS_SYS_IMU_CONFIG == 151 && BMDS_SYS_IMU_STATUS == 152, "ABI: slots IMU_CONFIG, IMU_STATUS");
+_Static_assert(sizeof(bmds_imu_config_t) == 28 && offsetof(bmds_imu_config_t, rate) == 4 &&
+                       offsetof(bmds_imu_config_t, accel_range) == 8 && offsetof(bmds_imu_config_t, gyro_range) == 12 &&
+                       offsetof(bmds_imu_config_t, ring_records) == 16 &&
+                       offsetof(bmds_imu_config_t, wake_records) == 20 && offsetof(bmds_imu_config_t, flags) == 24,
+               "ABI: bmds_imu_config_t");
+_Static_assert(sizeof(bmds_imu_sample_t) == 40 && offsetof(bmds_imu_sample_t, accel) == 8 &&
+                       offsetof(bmds_imu_sample_t, gyro) == 20 && offsetof(bmds_imu_sample_t, celsius) == 32 &&
+                       offsetof(bmds_imu_sample_t, flags) == 36,
+               "ABI: bmds_imu_sample_t");
+_Static_assert(sizeof(bmds_imu_status_t) == 48 && offsetof(bmds_imu_status_t, chip) == 4 &&
+                       offsetof(bmds_imu_status_t, rate) == 8 && offsetof(bmds_imu_status_t, chip_rate) == 12 &&
+                       offsetof(bmds_imu_status_t, accel_range) == 16 &&
+                       offsetof(bmds_imu_status_t, gyro_range) == 20 && offsetof(bmds_imu_status_t, queued) == 24 &&
+                       offsetof(bmds_imu_status_t, dropped) == 28 && offsetof(bmds_imu_status_t, delivered) == 32 &&
+                       offsetof(bmds_imu_status_t, rotation) == 40 && offsetof(bmds_imu_status_t, flags) == 44,
+               "ABI: bmds_imu_status_t");
+_Static_assert(BMDS_IMU_ACCEL == 1 && BMDS_IMU_GYRO == 2 && BMDS_IMU_CHIP_BMI270 == 1, "ABI: imu flags, chips");
 _Static_assert(BMDS_POWER_BATTERY == 1 && BMDS_POWER_CHARGING == 2 && BMDS_POWER_CHARGE_ENABLED == 4 &&
                        BMDS_POWER_SOURCE_UNKNOWN == 0 && BMDS_POWER_SOURCE_BATTERY == 1 &&
                        BMDS_POWER_SOURCE_EXTERNAL == 2,

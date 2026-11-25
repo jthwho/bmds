@@ -528,9 +528,9 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
 - [x] 13. RTC (RX8130CE) as a clock source and the wake alarm (`devplan/time.md` §10, 2026-11-24:
   the clock from it after a power-off, written as NTP or the user sets it; `poweroff -w`/`-a` by
   its alarm (its timer's pulse doesn't wake the board); `rtc`).
-- [~] 14. IMU (BMI270, `devplan/imu.md`): 14a, the driver, `imu`, which edge is up, `poweroff -m`
-  (done, 2026-11-24: shaken while off, the board came on); 14b, `/dev/imu0` for programs
-  (designed, the user's decisions).
+- [x] 14. IMU (BMI270, `devplan/imu.md`): 14a, the driver, `imu`, which edge is up, `poweroff -m`
+  (2026-11-24: shaken while off, the board came on); 14b, `/dev/imu0` for programs: a timestamped
+  stream in SI units from the FIFO, `imu_config`/`imu_status` (slots 151-152), 2026-11-25.
 - [ ] 15. Tablet support (`devplan/tablet.md`).
 - [ ] 16. Later: the SC2356 camera, RS-485 as an `io` port, the Tab5X.
 - [ ] 17. After the panel and keyboard work: measure, then maybe draw into the turned buffer

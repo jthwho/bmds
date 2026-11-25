@@ -237,6 +237,8 @@ static inline int bmds_sys_has(uint32_t n) {
 #define BMDS_SYS_NET_SCAN 148u       /**< `int32_t net_scan(index, bmds_net_ap_t *out, count)`. */
 #define BMDS_SYS_POWER_INFO 149u     /**< `int32_t power_info(bmds_power_info_t *info)`. */
 #define BMDS_SYS_POWER_WATCH 150u    /**< `int32_t power_watch(uint32_t flags)`: a new fd. */
+#define BMDS_SYS_IMU_CONFIG 151u     /**< `int32_t imu_config(fd, const bmds_imu_config_t *set, *got)`: `/dev/imuN`. */
+#define BMDS_SYS_IMU_STATUS 152u     /**< `int32_t imu_status(fd, bmds_imu_status_t *status)`: `/dev/imuN`. */
 
 /* --- Constants ------------------------------------------------------- */
 
@@ -1616,6 +1618,57 @@ typedef struct bmds_power_info_t {
                 uint32_t charge_ma;   /**< The charger's current as set (0: none). */
                 uint32_t changes;     /**< Changes since boot (as `power_watch` counts them). */
 } bmds_power_info_t;
+
+/**
+ * @brief A motion sensor's stream (appended 2026-11-24, `devplan/imu.md` §3): `/dev/imu0` (and
+ *        `/dev/imu`, the first), opened to read, each open its own stream. A read gives whole
+ *        `bmds_imu_sample_t` records (waiting for at least one; `O_NONBLOCK`: what is there, or
+ *        `BMDS_EAGAIN`); `io_poll` is readable at `wake_records`. A full ring drops its oldest.
+ *        Samples are in SI units, in the panel's fixed frame: x to the right and y up the panel as
+ *        it is natively held, z out of the screen towards the viewer (right-handed). At rest the
+ *        accelerometer reads the push of what holds it up: face up, z = +9.8 m/s². The screen's
+ *        rotation now is in `bmds_imu_status_t::rotation`, for a program that turns the frame.
+ *        Opening fails with `BMDS_ENODEV` where the board has no motion sensor.
+ */
+typedef struct bmds_imu_config_t {
+                uint32_t size;         /**< Set by the caller: `sizeof(bmds_imu_config_t)`. */
+                uint32_t rate;         /**< Samples a second: 25, 50, 100, 200 or 400 (others rounded up; 0: 100). */
+                uint32_t accel_range;  /**< g: 2, 4, 8 or 16 (others rounded up; 0: 4). */
+                uint32_t gyro_range;   /**< Degrees a second: 125, 250, 500, 1000 or 2000 (0: 1000). */
+                uint32_t ring_records; /**< The ring (0: a second's). */
+                uint32_t wake_records; /**< `io_poll`'s readable mark (0: a tenth of a second's). */
+                uint32_t flags;        /**< `BMDS_IMU_ACCEL`, `BMDS_IMU_GYRO` (0: both). */
+} bmds_imu_config_t;
+
+#define BMDS_IMU_ACCEL 0x1u /**< The accelerometer's `accel` (else zeros). */
+#define BMDS_IMU_GYRO 0x2u  /**< The gyroscope's `gyro` (else zeros). */
+
+/** @brief A sample (`read()` on `/dev/imuN`). */
+typedef struct bmds_imu_sample_t {
+                int64_t  ns;       /**< `BMDS_CLOCK_MONOTONIC` when it was taken. */
+                float    accel[3]; /**< m/s², the panel's frame (see `bmds_imu_config_t`). */
+                float    gyro[3];  /**< rad/s, the same frame, counter-clockwise positive about each axis. */
+                float    celsius;  /**< The sensor's temperature. */
+                uint32_t flags;    /**< 0. */
+} bmds_imu_sample_t;
+
+/** @brief `bmds_imu_status_t::chip`. */
+#define BMDS_IMU_CHIP_BMI270 1u /**< Bosch BMI270. */
+
+/** @brief A motion stream now (`imu_status`). */
+typedef struct bmds_imu_status_t {
+                uint32_t size;        /**< Set by the caller: `sizeof(bmds_imu_status_t)`. */
+                uint32_t chip;        /**< `BMDS_IMU_CHIP_...`. */
+                uint32_t rate;        /**< The stream's samples a second. */
+                uint32_t chip_rate;   /**< The sensor's (the fastest any stream asks; this one gets every Nth). */
+                uint32_t accel_range; /**< The sensor's range now, g (the widest asked). */
+                uint32_t gyro_range;  /**< Degrees a second. */
+                uint32_t queued;      /**< Records waiting to be read. */
+                uint32_t dropped;     /**< Records dropped, the ring full, since it was configured. */
+                uint64_t delivered;   /**< Records read since it was configured. */
+                uint32_t rotation;    /**< The screen's rotation now, degrees clockwise (0, 90, 180, 270). */
+                uint32_t flags;       /**< As configured. */
+} bmds_imu_status_t;
 
 /**
  * @brief The filesystem a path is on (`fs_info`, appended 2026-10-11, slot 111): what `statfs`
@@ -3277,6 +3330,8 @@ typedef int32_t (*bmds_sys_adc_ctl_fn)(int32_t fd, uint32_t op, void *arg);
 typedef int32_t (*bmds_sys_net_scan_fn)(uint32_t index, bmds_net_ap_t *out, uint32_t count);
 typedef int32_t (*bmds_sys_power_info_fn)(bmds_power_info_t *info);
 typedef int32_t (*bmds_sys_power_watch_fn)(uint32_t flags);
+typedef int32_t (*bmds_sys_imu_config_fn)(int32_t fd, const bmds_imu_config_t *set, bmds_imu_config_t *got);
+typedef int32_t (*bmds_sys_imu_status_fn)(int32_t fd, bmds_imu_status_t *status);
 
 /** @brief Ends the program with @p status (0-255; its exit status in the shell). */
 static inline void bmds_exit(int32_t status) {
@@ -4914,6 +4969,27 @@ static inline int32_t bmds_power_info(bmds_power_info_t *info) {
 static inline int32_t bmds_power_watch(uint32_t flags) {
         if (!bmds_sys_has(BMDS_SYS_POWER_WATCH)) return -BMDS_ENOSYS;
         return ((bmds_sys_power_watch_fn)bmds_sys->slot[BMDS_SYS_POWER_WATCH])(flags);
+}
+
+/**
+ * @brief Configures motion stream @p fd (if @p set isn't NULL; slot 151, appended 2026-11-24),
+ *        then reads back what was chosen (if @p got isn't NULL). A new configuration empties
+ *        the ring and starts its counts again.
+ * @return 0, or `-BMDS_EINVAL`, `-BMDS_ENOTTY` (not a motion stream), `-BMDS_EBADF`,
+ *         `-BMDS_EFAULT`, `-BMDS_ENOMEM`, `-BMDS_ENOSYS`.
+ */
+static inline int32_t bmds_imu_config(int32_t fd, const bmds_imu_config_t *set, bmds_imu_config_t *got) {
+        if (!bmds_sys_has(BMDS_SYS_IMU_CONFIG)) return -BMDS_ENOSYS;
+        return ((bmds_sys_imu_config_fn)bmds_sys->slot[BMDS_SYS_IMU_CONFIG])(fd, set, got);
+}
+
+/**
+ * @brief Fills @p status (its `size` set) with motion stream @p fd's state (slot 152).
+ * @return 0, or `-BMDS_ENOTTY`, `-BMDS_EBADF`, `-BMDS_EFAULT`, `-BMDS_ENOSYS`.
+ */
+static inline int32_t bmds_imu_status(int32_t fd, bmds_imu_status_t *status) {
+        if (!bmds_sys_has(BMDS_SYS_IMU_STATUS)) return -BMDS_ENOSYS;
+        return ((bmds_sys_imu_status_fn)bmds_sys->slot[BMDS_SYS_IMU_STATUS])(fd, status);
 }
 
 /**

@@ -23,6 +23,7 @@ class DecodedFile;
 class FileHandle;
 class GpioChip;
 class GpioLines;
+class ImuFile;
 class I2cClient;
 class SpiDevice;
 class RmtChannel;
@@ -203,6 +204,12 @@ class Stream {
                  *        `devplan/speech.md` §4), or null (the default).
                  */
                 virtual SpeechFile *speechFile() { return nullptr; }
+
+                /**
+                 * @brief Returns the motion stream behind this stream (`/dev/imuN`:
+                 *        `devplan/imu.md` §3), or null (the default).
+                 */
+                virtual ImuFile *imuFile() { return nullptr; }
 
                 /**
                  * @brief Returns the notification listener behind this stream (an events

@@ -16,6 +16,8 @@
 
 BMDS_NAMESPACE_BEGIN
 
+class ImuFile;
+
 /**
  * @brief The board's inertial sensor (`devplan/imu.md`), where it has one (the Tab5's BMI270):
  *        acceleration and rotation in the display's frame, which edge is up, and waking the board
@@ -81,6 +83,24 @@ namespace Imu {
 
         /** @brief Any-motion unmapped, its pin off, the sensor off. @blocking */
         void disarmMotion();
+
+        /**
+         * @brief A program's stream fed from the FIFO from here, the chip set for it with the rest
+         *        (the fastest rate, the widest ranges: `ImuFile::config()`).
+         * @return `Ok`, `NotSupported`, `Busy` (four already), or the chip's error.
+         * @blocking
+         */
+        Error addStream(ImuFile &file);
+
+        /** @brief No longer fed (the chip set again for the rest; off with none). @blocking */
+        void removeStream(ImuFile &file);
+
+        /** @brief What the chip runs now (0 Hz: off). */
+        struct Running {
+                        uint32_t rateHz = 0, accelRangeG = 0, gyroRangeDps = 0;
+        };
+
+        Running running();
 
 } // namespace Imu
 

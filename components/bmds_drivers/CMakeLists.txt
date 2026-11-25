@@ -27,6 +27,7 @@ if(COMMAND idf_component_register)
                                     src/displaycommand.cpp
                                     src/hardwareclock.cpp
                                     src/imu.cpp
+                                    src/imufile.cpp
                                     ../../thirdparty/bosch-bmi270/bmi270_config.c
                                     src/displayppa.cpp
                                     src/displayregs.cpp

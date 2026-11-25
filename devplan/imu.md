@@ -43,7 +43,7 @@ stream for programs, and switching the board on when it is moved (devplan/tab5.m
   bits are kept. Found by arming at threshold zero (the chip's own noise fires it) and reading
   the feature page after a fresh load.
 
-## 3. Programs (design, to build: step 14b)
+## 3. Programs (built 2026-11-25: step 14b)
 
 Decisions (the user, 2026-11-24): SI units; a timestamped stream; the panel's fixed frame;
 orientation reaches programs with auto-rotate (step 15), not in this stream.
@@ -65,6 +65,31 @@ orientation reaches programs with auto-rotate (step 15), not in this stream.
   from the chip's sensor time (39 µs ticks) against the monotonic clock at the drain. Nothing
   runs while nobody reads.
 - **Not here:** fusion (an orientation quaternion) and gestures; programs or a library on top.
+
+**As built (2026-11-25):**
+
+- Slots 151 `imu_config` and 152 `imu_status`; `bmds_imu_config_t` (28 bytes), `bmds_imu_sample_t`
+  (40), `bmds_imu_status_t` (48), locked. `ImuFile` (`/dev/imu0`, `/dev/imu`), its ring in PSRAM;
+  `Imu::addStream()`/`removeStream()`; one function (`applyLocked()`) sets the chip for everyone
+  reading it (`imu`'s `acquire()` and the streams: the fastest rate, the widest ranges, the
+  gyroscope if one wants it, the FIFO while streams exist); a task (3 KB) made at the first stream
+  drains the FIFO every 100 ms while one runs and waits otherwise.
+- **Dating:** the sensor time is read on both sides of the FIFO's length; on the same sample grid
+  point (25.6 kHz ticks, a power of two a period), the newest frame is that sample: its time is
+  the monotonic clock then, less the ticks since the grid point; older frames a period apart.
+- **Headerless frames with both sensors:** the gyroscope's three words, then the accelerometer's
+  (checked: gravity 9.71 m/s² on z, face up).
+- **The gyroscope's first frame after it starts reads full scale:** the FIFO is emptied after
+  its 50 ms start-up, not before.
+- **Measured** (`progtest imu`, the board lying still): 200 Hz, records 5.03 ms apart (the chip's
+  oscillator is 0.7 % slow: Bosch allows 1 %; each drain re-anchors to the system clock, so it
+  doesn't drift), the gyroscope's noise at most 0.009 rad/s; a second stream at 25 Hz beside it
+  got its every eighth.
+- **Found the hard way:** the `imu` stage first ran right after `lines`, before `vfs`, and made
+  `/dev/imu0` there: an assert at 13 ms, every boot, before the `recovery` stage that counts
+  crashes could see it, so the board looped instead of falling back to recovery (reflashed over
+  USB). The stage now runs after `vfs`. (A crash before `recovery` isn't caught by it: worth
+  remembering for early stages.)
 
 ## 4. Later
 

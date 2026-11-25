@@ -168,6 +168,8 @@ int32_t bmds_k_adc_ctl(int32_t fd, uint32_t op, void *arg);
 int32_t bmds_k_net_scan(uint32_t index, bmds_net_ap_t *out, uint32_t count);
 int32_t bmds_k_power_info(bmds_power_info_t *info);
 int32_t bmds_k_power_watch(uint32_t flags);
+int32_t bmds_k_imu_config(int32_t fd, const bmds_imu_config_t *set, bmds_imu_config_t *got);
+int32_t bmds_k_imu_status(int32_t fd, bmds_imu_status_t *status);
 int32_t bmds_k_audio_speak(const bmds_speak_config_t *config);
 int32_t bmds_k_audio_speak_info(int32_t fd, bmds_speak_info_t *info);
 
@@ -338,10 +340,12 @@ const struct bmds_k_table_t {
                 [BMDS_SYS_NET_SCAN] = (bmds_sys_fn_t)bmds_k_net_scan,
                 [BMDS_SYS_POWER_INFO] = (bmds_sys_fn_t)bmds_k_power_info,
                 [BMDS_SYS_POWER_WATCH] = (bmds_sys_fn_t)bmds_k_power_watch,
+                [BMDS_SYS_IMU_CONFIG] = (bmds_sys_fn_t)bmds_k_imu_config,
+                [BMDS_SYS_IMU_STATUS] = (bmds_sys_fn_t)bmds_k_imu_status,
         },
 };
 
-_Static_assert(SLOTS == BMDS_SYS_POWER_WATCH + 1, "every slot is in the table");
+_Static_assert(SLOTS == BMDS_SYS_IMU_STATUS + 1, "every slot is in the table");
 _Static_assert(sizeof(bmds_k_table) == 16 + SLOTS * sizeof(bmds_sys_fn_t), "table layout");
 
 const bmds_sys_t *bmds_k_sys_table(void) {

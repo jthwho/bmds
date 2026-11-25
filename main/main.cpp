@@ -111,8 +111,8 @@ namespace {
                 {"i2c", bmds::I2cBus::init},
                 {"lines", bmds::BoardLines::init},  // the board's IO expanders and power-on steps, before drivers
                 {"rtc", bmds::HardwareClock::init}, // a battery-backed clock: the time after a power-off
-                {"imu", bmds::Imu::init},           // a motion sensor: its wake-up read, its line let go
                 {"vfs", bmds::Vfs::init},
+                {"imu", bmds::Imu::init},             // a motion sensor: its wake-up read, its line let go; /dev/imu0
                 {"gpio", bmds::GpioChip::addFiles},   // /dev/gpiochip0 (devplan/io.md §3.9)
                 {"i2cdev", bmds::I2cBus::addFiles},   // /dev/i2c-N on the system's buses (devplan/io.md §11.3)
                 {"flash", bmds::FlashDisk::init},     // /flash: the board's own files, the update's records
