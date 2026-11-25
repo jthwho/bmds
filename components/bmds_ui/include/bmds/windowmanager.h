@@ -175,6 +175,13 @@ class WindowManager {
                 using Wheel = void (*)(void *arg, int notches);
 
                 /**
+                 * @brief The screen turned (devplan/tablet.md §2, phase 3): @p screen and
+                 *        @p workArea as they are now. Called with the window manager's lock held:
+                 *        it only queues.
+                 */
+                using ScreenChanged = void (*)(void *arg, const Rect &screen, const Rect &workArea);
+
+                /**
                  * @brief Pixels to scroll, as two fingers moved (devplan/tablet.md §2; the content
                  *        follows them: positive right and down). A window without it is given wheel
                  *        notches for them.
@@ -414,6 +421,7 @@ class WindowManager {
                                 bool        hidePointerWhileTyping = false; ///< Until the mouse moves again.
                                 Wheel       wheel = nullptr;                ///< May be null: the wheel ignored over it.
                                 Scroll      scroll = nullptr; ///< May be null: two fingers' scrolling as wheel notches.
+                                ScreenChanged screenChanged = nullptr; ///< May be null: the screen turned.
                                 uint8_t     client = 0;     ///< Its application's connection (`connect()`); 0: none.
                                 const char *kind = nullptr; ///< What it is, for `win list` (copied, `MaxKind` bytes).
                                 Dump        dump = nullptr; ///< May be null.
@@ -900,6 +908,15 @@ class WindowManager {
                  */
                 Error setFullScreen(uint8_t id, bool on);
 
+                /**
+                 * @brief While @p hold, the screen is landscape (a program's full screen,
+                 *        devplan/tablet.md §2 phase 3: turned there now if it is portrait), and
+                 *        turns asked meanwhile wait; released, the turn last asked is applied.
+                 * @return `Ok`, `InvalidState` (not running), or the turn's error.
+                 * @blocking
+                 */
+                Error holdLandscape(bool hold);
+
                 /** @brief Asks window @p id to redraw @p rect of its client area. */
                 Error invalidate(uint8_t id, const Rect &rect);
 
@@ -984,6 +1001,10 @@ class WindowManager {
                  */
                 void fontsChanged();
                 void rescaleLocked(); // the UI scale's frames (devplan/uiscale.md)
+                static void turnEntry(void *arg);     // the display's turn handler
+                void        applyTurn();              // its wanted turn, from run() (lock free)
+                Error       turnLocked(uint8_t turn); // a Surface::Turn
+                void        screenChangedLocked();    // a turn's new screen: the windows fitted
 
                 /**
                  * @brief Shows window @p id's outline with its top-left corner at
@@ -1073,6 +1094,7 @@ class WindowManager {
                                 const Icon *largeIcon = nullptr; // the owner's
                                 Wheel       wheel = nullptr;
                                 Scroll           scroll = nullptr;
+                                ScreenChanged    screenChanged = nullptr;
                                 uint8_t     client = 0;
                                 char        kind[MaxKind + 1] = {};
                                 Dump        dump = nullptr;
@@ -1283,6 +1305,9 @@ class WindowManager {
                 Mutex         _lock;
                 Display      *_display = nullptr;
                 bool _swallowPointer = false; // pointerEntry()'s: what woke the output, until its buttons are up
+                bool          _screenTold = false;     // a turn: each window's screenChanged called by run()
+                std::atomic<bool>   _turnAsked{false}; // the display's turn handler: run() applies it
+                bool                _turnHeld = false; // holdLandscape()
                 std::atomic<int8_t> _touchWanted{-1};  // applyPointer()'s touch mode for run() (-1: none)
                 bool                _frameTouch = false;     // the frames' sizes are touch mode's
                 bool          _eventTouch = false;     // applyPointer()'s event: a finger's

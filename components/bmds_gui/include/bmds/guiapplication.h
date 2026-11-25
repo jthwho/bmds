@@ -337,6 +337,7 @@ class GuiApplication {
                                         DragEnded, ///< Its drag ended: `drop.drag`, `width` the `DropAction` done.
                                         CloseRequested, ///< The user asked to close it (`GuiWindow::closeRequested()`).
                                         Scroll, ///< Two fingers scrolled: `x`, `y` hold the pixels (as `int16_t`).
+                                        ScreenChanged, ///< The screen turned (`GuiWindow::screenChanged()`).
                                 };
                                 Type                      type = Type::Post;
                                 uint8_t                   slot = 0; ///< The window's (its generation in `generation`).

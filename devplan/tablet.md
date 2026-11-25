@@ -116,3 +116,39 @@ The questions as they were asked:
   using the screen keeps the finger sizes.
 - Checked on the Tab5: the panel 80 px with touch mode on, 52 off, switched live by the setting;
   bmds0 (a mouse, no touch screen) unchanged. No ABI.
+
+### Phase 3: rotation at run time (2026-11-25)
+
+- **The surface turns in place:** a panel's surface 0 is always scanned through the PPA (even at
+  0°, which before scanned it directly), so `Surface::setTurn()` can change its turn: a quarter
+  turn swaps its sides over the same bytes (the tile maps and the line buffer sized for either
+  way), the picture black until drawn, every tile sent to the scan by the next two presents.
+  `Display::setTurn()` swaps the desktop's view and the glass's size with it. The window manager's
+  text strip is sized for the longer side.
+- **Who turns it:** the window manager, which draws it. The display keeps the turn asked
+  (`requestTurn()`: the setting, or auto-rotate) and tells its handler; the window manager's
+  loop applies it under its lock and fits the windows: one that filled the screen fills the new
+  one (the desktop), a full-width bar keeps its edge (the panel), maximized windows follow the
+  work area, the rest keep their size inside the screen (shrunk where it is narrower). The
+  window list's watchers are told (the panel takes the new screen); each window too (below).
+- **`display/rotation`** applies at once (no longer at `display start`); `held` follows the
+  motion sensor: a task (3 KB, made the first time) reads the accelerometer alone (25 Hz, the
+  gyroscope off: `Imu::acquire(false)`) four times a second while the picture shows, and asks
+  for a turn once the same edge has been up for three readings (lying flat changes nothing);
+  with the picture off it lets the sensor go.
+- **A program's full screen is landscape:** `WindowManager::holdLandscape()` turns a portrait
+  screen to the landscape turn (the setting's, else the board's) while it lasts, and turns asked
+  meanwhile wait until it ends.
+- **The ABI** (2026-11-25): `BMDS_SURFACE_MAX_SIDE` (2048: a surface's width and height each at most
+  that, room for larger screens than these; the width was at most 1280, the height 720),
+  `BMDS_EVENT_SCREEN` (9: the screen's size, its turn, the work area's size) to every open surface,
+  `bmds_surface_info_t` grown 60 → 72 bytes (`screen_width`, `screen_height`, `rotation`); a surface
+  taller or wider than the landscape screen stays a window (cut at the screen's edges, as a large
+  window always was). The GUI protocol's `Window.screenChanged(Rect screen, Rect workArea)` (logical
+  pixels) to every shown window, and Angel's `Window::onScreenChanged`; window sizes, minimum sizes,
+  a canvas's preferred size and the GUI's other lengths, up to 2048 (were 1280, heights 720). Locked
+  in `abilock.c`, `gui.lock` and `api.lock`.
+- **Checked:** the user turned the Tab5 all ways with auto-rotate; `progtest screen 15` opened a
+  720×1280 surface, read the screen from the info (an older 60-byte info untouched), was refused a
+  2049-pixel side (2048×2048 opened: 16 MB), and was told the turn to portrait (720×1280 at 0°, work
+  area 720×1200). bmds0 (HDMI) unchanged.

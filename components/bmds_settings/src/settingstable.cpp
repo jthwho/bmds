@@ -181,8 +181,8 @@ namespace SettingsTable {
                         section("Panel"),
                         {.key = "display/rotation",
                          .label = "Rotation",
-                         .choices = "auto=The board's|0=0 (as the glass is)|90=90 clockwise|180=180|270=270 clockwise",
-                         .flags = AtStart},
+                         .choices = "auto=The board's|0=0 (as the glass is)|90=90 clockwise|180=180|270=270 clockwise|"
+                                    "held=As it's held (the motion sensor)"},
                         {.key = "display/brightness", .label = "Brightness", .unit = "%", .editor = E::Slider},
                         section("Output"),
                         {.key = "display/output",

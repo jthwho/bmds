@@ -154,7 +154,8 @@ class Surface {
                  * @brief Allocates the buffers (PSRAM, DMA-capable), black, and the
                  *        2D-DMA it draws with. @p lifetime `System` for surface 0's, kept
                  *        while the display runs (placed apart from blocks that come and go:
-                 *        `devplan/psramwindow.md` §3f). @p turn: scanned turned (double
+                 *        `devplan/psramwindow.md` §3f). @p turn (or @p turnable, even at
+                 *        `Turn::None`, so that `setTurn()` may turn it later): scanned turned (double
                  *        buffered whatever @p buffering says: a buffer drawn, two scanned),
                  *        and @p shownHeight tall on the screen (0: its own height): a shorter
                  *        picture (a program's full screen) is scaled up as it is turned, by
@@ -167,7 +168,22 @@ class Surface {
                  */
                 Error start(uint16_t width, uint16_t height, Buffering buffering,
                             Memory::Lifetime lifetime = Memory::Lifetime::Normal, Turn turn = Turn::None,
-                            uint16_t shownHeight = 0);
+                            uint16_t shownHeight = 0, bool turnable = false);
+
+                /**
+                 * @brief Turns it onto the scan another way, in place (devplan/tablet.md §2,
+                 *        phase 3): a quarter turn from before swaps its sides (the same bytes);
+                 *        the picture is black until drawn again, and every tile goes to the scan
+                 *        by the next two presents. Nothing may draw meanwhile (the caller's lock).
+                 * @return `Ok`, `InvalidState` (not started turned or turnable, or scaled up:
+                 *         a program's full screen), `Invalid` (a side not a multiple of `Align`),
+                 *         or the swap's wait's error.
+                 * @blocking
+                 */
+                Error setTurn(Turn turn);
+
+                /** @brief Returns true if scanned through the PPA (turned, or turnable): `setTurn()` works. */
+                bool isTurned() const { return _turned; }
 
                 /** @brief Frees everything. Not while a scanout shows it. Idempotent. */
                 void stop();
@@ -180,7 +196,7 @@ class Surface {
                 Buffering buffering() const { return _buffering; }
                 Turn      turn() const { return _turn; }
                 /** @brief Returns the rows it fills on the screen, turned (`start()`); else its height. */
-                uint16_t shownHeight() const { return _turn != Turn::None ? _shownHeight : _height; }
+                uint16_t shownHeight() const { return _turned ? _shownHeight : _height; }
 
                 /** @brief Returns the bytes from one line to the next. */
                 size_t stride() const { return size_t(_width) * BytesPerPixel; }
@@ -411,7 +427,7 @@ class Surface {
 
                 /** @brief Returns the buffer being shown (turned: the picture as drawn). */
                 const uint8_t *shown() const {
-                        return _turn != Turn::None ? _buffers[0] : _buffers[_front.load(std::memory_order_acquire)];
+                        return _turned ? _buffers[0] : _buffers[_front.load(std::memory_order_acquire)];
                 }
 
                 /**
@@ -419,7 +435,7 @@ class Surface {
                  *        for (in a present's hook, the picture it presents); single, the shown one.
                  */
                 const uint8_t *drawn() const {
-                        if (_turn != Turn::None) return _buffers[0];
+                        if (_turned) return _buffers[0];
                         const uint32_t front = _front.load(std::memory_order_acquire);
                         return _buffers[_buffering == Buffering::Double ? front ^ 1 : front];
                 }
@@ -454,17 +470,17 @@ class Surface {
                 // semaphores may be on stacks in PSRAM, are woken by notifyFromIsr() afterwards.
                 [[gnu::always_inline]] const uint8_t *askedFromIsr() const {
                         const uint32_t i = _front.load(std::memory_order_relaxed) ^ 1;
-                        return _turn != Turn::None ? _scan[i] : _buffers[i];
+                        return _turned ? _scan[i] : _buffers[i];
                 }
                 // The scan's side: turned, the scan buffers and their (turned) size.
-                const uint8_t *scanBuffer(uint32_t i) const { return _turn != Turn::None ? _scan[i] : _buffers[i]; }
+                const uint8_t *scanBuffer(uint32_t i) const { return _turned ? _scan[i] : _buffers[i]; }
                 const uint8_t *scanned() const { return scanBuffer(_front.load(std::memory_order_acquire)); }
                 bool           isQuarterTurned() const { return _turn == Turn::Cw90 || _turn == Turn::Ccw90; }
                 uint16_t       scanWidth() const { return isQuarterTurned() ? shownHeight() : _width; }
                 uint16_t       scanHeight() const { return isQuarterTurned() ? _width : shownHeight(); }
                 // Turned, the scan buffers are RGB565 (devplan/tab5.md step 18: a third less for the scan
                 // to read and the PPA to write), and the link carries them so to the panel.
-                size_t scanBytesPerPixel() const { return _turn != Turn::None ? 2 : BytesPerPixel; }
+                size_t scanBytesPerPixel() const { return _turned ? 2 : BytesPerPixel; }
                 size_t scanStride() const { return size_t(scanWidth()) * scanBytesPerPixel(); }
                 // A present waits to be swapped in, and no hold keeps it waiting.
                 [[gnu::always_inline]] bool swapDueFromIsr() const {
@@ -513,7 +529,10 @@ class Surface {
 
                 uint8_t              *_buffers[2] = {};
                 uint8_t              *_scan[2] = {};  // turned: the scan's buffers
+                static size_t         tileWordsFor(uint16_t width, uint16_t height);
+                void                  setTiles();
                 Ppa                  *_ppa = nullptr; // turned: the PPA that turns
+                bool                  _turned = false; // scanned through the PPA (even at Turn::None)
                 Turn                  _turn = Turn::None;
                 uint16_t              _shownHeight = 0; // turned: the rows it fills, scaled up to them
                 uint8_t              *_line = nullptr;  // a fill's line, internal RAM

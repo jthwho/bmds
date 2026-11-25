@@ -54,7 +54,8 @@ namespace {
         constinit I2cDevice          *device = nullptr;
         constinit StaticObject<Mutex> lockObject;
         constinit Imu::Wake           woke = Imu::Wake::None;
-        constinit uint32_t            users = 0; // acquire()'s
+        constinit uint32_t            users = 0;      // acquire()'s, both sensors
+        constinit uint32_t            accelUsers = 0; // acquire(false)'s: the accelerometer, 25 Hz
 
         // What the chip runs now (applyLocked()), for everyone reading it.
         struct ChipState {
@@ -186,7 +187,8 @@ namespace {
         // wants it, the FIFO); off with none.
         Error applyLocked() {
                 size_t   n = 0;
-                uint32_t rate = users != 0 ? 100 : 0, acc = users != 0 ? 4 : 2, gyr = users != 0 ? 1000 : 125;
+                uint32_t rate = users != 0 ? 100 : (accelUsers != 0 ? 25 : 0);
+                uint32_t acc = users + accelUsers != 0 ? 4 : 2, gyr = users != 0 ? 1000 : 125;
                 bool     gyro = users != 0;
                 for (ImuFile *f : streams) {
                         if (f == nullptr) continue;
@@ -197,7 +199,7 @@ namespace {
                         gyr = c.gyroRangeDps > gyr ? c.gyroRangeDps : gyr;
                         gyro = gyro || (c.flags & ImuFile::Gyro) != 0;
                 }
-                if (users == 0 && n == 0) {
+                if (users == 0 && accelUsers == 0 && n == 0) {
                         now = ChipState{};
                         return sleepLocked();
                 }
@@ -311,20 +313,22 @@ namespace {
 
 } // namespace
 
-Error Imu::acquire() {
+Error Imu::acquire(bool gyro) {
         if (device == nullptr) return Error::NotSupported;
         Mutex::Locker locker(*lockObject, WaitForever);
-        ++users;
+        uint32_t     &count = gyro ? users : accelUsers;
+        ++count;
         const Error err = applyLocked();
-        if (err.isError()) --users;
+        if (err.isError()) --count;
         return err;
 }
 
-void Imu::release() {
+void Imu::release(bool gyro) {
         if (device == nullptr) return;
         Mutex::Locker locker(*lockObject, WaitForever);
-        if (users == 0) return;
-        --users;
+        uint32_t     &count = gyro ? users : accelUsers;
+        if (count == 0) return;
+        --count;
         (void)applyLocked();
         return;
 }
@@ -381,7 +385,7 @@ Imu::Running Imu::running() {
 Result<Imu::Sample> Imu::read() {
         if (device == nullptr) return makeError<Sample>(Error::NotSupported);
         Mutex::Locker locker(*lockObject, WaitForever);
-        if (users == 0) return makeError<Sample>(Error::InvalidState);
+        if (users + accelUsers == 0) return makeError<Sample>(Error::InvalidState);
         uint8_t raw[12], temp[2];
         Error   err = get(AccData, raw, sizeof(raw));
         if (err.isOk()) err = get(Temperature, temp, sizeof(temp));

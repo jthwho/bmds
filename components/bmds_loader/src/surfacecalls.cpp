@@ -11,6 +11,7 @@
 
 #include <cstring>
 #include <bmds/errno.h>
+#include <bmds/display.h>
 #include <bmds/memory.h>
 #include <bmds/process.h>
 #include <bmds/programicons.h>
@@ -47,7 +48,8 @@ namespace {
                               BMDS_EVENT_PRESENTED == uint32_t(ProgramSurface::EventType::Presented) &&
                               BMDS_EVENT_CLOSE == uint32_t(ProgramSurface::EventType::Close) &&
                               BMDS_EVENT_ACTION == uint32_t(ProgramSurface::EventType::Action) &&
-                              BMDS_EVENT_PAD == uint32_t(ProgramSurface::EventType::Pad),
+                              BMDS_EVENT_PAD == uint32_t(ProgramSurface::EventType::Pad) &&
+                              BMDS_EVENT_SCREEN == uint32_t(ProgramSurface::EventType::Screen),
                       "the ABI's events");
         static_assert(BMDS_KEY_DOWN == ProgramSurface::KeyDown && BMDS_KEY_UP == ProgramSurface::KeyUp &&
                               BMDS_KEY_REPEAT == ProgramSurface::KeyRepeat,
@@ -281,6 +283,12 @@ int32_t bmds_k_surface_control(int32_t fd, uint32_t op, void *arg, uint32_t size
                         i.dropped = k.dropped;
                         i.picture_width = k.width;
                         i.picture_height = k.height;
+                        // The screen now (devplan/tablet.md §2, phase 3: a turn changes it).
+                        if (auto [d, derr] = bmds::Display::display(0); derr.isOk() && d->isRunning()) {
+                                i.screen_width = d->timing().hActive;
+                                i.screen_height = d->timing().vActive;
+                                i.rotation = uint32_t(d->turn()) * 90;
+                        }
                         return bmds::detail::copyOut(i, static_cast<bmds_surface_info_t *>(arg));
                 }
                 case BMDS_SURFACE_IMAGE: { // devplan/games.md §25

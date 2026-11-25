@@ -518,3 +518,9 @@ GUI_METHOD(DetailsView, setRow, None, Int, List)
  * a window that says devicePixels (set before show) has its numbers, and its widgets', in the
  * screen's own pixels, and its canvases drawn sharp. Hello's display values add "scale" (percent) */
 GUI_PROP(Window, devicePixels, Bool, RW)
+
+/* ---- 2026-11-25 (devplan/tablet.md §2, phase 3): the screen turns (a tablet held another way):
+ * every shown window is told screenChanged(screen, workArea), the two rectangles Hello's display
+ * values gave, in logical pixels. A window the turn left too large is fitted to the screen first
+ * (told resized as usual) */
+GUI_EVENT(Window, screenChanged, On, Rect, Rect)

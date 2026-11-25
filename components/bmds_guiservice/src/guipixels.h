@@ -32,6 +32,12 @@ namespace GuiPixels {
         /** @brief A method's mask bit for its result (the arguments' are bits 0 to 5). */
         inline constexpr uint8_t Result = 0x80;
 
+        /**
+         * @brief The longest length a property or argument takes: a window's or canvas's side, a
+         *        splitter's, a column's (BMDS_SURFACE_MAX_SIDE's, either side of a turned screen).
+         */
+        inline constexpr int64_t MaxLength = 2048;
+
         struct Entry {
                         const char *cls;
                         const char *name;
@@ -70,6 +76,7 @@ namespace GuiPixels {
                 {"ItemView", "menuRequested", 0b110},
                 {"TreeView", "menuRequested", 0b110},
                 {"Shell", "workAreaChanged", 0b1},
+                {"Window", "screenChanged", 0b11},
         };
 
         constexpr bool same(const char *a, const char *b) {
@@ -89,12 +96,12 @@ namespace GuiPixels {
 
         /**
          * @brief A program's logical @p n in device pixels at @p percent. A length the screen
-         *        held (1280 at most) stays within it: what was in a property's range stays in.
+         *        held (`MaxLength` at most) stays within it: what was in a property's range stays in.
          */
         constexpr int64_t in(int64_t n, uint16_t percent) {
                 if (percent == 100 || n < -4095 || n > 4095) return n;
                 const int64_t v = UiScale::px(int(n), percent);
-                return n <= 1280 && v > 1280 ? 1280 : v;
+                return n <= MaxLength && v > MaxLength ? MaxLength : v;
         }
 
         /** @brief Device pixels @p n in a program's logical ones at @p percent (rounded). */

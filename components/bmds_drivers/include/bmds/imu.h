@@ -44,14 +44,15 @@ namespace Imu {
 
         /**
          * @brief A user starts: the first loads its configuration if the chip lost it (8 KB, about
-         *        0.3 s) and turns the accelerometer and gyroscope on.
+         *        0.3 s) and turns the accelerometer and gyroscope on (@p gyro false: the
+         *        accelerometer alone at 25 Hz, unless another wants more: auto-rotate's).
          * @return `Ok`, `NotSupported` (none), or the chip's error.
          * @blocking
          */
-        Error acquire();
+        Error acquire(bool gyro = true);
 
-        /** @brief A user is done: the last turns them off. @blocking */
-        void release();
+        /** @brief A user is done (@p gyro as it acquired): the last turns them off. @blocking */
+        void release(bool gyro = true);
 
         /** @brief A reading. */
         struct Sample {

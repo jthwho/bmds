@@ -192,6 +192,7 @@ class ClientWindow final : public GuiWindow {
         protected:
                 void closedByManager() override;
                 void closeRequested() override;
+                void screenChanged() override;
                 void resized() override;
                 void activeChanged() override;
                 bool keyUnused(const KeyEvent &event) override;

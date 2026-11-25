@@ -469,7 +469,7 @@ namespace {
                                    static_cast<unsigned long long>(ss.forwardUs),
                                    static_cast<unsigned>(ss.forwardUsMax), static_cast<unsigned long long>(ss.waitUs),
                                    static_cast<unsigned>(ss.waitUsMax));
-                if (surface.turn() != Surface::Turn::None) {
+                if (surface.isTurned()) {
                         static constexpr const char *Turns[] = {"", "90", "180", "270"};
                         ctx.printf("Turned:   %s degrees clockwise onto the panel; %u PPA jobs, %llu pixels, %llu us "
                                    "(%u at most)\n",

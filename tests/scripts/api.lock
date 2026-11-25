@@ -4147,3 +4147,7 @@ void DetailsView::setRow(int, const string[]&in)
 # 2026-11-24 (devplan/uiscale.md §6): a window whose numbers are device pixels.
 bool Window::get_devicePixels() const
 void Window::set_devicePixels(bool)
+
+# 2026-11-25 (devplan/tablet.md §2, phase 3): a window told the screen turned.
+funcdef void RectRectCallback(const Rect&in, const Rect&in)
+void Window::onScreenChanged(RectRectCallback@)

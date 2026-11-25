@@ -196,8 +196,41 @@ class Display {
                 /** @brief Returns how surface 0 is turned onto the scan (a panel's `display/rotation`). */
                 Surface::Turn turn() const { return _surface.turn(); }
 
-                /** @brief Returns the turn `display/rotation` asks of a panel (the board's for `auto`). */
+                /**
+                 * @brief Returns the turn `display/rotation` asks of a panel (the board's for `auto`,
+                 *        and for `held` until the motion sensor says).
+                 */
                 static Surface::Turn rotation();
+
+                /**
+                 * @brief Returns the landscape turn: `display/rotation`'s if it is one, else the
+                 *        board's (a program's full screen is shown landscape).
+                 */
+                static Surface::Turn landscapeTurn();
+
+                /** @brief Told that `wantedTurn()` changed: whoever draws turns it (`setTurn()`). */
+                using TurnHandler = void (*)(void *arg);
+
+                /** @brief Sets the handler (the window manager's; null: none). */
+                void setTurnHandler(TurnHandler handler, void *arg);
+
+                /**
+                 * @brief Asks for surface 0 turned @p turn (the setting, or auto-rotate): the
+                 *        handler told. A monitor's isn't turned. @nonblocking
+                 */
+                void requestTurn(Surface::Turn turn);
+
+                /** @brief Returns the turn last asked for (`requestTurn()`, or `start()`'s). */
+                Surface::Turn wantedTurn() const { return _wantedTurn.load(std::memory_order_acquire); }
+
+                /**
+                 * @brief Turns surface 0 @p turn in place (devplan/tablet.md, phase 3): its sides
+                 *        swapped for a quarter turn from before, black until drawn. The caller
+                 *        draws it and holds its drawing meanwhile (the window manager, locked).
+                 * @return `Ok`, or `Surface::setTurn()`'s error (a monitor's: `InvalidState`).
+                 * @blocking
+                 */
+                Error setTurn(Surface::Turn turn);
 
                 /**
                  * @brief Returns the display's density in pixels an inch, as the desktop's pixels lie
@@ -257,6 +290,9 @@ class Display {
                 Surface     _surface;
                 VideoTiming       _timing; // as sent
                 VideoTiming       _view;   // as the desktop sees it (timing())
+                std::atomic<Surface::Turn> _wantedTurn{Surface::Turn::None}; // requestTurn()'s
+                std::atomic<TurnHandler>   _turnHandler{nullptr};
+                void                      *_turnHandlerArg = nullptr;
                 uint16_t          _widthMm = 0; // the picture's size on the glass, as the view stands
                 uint16_t          _heightMm = 0;
                 const char *_owner = nullptr;

@@ -2565,16 +2565,28 @@ typedef struct bmds_adc_sample_t {
 /**
  * @brief Open in a maximized window (appended 2026-10-15, devplan/luckyduck.md §15). With `width`
  *        and `height` both 0 the surface is the maximized window's client area at scale 1 (at
- *        most 1280×720, its width down to a multiple of 4): `BMDS_SURFACE_INFO`'s `picture_width`
- *        and `picture_height` say what it got. A size given is kept (scaled as any window's).
+ *        most `BMDS_SURFACE_MAX_SIDE` each way, its width down to a multiple of 4):
+ *        `BMDS_SURFACE_INFO`'s `picture_width` and `picture_height` say what it got. A size given
+ *        is kept (scaled as any window's).
  */
 #define BMDS_SURFACE_MAXIMIZED 0x8u
+
+/**
+ * @brief A surface's longest side (appended 2026-11-25, devplan/tablet.md §2, phase 3): its width
+ *        and its height each at most this, so a turned screen's portrait (720×1280) fits as its
+ *        landscape (1280×720) does, with room for larger screens. Before, the width was at most
+ *        1280 and the height 720. A surface this large may not fit in memory (`BMDS_ENOMEM`). A
+ *        window shows a picture larger than the screen cut at its edges; full screen takes one no
+ *        larger than the screen in landscape (else it stays a window). `BMDS_EVENT_SCREEN` tells
+ *        of a turn.
+ */
+#define BMDS_SURFACE_MAX_SIDE 2048u
 
 /** @brief A surface to open (`surface_open`). */
 typedef struct bmds_surface_config_t {
                 uint32_t    size;     /**< Set by the caller: `sizeof(bmds_surface_config_t)`. */
-                uint32_t    width;    /**< Pixels: a multiple of 4, at most 1280 (0: see `BMDS_SURFACE_MAXIMIZED`). */
-                uint32_t    height;   /**< Pixels: at most 720 (0: see `BMDS_SURFACE_MAXIMIZED`). */
+                uint32_t    width;    /**< Pixels: a multiple of 4, at most `BMDS_SURFACE_MAX_SIDE` (0: see `BMDS_SURFACE_MAXIMIZED`). */
+                uint32_t    height;   /**< Pixels: at most `BMDS_SURFACE_MAX_SIDE` (0: see `BMDS_SURFACE_MAXIMIZED`). */
                 uint32_t    format;   /**< `BMDS_PIXEL_L8`, `BMDS_PIXEL_RGB565` or `BMDS_PIXEL_BGR24`. */
                 uint32_t    buffers;  /**< 2 or 3. */
                 uint32_t    flags;    /**< `BMDS_SURFACE_...`, or 0. */
@@ -2720,6 +2732,9 @@ typedef struct bmds_surface_info_t {
                 uint32_t dropped;  /**< Presents replaced before they were shown. */
                 uint32_t picture_width; /**< The surface's own size, its buffers' (appended 2026-10-15). */
                 uint32_t picture_height;
+                uint32_t screen_width;  /**< The screen now, its pixels (appended 2026-11-25: a turn changes it). */
+                uint32_t screen_height;
+                uint32_t rotation; /**< The screen's turn on its panel, degrees clockwise (0, 90, 180, 270). */
 } bmds_surface_info_t;
 
 /**
@@ -2812,6 +2827,16 @@ typedef struct bmds_surface_blit_t {
 #define BMDS_EVENT_PAD                                                                                                 \
         8u /**< A gamepad's control changed, or a pad came or went: flags `BMDS_PAD_BUTTON`... data[0] the pad's
                     number (pad0 is 0), the rest by flags. The focused surface's only. */
+
+/**
+ * @brief The screen turned (appended 2026-11-25, devplan/tablet.md §2, phase 3): data[0] its size
+ *        now (width | height << 16, its pixels), data[1] its turn on the panel (degrees clockwise),
+ *        data[2] the work area's size (width | height << 16: a maximized window's room, frame
+ *        included). Every open surface is told. A surface opened `BMDS_SURFACE_MAXIMIZED` at 0×0
+ *        that wants to fill the new shape opens another; one that doesn't is cut or centred as
+ *        before. While a surface is full screen, the screen stays landscape and nothing is told.
+ */
+#define BMDS_EVENT_SCREEN 9u
 
 /** @brief `BMDS_EVENT_KEY`'s flags. */
 #define BMDS_KEY_DOWN 0x1u

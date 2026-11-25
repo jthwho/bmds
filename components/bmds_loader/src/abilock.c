@@ -830,6 +830,8 @@ _Static_assert(BMDS_EVENT_KEY == 1 && BMDS_EVENT_POINTER == 2 && BMDS_EVENT_WHEE
                        BMDS_EVENT_PRESENTED == 5 && BMDS_EVENT_CLOSE == 6 && BMDS_EVENT_ACTION == 7 &&
                        BMDS_EVENT_PAD == 8,
                "ABI: event types");
+_Static_assert(BMDS_EVENT_SCREEN == 9 && BMDS_SURFACE_MAX_SIDE == 2048,
+               "ABI: the screen's event, a surface's side (appended 2026-11-25)");
 _Static_assert(BMDS_KEY_DOWN == 1 && BMDS_KEY_UP == 2 && BMDS_KEY_REPEAT == 4, "ABI: key flags");
 _Static_assert(BMDS_PAD_BUTTON == 1 && BMDS_PAD_AXIS == 2 && BMDS_PAD_ATTACHED == 3 && BMDS_PAD_DETACHED == 4,
                "ABI: pad event flags");
@@ -871,7 +873,11 @@ _Static_assert(offsetof(bmds_surface_info_t, full_screen) == 4 && offsetof(bmds_
                        offsetof(bmds_surface_info_t, frames) == 40 && offsetof(bmds_surface_info_t, dropped) == 48 &&
                        offsetof(bmds_surface_info_t, picture_width) == 52 &&
                        offsetof(bmds_surface_info_t, picture_height) == 56 &&
-                       sizeof(bmds_surface_info_t) == 60, /* 52 before picture_width/height (2026-10-15) */
+                       offsetof(bmds_surface_info_t, screen_width) == 60 &&
+                       offsetof(bmds_surface_info_t, screen_height) == 64 &&
+                       offsetof(bmds_surface_info_t, rotation) == 68 &&
+                       sizeof(bmds_surface_info_t) == 72, /* 52 before picture_width/height (2026-10-15), 60 before
+                                                             screen_width/height and rotation (2026-11-25) */
                "ABI: bmds_surface_info_t");
 _Static_assert(offsetof(bmds_surface_event_t, flags) == 4 && offsetof(bmds_surface_event_t, time_ns) == 8 &&
                        offsetof(bmds_surface_event_t, data) == 16 && sizeof(bmds_surface_event_t) == 32,

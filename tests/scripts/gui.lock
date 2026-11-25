@@ -418,3 +418,6 @@ method DetailsView.setRow(Int, List) -> None
 
 # 2026-11-24 (devplan/uiscale.md §6): a window whose numbers are device pixels.
 property Window.devicePixels Bool RW
+
+# 2026-11-25 (devplan/tablet.md §2, phase 3): the screen turned, told to every window.
+event Window.screenChanged(Rect, Rect) on

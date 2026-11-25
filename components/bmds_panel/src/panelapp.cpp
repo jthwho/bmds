@@ -1682,6 +1682,14 @@ namespace {
 
         void PanelApp::windowsChanged(void *arg) {
                 auto *self = static_cast<PanelApp *>(arg);
+                // The screen turned (devplan/tablet.md, phase 3): the window manager fitted the
+                // panel and the desktop to it; the menus and balloons place by it.
+                const Rect screen = self->_app.windowManager().screen();
+                if (!screen.isEmpty() && screen != self->_screen) {
+                        self->_screen = screen;
+                        if (self->_notify != nullptr && self->_panel != nullptr)
+                                self->_notify->setPanel(self->_bottom, self->_panel->reserve());
+                }
                 if (self->_windows == nullptr) return;
                 // Without the memory for the list, as it was (the next change tries again).
                 auto [infos, err] = self->_app.windowManager().windows();

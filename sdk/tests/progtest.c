@@ -1820,6 +1820,76 @@ static int audio_capture(uint32_t device_rate) {
 }
 
 /* /dev/imu0 (devplan/imu.md §3): a stream at 200 Hz, another at 25 beside it; the board still. */
+/*
+ * The screen's turn (devplan/tablet.md §2, phase 3): a portrait surface (720×1280, refused before
+ * the limit widened to BMDS_SURFACE_MAX_SIDE), the info's screen, and with SECONDS a BMDS_EVENT_SCREEN awaited while the
+ * screen is turned from elsewhere (display/rotation), the info's screen then the event's.
+ */
+static int64_t screen_now_ns(void) {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static int screen(const char *arg) {
+        bmds_surface_config_t c = {sizeof(c), 720, 1280, BMDS_PIXEL_RGB565, 2, 0, 0, 0, "screen"};
+        const int32_t         fd = bmds_surface_open(&c);
+        if (fd == -BMDS_ENODEV || fd == -BMDS_ENOTSUP) {
+                printf("screen: no desktop here\n");
+                return 0;
+        }
+        CHECK(fd >= 0);
+        bmds_surface_info_t info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        CHECK(bmds_surface_control(fd, BMDS_SURFACE_INFO, &info, sizeof(info)) == 0);
+        CHECK(info.picture_width == 720 && info.picture_height == 1280);
+        CHECK(info.screen_width * info.screen_height == 1280u * 720u);
+        CHECK(info.rotation % 90 == 0 && info.rotation < 360);
+        printf("screen: %ux%u turned %u\n", (unsigned)info.screen_width, (unsigned)info.screen_height,
+               (unsigned)info.rotation);
+        /* An older program's info (60 bytes): the new fields not written past its size. */
+        uint8_t old[72];
+        memset(old, 0xa5, sizeof(old));
+        ((bmds_surface_info_t *)old)->size = 60;
+        CHECK(bmds_surface_control(fd, BMDS_SURFACE_INFO, old, 60) == 0);
+        CHECK(old[60] == 0xa5 && old[71] == 0xa5);
+        /* Too big still: a side past BMDS_SURFACE_MAX_SIDE. */
+        bmds_surface_config_t big = c;
+        big.height = BMDS_SURFACE_MAX_SIDE + 1;
+        CHECK(bmds_surface_open(&big) == -BMDS_EINVAL);
+        /* The largest: opens (a window cut at the screen's edges), or there isn't the memory. */
+        big.width = big.height = BMDS_SURFACE_MAX_SIDE;
+        const int32_t largest = bmds_surface_open(&big);
+        CHECK(largest >= 0 || largest == -BMDS_ENOMEM);
+        printf("screen: %ux%u %s\n", (unsigned)big.width, (unsigned)big.height, largest >= 0 ? "opened" : "no memory");
+        if (largest >= 0) close(largest);
+        const int seconds = atoi(arg);
+        if (seconds > 0) {
+                printf("screen: turn it (display/rotation) within %d s\n", seconds);
+                const int64_t end = screen_now_ns() + (int64_t)seconds * 1000000000;
+                int           told = 0;
+                while (!told && screen_now_ns() < end) {
+                        bmds_surface_event_t ev;
+                        struct pollfd        pf = {fd, POLLIN, 0};
+                        if (poll(&pf, 1, 200) <= 0) continue;
+                        if (read(fd, &ev, sizeof(ev)) != (long)sizeof(ev)) continue;
+                        if (ev.type != BMDS_EVENT_SCREEN) continue;
+                        told = 1;
+                        printf("screen: told %ux%u turned %u, work area %ux%u\n", (unsigned)(ev.data[0] & 0xffff),
+                               (unsigned)(ev.data[0] >> 16), (unsigned)ev.data[1], (unsigned)(ev.data[2] & 0xffff),
+                               (unsigned)(ev.data[2] >> 16));
+                        CHECK(bmds_surface_control(fd, BMDS_SURFACE_INFO, &info, sizeof(info)) == 0);
+                        CHECK(info.screen_width == (ev.data[0] & 0xffff) && info.screen_height == ev.data[0] >> 16 &&
+                              info.rotation == ev.data[1]);
+                }
+                CHECK(told);
+        }
+        CHECK(close(fd) == 0);
+        printf("screen: ok\n");
+        return 0;
+}
+
 static int imu(void) {
         int fd = open("/dev/imu0", O_RDONLY);
         if (fd < 0 && (errno == ENOENT || errno == ENODEV)) {
@@ -6352,7 +6422,7 @@ int main(int argc, char **argv) {
                         "usage: progtest status|exit|leak|env|tty|float|files|time|sleep|term|lines|raw|mem|random|cwd|"
                         "spin|calls|posix|abort|spawn|scripts|signals|catch|ignore|fd|ppid|exec|orphan|tree|poll|"
                         "threads|"
-                        "threadspin|filetype|audio|decode|rt|midi|synth|speech|mididecode|hog|stats|tasks|"
+                        "threadspin|filetype|audio|screen|decode|rt|midi|synth|speech|mididecode|hog|stats|tasks|"
                         "procs|"
                         "system|notify|expand|image|fonts|net|netwatch|rtnet|tls|sched|ptp|netfs|faults|umode|rommap "
                         "[arg]\n");
@@ -6372,6 +6442,7 @@ int main(int argc, char **argv) {
         }
         if (strcmp(what, "audio") == 0) return audio();
         if (strcmp(what, "imu") == 0) return imu();
+        if (strcmp(what, "screen") == 0) return screen(arg);
         if (strcmp(what, "decode") == 0) return decode(arg);
         if (strcmp(what, "rt") == 0) return rt();
         if (strcmp(what, "midi") == 0) return midi();

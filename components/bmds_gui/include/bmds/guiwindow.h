@@ -284,6 +284,13 @@ class GuiWindow : public Widget {
                 virtual void closeRequested();
 
                 /**
+                 * @brief The screen turned (devplan/tablet.md §2, phase 3): the window manager
+                 *        has fitted this window to it already (`resized()` told). The default:
+                 *        nothing.
+                 */
+                virtual void screenChanged() {}
+
+                /**
                  * @brief Draws what its client area should show into @p pixels (B, G,
                  *        R; `win check`, a test aid), when the config says it can.
                  *        On the caller's task, the window manager locked.
@@ -340,6 +347,7 @@ class GuiWindow : public Widget {
                 static void resizedEntry(void *arg, uint16_t width, uint16_t height);
                 static void wheelEntry(void *arg, int notches);
                 static void scrollEntry(void *arg, int dx, int dy);
+                static void screenEntry(void *arg, const Rect &screen, const Rect &workArea);
                 static void flickEntry(void *arg);
                 void        scroll(int dx, int dy);
                 void        flickTick();

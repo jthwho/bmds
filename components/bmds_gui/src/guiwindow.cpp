@@ -70,6 +70,7 @@ Error GuiWindow::show(const Rect &rect) {
         c.resized = resizedEntry;
         c.wheel = wheelEntry;
         c.scroll = scrollEntry;
+        c.screenChanged = screenEntry;
         c.mouse = mouseEntry;
         c.drop = dropEntry;
         c.arg = this;
@@ -494,6 +495,13 @@ void GuiWindow::wheelEntry(void *arg, int notches) {
         return;
 }
 
+void GuiWindow::screenEntry(void *arg, const Rect &, const Rect &) {
+        GuiApplication::Event e;
+        e.type = Type::ScreenChanged;
+        static_cast<GuiWindow *>(arg)->queue(e);
+        return;
+}
+
 void GuiWindow::scrollEntry(void *arg, int dx, int dy) {
         GuiApplication::Event e;
         e.type = Type::Scroll;
@@ -648,6 +656,9 @@ void GuiWindow::handle(const GuiApplication::Event &event) {
                         break;
                 case Type::CloseRequested:
                         if (isShown()) closeRequested();
+                        break;
+                case Type::ScreenChanged:
+                        if (isShown()) screenChanged();
                         break;
                 default: break;
         }

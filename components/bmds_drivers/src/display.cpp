@@ -7,12 +7,16 @@
  */
 
 #include <cmath>
+#include <utility>
 #include <cstdlib>
 #include <sdkconfig.h>
 #include <bmds/board.h>
 #include <bmds/display.h>
 #include <bmds/i2cbus.h>
+#include <bmds/imu.h>
 #include <bmds/log.h>
+#include <bmds/semaphore.h>
+#include <bmds/task.h>
 #include <bmds/staticobject.h>
 #include <bmds/sysconf.h>
 #include <bmds/system.h>
@@ -38,9 +42,10 @@ namespace {
                      nullptr, nullptr)
 
         BMDS_SYSCONF(displayRotation, "display/rotation", Config::Type::Enum, "auto",
-                     "A panel's picture turned clockwise (0, 90, 180, 270), or auto: the board's (the Tab5: 270, "
-                     "landscape); taken at 'display start'. No effect on HDMI",
-                     0, 0, "auto|0|90|180|270", nullptr)
+                     "A panel's picture turned clockwise (0, 90, 180, 270), auto: the board's (the Tab5: 270, "
+                     "landscape), or held: as the board is held (its motion sensor; devplan/tablet.md). Applied "
+                     "at once. No effect on HDMI",
+                     0, 0, "auto|0|90|180|270|held", nullptr)
 
         constinit StaticObject<SysConf::Watcher> outputWatcher;
 
@@ -57,6 +62,80 @@ namespace {
 
         constinit StaticObject<SysConf::Watcher> scaleWatcher;
         constinit StaticObject<SysConf::Watcher> touchWatcher;
+        constinit StaticObject<SysConf::Watcher> rotationWatcher;
+
+        // Auto-rotate (display/rotation held; devplan/tablet.md §2, phase 3): a task, made the first
+        // time it's asked for, reads the accelerometer four times a second while the picture shows,
+        // and asks for the turn once the same edge has been up for three readings. Otherwise it
+        // waits, the sensor let go.
+        constexpr uint32_t                RotateReadMs = 250;
+        constexpr int                     RotateSteady = 3;
+        constinit StaticObject<Task>      rotateTask;
+        constinit StaticObject<Semaphore> rotateWake;
+        constinit std::atomic<bool>       rotateOn{false};
+        constinit bool                    rotateMade = false;
+
+        bool rotationHeld() {
+                String value;
+                return SysConf::get(bmdsConf_displayRotation.key, value).isOk() && value.view() == "held";
+        }
+
+        void rotateRun(void *arg) {
+                Display             &d = *static_cast<Display *>(arg);
+                bool                 acquired = false;
+                ImuMath::Orientation o = ImuMath::Orientation::Unknown, seen = ImuMath::Orientation::Unknown;
+                int                  same = 0;
+                for (;;) {
+                        const bool on = rotateOn.load(std::memory_order_acquire);
+                        if (!on || !d.isRunning() || !d.isOutputOn() || d.isIdleOff()) {
+                                if (acquired) Imu::release(false);
+                                acquired = false;
+                                o = seen = ImuMath::Orientation::Unknown;
+                                same = 0;
+                                // Off: until asked again; the picture dark: a look each second.
+                                (void)rotateWake->acquire(on ? 1000 : WaitForever);
+                                continue;
+                        }
+                        if (!acquired) {
+                                if (Error err = Imu::acquire(false); err.isError()) {
+                                        bmdsWarn("display: no motion sensor to turn the picture by: %s", err.desc());
+                                        rotateOn.store(false, std::memory_order_release);
+                                        continue;
+                                }
+                                acquired = true;
+                        }
+                        if (auto [s, err] = Imu::read(); err.isOk()) {
+                                o = ImuMath::orientation(s.accel, o);
+                                same = o == seen ? same + 1 : 1;
+                                seen = o;
+                                if (same == RotateSteady && uint8_t(o) <= uint8_t(ImuMath::Orientation::Left))
+                                        d.requestTurn(Surface::Turn(uint8_t(o)));
+                        }
+                        (void)rotateWake->acquire(RotateReadMs);
+                }
+        }
+
+        void rotationChanged(void *arg) {
+                auto      *d = static_cast<Display *>(arg);
+                const bool held = rotationHeld() && Imu::exists();
+                if (held && !rotateMade) {
+                        rotateWake.create(4u, 0u);
+                        rotateTask.create();
+                        Task::Config tc;
+                        tc.name = "rotate";
+                        tc.stackBytes = 3072;
+                        tc.priority = 2;
+                        if (Error err = rotateTask->start(tc, rotateRun, d); err.isError()) {
+                                bmdsWarn("display: no task to turn the picture by the motion sensor: %s", err.desc());
+                                return;
+                        }
+                        rotateMade = true;
+                }
+                rotateOn.store(held, std::memory_order_release);
+                if (rotateMade) rotateWake->release();
+                if (!held) d->requestTurn(Display::rotation());
+                return;
+        }
         constinit bool                           touchStarted = false; // auto's start applied
 
         void scaleChanged(void *arg) {
@@ -320,6 +399,10 @@ Result<Display *> Display::display(size_t number) {
                         touchWatcher.create();
                         const Error terr = touchWatcher->start(bmdsConf_displayTouchMode.key, scaleChanged, &*slot);
                         if (terr.isError()) bmdsWarn("display/touch-mode isn't followed: %s", terr.desc());
+                        rotationWatcher.create();
+                        const Error rerr =
+                                rotationWatcher->start(bmdsConf_displayRotation.key, rotationChanged, &*slot);
+                        if (rerr.isError()) bmdsWarn("display/rotation isn't followed: %s", rerr.desc());
                 }
                 slot->_stats.setName("display", int(number));
                 const Error err = Stats::add(slot->_stats);
@@ -447,14 +530,52 @@ Error Display::start(const VideoTiming &mode, Surface::Buffering buffering, uint
                 _heightMm = uint16_t(edid.heightCm * 10);
         }
         if (_number == 0) _outputOn = outputByPolicy(_viewers.load(std::memory_order_acquire));
-        Error err = _surface.start(_view.hActive, _view.vActive, buffering, Memory::Lifetime::System, turn);
+        _wantedTurn.store(turn, std::memory_order_release);
+        // A panel's turnable (devplan/tablet.md, phase 3): turned later in place (setTurn()).
+        Error err = _surface.start(_view.hActive, _view.vActive, buffering, Memory::Lifetime::System, turn, 0,
+                                   fixed != nullptr);
         if (err.isOk()) err = _link.prepare(timing, d.dsiLanes);
         if (err.isOk()) err = _scanout.start(c, _surface);
         if (err.isOk()) err = _link.started();
         if (err.isOk() && !_outputOn) err = setOutput(false, StartTimeoutMs); // as it was before
         if (err.isError()) stop();
         if (err.isOk()) applyScale();
+        if (err.isOk() && _number == 0 && fixed != nullptr) rotationChanged(this); // held: the sensor's
         return err;
+}
+
+void Display::setTurnHandler(TurnHandler handler, void *arg) {
+        _turnHandlerArg = arg;
+        _turnHandler.store(handler, std::memory_order_release);
+        return;
+}
+
+void Display::requestTurn(Surface::Turn turn) {
+        if (!_surface.isTurned()) return; // a monitor's: never turned
+        if (_wantedTurn.exchange(turn, std::memory_order_acq_rel) == turn) return;
+        const TurnHandler handler = _turnHandler.load(std::memory_order_acquire);
+        if (handler != nullptr) handler(_turnHandlerArg);
+        return;
+}
+
+Error Display::setTurn(Surface::Turn turn) {
+        const Surface::Turn was = _surface.turn();
+        const Error         err = _surface.setTurn(turn);
+        if (err.isError()) return err;
+        const bool quarter = turn == Surface::Turn::Cw90 || turn == Surface::Turn::Ccw90;
+        const bool wasQuarter = was == Surface::Turn::Cw90 || was == Surface::Turn::Ccw90;
+        _view = quarter ? swapped(_timing) : _timing;
+        if (quarter != wasQuarter) std::swap(_widthMm, _heightMm);
+        bmdsInfo("display%u: turned %u degrees (%ux%u)", unsigned(_number), unsigned(turn) * 90,
+                 unsigned(_view.hActive), unsigned(_view.vActive));
+        return Error::Ok;
+}
+
+Surface::Turn Display::landscapeTurn() {
+        const Surface::Turn t = rotation();
+        if (t == Surface::Turn::Cw90 || t == Surface::Turn::Ccw90) return t;
+        const int degrees = board().display.rotation;
+        return degrees == 90 ? Surface::Turn::Cw90 : Surface::Turn::Ccw90;
 }
 
 uint16_t Display::ppi() const {

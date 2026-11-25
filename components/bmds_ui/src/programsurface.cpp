@@ -44,6 +44,7 @@ namespace {
         constexpr uint16_t     DamageColumns = 8; // damage across on these (PIE's 16 bytes in RGB565)
         constexpr uint16_t     ScreenWidth = 1280; // the desktop's mode (devplan/display.md V5)
         constexpr uint16_t     ScreenHeight = 720;
+        constexpr uint16_t     MaxSide = 2048;         // a surface's either side (BMDS_SURFACE_MAX_SIDE)
         constexpr unsigned int SwitchTimeoutMs = 1000; // a scan switch rebuilds the link: ~62 ms
         constexpr unsigned int DrawTimeoutMs = 100;
 
@@ -97,11 +98,11 @@ Error ProgramSurface::start(const Config &requested) {
                 const uint8_t deco = WindowFrame::Standard;
                 const int32_t w = int32_t(work.width) - 2 * WindowFrame::sideWidth(deco);
                 const int32_t h = int32_t(work.height) - WindowFrame::topHeight(deco) - WindowFrame::sideWidth(deco);
-                config.width = uint16_t((w > ScreenWidth ? ScreenWidth : w > 4 ? w : 4) & ~3);
-                config.height = uint16_t(h > ScreenHeight ? ScreenHeight : h > 1 ? h : 1);
+                config.width = uint16_t((w > MaxSide ? MaxSide : w > 4 ? w : 4) & ~3);
+                config.height = uint16_t(h > MaxSide ? MaxSide : h > 1 ? h : 1);
         }
-        if (config.width == 0 || config.width % 4 != 0 || config.height == 0 || config.width > ScreenWidth ||
-            config.height > ScreenHeight || config.buffers < 2 || config.buffers > MaxBuffers ||
+        if (config.width == 0 || config.width % 4 != 0 || config.height == 0 || config.width > MaxSide ||
+            config.height > MaxSide || config.buffers < 2 || config.buffers > MaxBuffers ||
             (config.flags & ~(FullScreen | Whole | Fast | Maximized)) != 0 ||
             (config.aspectX == 0) != (config.aspectY == 0) ||
             (config.format != Format::L8 && config.format != Format::Rgb565 && config.format != Format::Bgr24))
@@ -157,6 +158,7 @@ Error ProgramSurface::start(const Config &requested) {
         wc.widthStep = config.width;
         wc.heightStep = config.height;
         wc.wheel = wheelEntry;
+        wc.screenChanged = screenEntry;
         wc.client = client;
         wc.kind = "surface";
         wc.mouse = mouseEntry;
@@ -627,6 +629,9 @@ void ProgramSurface::run() {
 Error ProgramSurface::enterFullScreen() {
         Display *d = display0();
         if (d == nullptr || _wm == nullptr || _window == 0) return Error::InvalidState;
+        // Landscape while it lasts (devplan/tablet.md, phase 3): a turned panel shows a program's
+        // full screen as the desktop it was made for.
+        (void)_wm->holdLandscape(true);
         // A mode of the monitor's the picture fills exactly, if allowed and there is one; else, and
         // if that fails, scaled on the desktop's.
         VideoTiming mode = d->timing();
@@ -648,12 +653,15 @@ Error ProgramSurface::enterFullScreen() {
                          unsigned(mode.vActive), err.desc());
                 err = enterFullScreen(d->timing(), false);
         }
+        if (err.isError()) (void)_wm->holdLandscape(false);
         return err;
 }
 
 Error ProgramSurface::enterFullScreen(const VideoTiming &mode, bool own) {
         Display *d = display0();
         if (d == nullptr) return Error::InvalidState;
+        // Taller than the screen (a portrait picture, devplan/tablet.md): it stays a window.
+        if (_config.height > mode.vActive || _config.width > mode.hActive) return Error::NotSupported;
         _layout = layOut(mode.hActive, mode.vActive, own);
         const int64_t t0 = Clock::monotonicNs();
         bmdsInfo("ProgramSurface: full screen: %ux%u rows, %u across%s", unsigned(mode.hActive), unsigned(_layout.rows),
@@ -804,6 +812,7 @@ void ProgramSurface::leaveFullScreen() {
                 (void)_fs->wait(DrawTimeoutMs);
                 freeFullScreen(d);
         }
+        if (_wm != nullptr) (void)_wm->holdLandscape(false); // the turn asked meanwhile
         _underRect = Rect();
         _arrowAt.store(-1, std::memory_order_release);
         stopPpa();
@@ -1342,6 +1351,19 @@ void ProgramSurface::mouseEntry(void *arg, const WindowManager::MouseEvent &even
         e.data[2] = event.buttons;
         e.data[3] = uint32_t(uint16_t(event.dx)) | uint32_t(uint16_t(event.dy)) << 16;
         self->push(e);
+        return;
+}
+
+// The screen turned (devplan/tablet.md §2, phase 3): told as BMDS_EVENT_SCREEN.
+void ProgramSurface::screenEntry(void *arg, const Rect &screen, const Rect &workArea) {
+        Event e;
+        e.type = uint32_t(EventType::Screen);
+        e.timeNs = Clock::monotonicNs();
+        e.data[0] = uint32_t(screen.width) | uint32_t(screen.height) << 16;
+        Display *d = display0();
+        e.data[1] = d != nullptr ? uint32_t(d->turn()) * 90 : 0;
+        e.data[2] = uint32_t(workArea.width) | uint32_t(workArea.height) << 16;
+        static_cast<ProgramSurface *>(arg)->push(e);
         return;
 }
 

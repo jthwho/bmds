@@ -142,7 +142,8 @@ The answer is a reply (code 0) to sequence 0:
   minor grows as requests are appended. A client speaking a later minor works with an earlier
   server for what they share; it learns which by the server's minor and the extensions.
 - **The display's values** today: `screen` and `workArea`, both Rect, in logical pixels (§10.8),
-  and `scale`, Int: the UI scale in percent (100 to 300). More are appended by name.
+  and `scale`, Int: the UI scale in percent (100 to 300). More are appended by name. The screen
+  turns on a tablet (landscape to portrait): every window is told `screenChanged` (§10.2).
 - **The extensions** are told by name (§11). Today all of them are classes, so their first opcode
   and event code are 0.
 
@@ -407,7 +408,9 @@ Children are placed in the order made. A `Splitter` takes two sides, and a third
   [maximized]`, which it also reads back so a program can remember it).
 - **What the user does to it is told:** `resized` (also once when first shown), `activated`,
   `closeRequested` (§9.2), `closed`, and `windowMenuChosen` for its own item in the window menu
-  (`windowMenuItem`).
+  (`windowMenuItem`). `screenChanged` (screen, workArea: Hello's two rectangles as they are now)
+  when the screen turns (a tablet held another way; devplan/tablet.md), after the window has been
+  fitted to it.
 - **What a program does to it:** `minimize`, `maximize`, `restore`, `raise`; `above`, `shaded`;
   its decorations (`frame`, `titleBar`, `buttons`, `resizable`); `icon` (a theme name) or
   `iconImage`; the `pointer` shape over it (a busy window); `minWidth` and `minHeight`.

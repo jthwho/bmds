@@ -387,6 +387,17 @@ class WindowStack {
                 /** @brief Empties it on a screen of @p width × @p height, all damaged. */
                 void reset(uint16_t width, uint16_t height);
 
+                /**
+                 * @brief The screen @p width × @p height now (a turn), all damaged; the windows
+                 *        are the caller's to fit into it (`move()`) before the next plan.
+                 */
+                void setScreen(uint16_t width, uint16_t height) {
+                        _screen = Rect{0, 0, width, height};
+                        _damage.clear();
+                        _damage.add(_screen);
+                        return;
+                }
+
                 /** @brief Returns the screen. */
                 Rect screen() const { return _screen; }
 

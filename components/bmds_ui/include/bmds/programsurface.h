@@ -80,6 +80,7 @@ class ProgramSurface final : public SwapChain {
                         Close = 6,
                         Action = 7, ///< Reserved (`devplan/controls.md`).
                         Pad = 8,    ///< A gamepad's (`devplan/controls.md` §7b); flags: `PadEvent::Type`.
+                        Screen = 9, ///< The screen turned (devplan/tablet.md §2, phase 3).
                 };
 
                 /** @brief A key event's flags: the ABI's. */
@@ -255,6 +256,7 @@ class ProgramSurface final : public SwapChain {
                 static void controlsChosen(void *arg); // the window menu's Controls...
                 static void mouseEntry(void *arg, const WindowManager::MouseEvent &event);
                 static void wheelEntry(void *arg, int notches);
+                static void screenEntry(void *arg, const Rect &screen, const Rect &workArea);
                 static void activatedEntry(void *arg, bool active);
                 static void resizedEntry(void *arg, uint16_t width, uint16_t height);
                 static void closedEntry(void *arg);

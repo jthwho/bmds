@@ -85,7 +85,8 @@ int32_t bmds_k_gui_canvas_surface(int32_t conn, uint32_t canvas, const bmds_surf
                 const int32_t         r = bmds::detail::copyIn(config, c);
                 if (r < 0) return r;
                 // The window's fields (title, aspect, the window flags) aren't a canvas's.
-                if (c.width > 1280 || c.height > 720 || (c.width == 0) != (c.height == 0) ||
+                if (c.width > BMDS_SURFACE_MAX_SIDE || c.height > BMDS_SURFACE_MAX_SIDE ||
+                    (c.width == 0) != (c.height == 0) ||
                     (c.format != BMDS_PIXEL_RGB565 && c.format != BMDS_PIXEL_BGR24) || c.buffers < 2 || c.buffers > 3 ||
                     (c.flags & ~BMDS_SURFACE_FAST) != 0)
                         return -BMDS_EINVAL;

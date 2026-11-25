@@ -177,7 +177,9 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         Surface &surface = display.surface();
         // A text row at the screen's width in two halves (each a multiple of 64
         // pixels: its own cache lines), and a round's plan and clips.
-        const uint16_t half = static_cast<uint16_t>((surface.width() / 2 + 63) & ~63u);
+        // A panel's turnable (devplan/tablet.md, phase 3): room for either side across.
+        const uint16_t widest = surface.isTurned() ? std::max(surface.width(), surface.height()) : surface.width();
+        const uint16_t half = static_cast<uint16_t>((widest / 2 + 63) & ~63u);
         const size_t   stripBytes = 2 * size_t(half) * Surface::BytesPerPixel * Fonts::unscii16.height();
         _tools.strip = static_cast<uint8_t *>(Memory::allocAligned(MemSpace::InternalDma, stripBytes, StripAlign));
         _pieces = static_cast<ComposePiece *>(Memory::alloc(MemSpace::Internal, MaxPieces * sizeof(ComposePiece)));
@@ -213,7 +215,7 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
                 _under = nullptr;
                 return err;
         }
-        _tools.halfWidth = half;
+        _tools.halfWidth = static_cast<uint16_t>((surface.width() / 2 + 63) & ~63u);
         _tools.height = Fonts::unscii16.height();
         _tools.renderer = &_renderer;
         _tools.palette = &_palette;
@@ -237,6 +239,9 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         for (uint32_t &word : _updates) word = 0;
         _display = &display;
         _surface = &surface;
+        _turnHeld = false;
+        _turnAsked.store(false, std::memory_order_release);
+        display.setTurnHandler(turnEntry, this);
         _palette = palette;
         _stack.reset(surface.width(), surface.height()); // all damaged: the desktop drawn
         _windows.clear();
@@ -322,6 +327,7 @@ void WindowManager::stop() {
         _windows.clear();
         (void)_surface->wait(DrawTimeoutMs); // the strip's last copy
         _surface = nullptr;
+        _display->setTurnHandler(nullptr, nullptr);
         _display->release();
         _display = nullptr;
         Memory::free(_tools.strip);
@@ -392,6 +398,7 @@ void WindowManager::run() {
                 // free: its listeners lay everything out again, the window manager too.
                 if (const int8_t want = _touchWanted.exchange(-1, std::memory_order_acq_rel); want >= 0)
                         UiScale::setTouch(want != 0);
+                if (_turnAsked.exchange(false, std::memory_order_acq_rel)) applyTurn();
                 {
                         Mutex::Locker lock(_lock, WaitForever);
                         surface = _surface;
@@ -413,6 +420,12 @@ void WindowManager::run() {
                                 // meanwhile (taken back at once, it starved every other caller:
                                 // windowed Doom's ~15 ms rounds held it for seconds at a time).
                                 frame = surface->frames();
+                                if (_screenTold) {
+                                        _screenTold = false;
+                                        for (const Window &w : _windows)
+                                                if (w.screenChanged != nullptr)
+                                                        w.screenChanged(w.arg, _stack.screen(), _workArea);
+                                }
                                 if (_listChanged) {
                                         _listChanged = false;
                                         for (const Client &c : _clients)
@@ -2344,6 +2357,7 @@ Result<uint8_t> WindowManager::openLocked(const WindowConfig &config) {
         w.hideWhileTyping = config.hidePointerWhileTyping;
         w.wheel = config.wheel;
         w.scroll = config.scroll;
+        w.screenChanged = config.screenChanged;
         w.client = config.client <= _clients.size() ? config.client : 0;
         w.dump = config.dump;
         w.reference = config.reference;
@@ -4028,6 +4042,111 @@ void WindowManager::fontsChanged() {
         rescaleLocked();
         _stack.invalidateScreen(_stack.screen());
         changed(focusId());
+        return;
+}
+
+// ---- Turning (devplan/tablet.md §2, phase 3)
+
+void WindowManager::turnEntry(void *arg) {
+        auto *self = static_cast<WindowManager *>(arg);
+        self->_turnAsked.store(true, std::memory_order_release);
+        self->_wake.release();
+        return;
+}
+
+// The display's wanted turn (the setting, auto-rotate), unless a full screen holds it landscape.
+void WindowManager::applyTurn() {
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_surface == nullptr || _display == nullptr || _turnHeld || _fullScreenId != 0) return;
+        (void)turnLocked(uint8_t(_display->wantedTurn()));
+        return;
+}
+
+Error WindowManager::holdLandscape(bool hold) {
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_surface == nullptr || _display == nullptr) return Error::InvalidState;
+        _turnHeld = hold;
+        if (!hold) {
+                _turnAsked.store(true, std::memory_order_release); // the wanted turn again
+                _wake.release();
+                return Error::Ok;
+        }
+        const Surface::Turn t = _display->turn();
+        if (!_surface->isTurned() || t == Surface::Turn::Cw90 || t == Surface::Turn::Ccw90) return Error::Ok;
+        return turnLocked(uint8_t(Display::landscapeTurn()));
+}
+
+Error WindowManager::turnLocked(uint8_t turnValue) {
+        const auto turn = static_cast<Surface::Turn>(turnValue);
+        if (!_surface->isTurned() || turn == _display->turn()) return Error::Ok;
+        (void)_surface->wait(DrawTimeoutMs);
+        const Error err = _display->setTurn(turn);
+        if (err.isError()) {
+                bmdsWarn("WindowManager: not turned %u degrees: %s", unsigned(turn) * 90, err.desc());
+                return err;
+        }
+        screenChangedLocked();
+        return Error::Ok;
+}
+
+// The surface's size changed (a quarter turn) or only its picture (a half turn, black until
+// drawn): every window fitted into the new screen, all drawn again. A window that filled the
+// screen (the desktop's) fills it still; a full-width bar (a panel) spans it at its edge;
+// maximized windows follow the work area; the rest keep their size where they can, inside it.
+void WindowManager::screenChangedLocked() {
+        const Rect     old = _stack.screen();
+        const uint16_t width = _surface->width(), height = _surface->height();
+        const Rect     screen{0, 0, width, height};
+        _cursorShown = false; // what was under it is gone with the picture
+        _underRect = Rect();
+        _cursorMoved = true;
+        if (screen == old) {
+                _stack.invalidateScreen(screen);
+                _requests.fetch_add(1, std::memory_order_acq_rel);
+                _wake.release();
+                return;
+        }
+        _tools.halfWidth = static_cast<uint16_t>((width / 2 + 63) & ~63u);
+        struct Was {
+                        uint8_t id;
+                        Rect    rect;
+        };
+        Was          was[WindowStack::MaxWindows];
+        size_t       n = 0;
+        const size_t all = _stack.count() + _stack.hiddenCount();
+        for (size_t i = 0; i < all && n < WindowStack::MaxWindows; ++i) {
+                const uint8_t id = i < _stack.count() ? _stack.idAt(i) : _stack.hiddenIdAt(i - _stack.count());
+                auto [r, err] = _stack.rectOf(id);
+                if (err.isOk()) was[n++] = Was{id, r};
+        }
+        _stack.setScreen(width, height);
+        const uint16_t maxWidth = uint16_t(width & ~(Align - 1u));
+        for (size_t i = 0; i < n; ++i) {
+                Rect r = was[i].rect;
+                if (r == old) {
+                        r = screen;
+                } else if (_stack.levelOf(was[i].id) == WindowStack::Level::Panel && r.width == old.width) {
+                        const bool bottom = r.bottom() == old.bottom() && r.y != 0;
+                        r.width = width;
+                        if (r.height > height) r.height = height;
+                        r.y = bottom ? uint16_t(height - r.height) : r.y;
+                } else {
+                        if (r.width > maxWidth) r.width = maxWidth;
+                        if (r.height > height) r.height = height;
+                        if (r.right() > width) r.x = uint16_t((width - r.width) & ~(Align - 1u));
+                        if (r.bottom() > height) r.y = uint16_t(height - r.height);
+                }
+                (void)resizeLocked(was[i].id, r, _windows[was[i].id - 1].decorations, true);
+        }
+        if (_pointerX >= width) _pointerX = uint16_t(width - 1);
+        if (_pointerY >= height) _pointerY = uint16_t(height - 1);
+        workAreaChanged(); // maximized windows to the new area
+        _workArea = workAreaLocked();
+        _listChanged = true; // the watchers told: a shell's panel and desktop follow the screen
+        _screenTold = true;  // and each window
+        _stack.invalidateScreen(screen);
+        _requests.fetch_add(1, std::memory_order_acq_rel);
+        _wake.release();
         return;
 }
 

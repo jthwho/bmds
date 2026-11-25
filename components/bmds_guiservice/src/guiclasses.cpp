@@ -178,7 +178,7 @@ namespace {
         }
 
         GuiStatus set_Window_width(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 o.width = uint16_t(v.number);
                 return resizeShown(o, int(v.number), -1);
         }
@@ -186,7 +186,7 @@ namespace {
                 return Value::integer(o.window->isShown() ? int32_t(o.window->screenRect().width) : o.width);
         }
         GuiStatus set_Window_height(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 720) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue; // either side (a turned screen)
                 o.height = uint16_t(v.number);
                 return resizeShown(o, -1, int(v.number));
         }
@@ -268,7 +268,7 @@ namespace {
         }
 
         GuiStatus set_Window_minWidth(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 o.window->setMinimumSize(uint16_t(v.number), o.minHeight);
                 o.minWidth = uint16_t(v.number);
                 return Ok;
@@ -277,7 +277,7 @@ namespace {
                 return Value::integer(o.minWidth);
         }
         GuiStatus set_Window_minHeight(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 720) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue; // either side (a turned screen)
                 o.window->setMinimumSize(o.minWidth, uint16_t(v.number));
                 o.minHeight = uint16_t(v.number);
                 return Ok;
@@ -1004,7 +1004,7 @@ namespace {
         };
 
         GuiStatus set_Spacer_size(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 static_cast<SpacerWidget *>(o.widget)->size = uint16_t(v.number);
                 o.connection->touched(o.owner);
                 return Ok;
@@ -1134,7 +1134,7 @@ namespace {
                 return Value::atom(GuiAtoms::intern(down ? StringView("down") : StringView("across")));
         }
         GuiStatus set_Splitter_position(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 splitter(o)->setPosition(uint16_t(v.number));
                 return Ok;
         }
@@ -1142,7 +1142,7 @@ namespace {
                 return Value::integer(splitter(o)->position());
         }
         GuiStatus set_Splitter_minFirst(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 o.minimum = int32_t(v.number);
                 splitter(o)->setLeast(uint16_t(o.minimum), uint16_t(o.maximum));
                 return Ok;
@@ -1151,7 +1151,7 @@ namespace {
                 return Value::integer(o.minimum);
         }
         GuiStatus set_Splitter_minSecond(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 o.maximum = int32_t(v.number);
                 splitter(o)->setLeast(uint16_t(o.minimum), uint16_t(o.maximum));
                 return Ok;
@@ -1381,7 +1381,7 @@ namespace {
         // ---- StatusBar
 
         GuiStatus call_StatusBar_addField(GuiObject &o, Args args, Value &result) {
-                if (args[0].number < 0 || args[0].number > 1280) return BadValue;
+                if (args[0].number < 0 || args[0].number > GuiPixels::MaxLength) return BadValue;
                 const int field = static_cast<StatusBar *>(o.widget)->addField(uint16_t(args[0].number));
                 if (field < 0) return BadAccess;
                 result = Value::integer(field);
@@ -1670,7 +1670,7 @@ namespace {
         }
         GuiStatus call_DetailsView_setColumnWidth(GuiObject &o, Args args, Value &) {
                 if (args[0].number < 0 || args[0].number >= int64_t(model(o)->columns())) return BadValue;
-                if (args[1].number < 0 || args[1].number > 1280) return BadValue;
+                if (args[1].number < 0 || args[1].number > GuiPixels::MaxLength) return BadValue;
                 details(o)->setColumnWidth(size_t(args[0].number), uint16_t(args[1].number));
                 return Ok;
         }
@@ -3408,7 +3408,7 @@ namespace {
                 return Value::integer(canvas(o)->height());
         }
         GuiStatus set_Canvas_preferredWidth(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 1280) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue;
                 canvas(o)->preferredWidth = uint16_t(v.number);
                 o.connection->touched(o.owner);
                 return Ok;
@@ -3417,7 +3417,7 @@ namespace {
                 return Value::integer(canvas(o)->preferredWidth);
         }
         GuiStatus set_Canvas_preferredHeight(GuiObject &o, const Value &v) {
-                if (v.number < 0 || v.number > 720) return BadValue;
+                if (v.number < 0 || v.number > GuiPixels::MaxLength) return BadValue; // either side (a turned screen)
                 canvas(o)->preferredHeight = uint16_t(v.number);
                 o.connection->touched(o.owner);
                 return Ok;
@@ -4930,6 +4930,14 @@ void ClientWindow::closeRequested() {
                 return;
         }
         GuiWindow::closeRequested();
+        return;
+}
+
+// The screen turned (devplan/tablet.md §2, phase 3): its rectangles as Hello gave them.
+void ClientWindow::screenChanged() {
+        WindowManager &wm = application().windowManager();
+        const Value    v[] = {rectValue(wm.screen()), rectValue(wm.workArea())};
+        _object.connection->emit(_object, "screenChanged", Args(v, 2));
         return;
 }
 

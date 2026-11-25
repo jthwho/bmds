@@ -140,6 +140,7 @@ Made by `Create`.
 | `activated` | Bool | off |
 | `closeRequested` | none | off |
 | `windowMenuChosen` | none | on |
+| `screenChanged` | Rect, Rect | on |
 
 ## Box
 

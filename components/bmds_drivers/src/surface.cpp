@@ -10,6 +10,7 @@
  */
 
 #include <esp_cache.h>
+#include <algorithm>
 #include <cstring>
 #include <new>
 #include <esp_timer.h>
@@ -54,7 +55,7 @@ void Surface::setPresentHook(PresentHook hook, void *arg) {
 }
 
 Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memory::Lifetime lifetime, Turn turn,
-                     uint16_t shownHeight) {
+                     uint16_t shownHeight, bool turnable) {
         if (isStarted()) return Error::InvalidState;
         if (shownHeight == 0) shownHeight = height;
         if (width == 0 || height == 0 || width % Align != 0 || shownHeight < height) return Error::Invalid;
@@ -63,10 +64,13 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
         _width = width;
         _height = height;
         _turn = turn;
+        _turned = turn != Turn::None || turnable;
+        if (_turned && turnable && (height % Align != 0 || shownHeight != height))
+                return Error::Invalid; // turnable: either side may become the width, never scaled
         _shownHeight = shownHeight;
-        _buffering = turn != Turn::None ? Buffering::Double : buffering; // turned: shown at a frame's start
+        _buffering = _turned ? Buffering::Double : buffering; // turned: shown at a frame's start
         const size_t bytes = stride() * height;
-        const int       count = _buffering == Buffering::Double && turn == Turn::None ? 2 : 1;
+        const int       count = _buffering == Buffering::Double && !_turned ? 2 : 1;
         Memory::Options o;
         o.alignBytes = BufferAlign;
         o.lifetime = lifetime;
@@ -77,7 +81,7 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
                         return Error::NoMem;
                 }
         }
-        if (turn != Turn::None) {
+        if (_turned) {
                 for (uint8_t *&scan : _scan) {
                         scan = static_cast<uint8_t *>(
                                 Memory::alloc(MemSpace::PsramDma, scanStride() * scanHeight(), o));
@@ -99,10 +103,10 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
                 }
         }
         if (_buffering == Buffering::Double) {
-                const uint16_t columns = static_cast<uint16_t>((width + TileWidth - 1) / TileWidth);
-                _tileWords = static_cast<uint16_t>((columns + 31) / 32);
-                _tileRows = static_cast<uint16_t>((height + TileHeight - 1) / TileHeight);
-                const size_t words = size_t(_tileWords) * _tileRows;
+                setTiles();
+                // Turnable: room for the tiles either way round.
+                const size_t words = turnable ? std::max(tileWordsFor(width, height), tileWordsFor(height, width))
+                                              : size_t(_tileWords) * _tileRows;
                 _damage = static_cast<uint32_t *>(Memory::alloc(MemSpace::Internal, words * 5 * sizeof(uint32_t)));
                 if (_damage == nullptr) {
                         stop();
@@ -115,7 +119,8 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
                 std::memset(_damage, 0, words * 5 * sizeof(uint32_t));
                 _frameCopyCount = 0;
         }
-        const size_t lineBytes = (stride() + LineAlign - 1) / LineAlign * LineAlign;
+        const size_t widest = turnable ? std::max(width, height) : width; // turnable: either side the width
+        const size_t lineBytes = (widest * BytesPerPixel + LineAlign - 1) / LineAlign * LineAlign;
         _line = static_cast<uint8_t *>(Memory::allocAligned(MemSpace::InternalDma, lineBytes, LineAlign));
         if (_line == nullptr) {
                 stop();
@@ -135,7 +140,7 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
         _stats = Stats();
         // Black, by the DMA: the back buffer, then (double) the other too.
         err = fill(bounds(), 0x000000, WaitForever);
-        if (err.isOk() && turn != Turn::None) {
+        if (err.isOk() && _turned) {
                 // Black (RGB565 0): the bands a scaled picture leaves, cleared by the CPU and written
                 // out of its cache for the scan's DMA; then the picture turned into both buffers.
                 const bool bands =
@@ -185,6 +190,7 @@ void Surface::stop() {
                 scan = nullptr;
         }
         _turn = Turn::None;
+        _turned = false;
         Memory::free(_line);
         _line = nullptr;
         Memory::free(_lines);
@@ -207,8 +213,50 @@ void Surface::stop() {
         return;
 }
 
+size_t Surface::tileWordsFor(uint16_t width, uint16_t height) {
+        const size_t columns = (size_t(width) + TileWidth - 1) / TileWidth;
+        return (columns + 31) / 32 * ((size_t(height) + TileHeight - 1) / TileHeight);
+}
+
+void Surface::setTiles() {
+        const uint16_t columns = static_cast<uint16_t>((_width + TileWidth - 1) / TileWidth);
+        _tileWords = static_cast<uint16_t>((columns + 31) / 32);
+        _tileRows = static_cast<uint16_t>((_height + TileHeight - 1) / TileHeight);
+        return;
+}
+
+Error Surface::setTurn(Turn turn) {
+        if (!isStarted() || !_turned || _shownHeight != _height) return Error::InvalidState;
+        if (turn == _turn) return Error::Ok;
+        const bool     wasQuarter = isQuarterTurned();
+        const bool     quarter = turn == Turn::Cw90 || turn == Turn::Ccw90;
+        const Deadline forever(WaitForever);
+        // Nothing in flight: a widening copy or a batch, and the last swap made.
+        Error err = prepare(forever);
+        if (err.isOk()) err = flushBatch(forever);
+        if (err.isOk() && _asked.load(std::memory_order_acquire))
+                err = waitUntil([this] { return !_asked.load(std::memory_order_acquire); }, forever);
+        if (err.isError()) return err;
+        if (quarter != wasQuarter) {
+                if (_height % Align != 0) return Error::Invalid;
+                std::swap(_width, _height);
+                _shownHeight = _height;
+                setTiles();
+        }
+        _turn = turn;
+        // Black, then every tile to the scan by the next two presents (this one's and the last's).
+        err = fill(bounds(), 0x000000, WaitForever);
+        const size_t words = size_t(_tileWords) * _tileRows;
+        std::memset(_pointerDamage, 0, words * sizeof(uint32_t));
+        std::memset(_copyDamage, 0, words * sizeof(uint32_t));
+        std::memset(_damage, 0xff, words * sizeof(uint32_t)); // past the edge: forEachTileRect() stops at it
+        std::memset(_forward, 0xff, words * sizeof(uint32_t));
+        _frameCopyCount = 0;
+        return err;
+}
+
 uint8_t *Surface::back() const {
-        if (_buffering == Buffering::Single || _turn != Turn::None) return _buffers[0];
+        if (_buffering == Buffering::Single || _turned) return _buffers[0];
         return _buffers[_front.load(std::memory_order_acquire) ^ 1];
 }
 
@@ -232,7 +280,7 @@ Error Surface::prepare(const Deadline &deadline) {
                 const Error err = _widen.wait(remainingMs(deadline));
                 if (err.isError()) return err;
         }
-        if (_buffering == Buffering::Single || _turn != Turn::None) return Error::Ok; // drawn in place
+        if (_buffering == Buffering::Single || _turned) return Error::Ok; // drawn in place
         if (_asked.load(std::memory_order_acquire)) {
                 const int64_t start = esp_timer_get_time();
                 const Error   err = waitUntil([this] { return !_asked.load(std::memory_order_acquire); }, deadline);
@@ -251,7 +299,7 @@ Error Surface::prepare(const Deadline &deadline) {
 // redrawn every frame is never copied twice), the rest left for later drawing or the present.
 // More rectangles than kept: everything forwarded, as before.
 Error Surface::prepareFor(const Deadline &deadline, Span<const Rect> writes, Span<const Rect> reads) {
-        if (_buffering == Buffering::Single || _turn != Turn::None || !_forwardPending) return prepare(deadline);
+        if (_buffering == Buffering::Single || _turned || !_forwardPending) return prepare(deadline);
         // The swap first (prepare() would forward everything after it: not yet).
         _forwardPending = false;
         Error err = prepare(deadline);
@@ -1174,7 +1222,7 @@ Result<uint32_t> Surface::present(unsigned int timeoutMs) {
                 return makeResult(_presents);
         }
         const Deadline deadline(timeoutMs);
-        if (_turn != Turn::None) return presentTurned(deadline);
+        if (_turned) return presentTurned(deadline);
         Error err = prepare(deadline);
         if (err.isOk()) err = flushBatch(deadline); // a started copy or a batch, finished before the swap
         if (err.isError()) return makeError<uint32_t>(err);

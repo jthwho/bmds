@@ -1508,6 +1508,7 @@ static inline int bmds_window_set_device_pixels(bmds_gui_t *gui, uint32_t id, in
 static inline int bmds_window_get_device_pixels(bmds_gui_t *gui, uint32_t id, bmds_gui_value_t *out) {
         return bmds_gui_get_named(gui, id, "devicePixels", out);
 }
+#define BMDS_GUI_WINDOW_SCREEN_CHANGED "screenChanged" /**< Window's event (Rect, Rect). */
 
 #ifdef __cplusplus
 }
