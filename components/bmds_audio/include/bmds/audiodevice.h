@@ -28,6 +28,8 @@
 
 BMDS_NAMESPACE_BEGIN
 
+class Es7210;
+
 /**
  * @brief An audio output: an I²S port, the codec on it, and the engine that
  *        mixes its streams into the DMA buffers (`devplan/audio.md` §5, §16,
@@ -323,6 +325,27 @@ class AudioDevice {
                  */
                 const char *outputName() const;
 
+                /** @brief The inputs' levels as `measureInputs()` read them (16-bit samples). */
+                struct InputLevels {
+                                uint32_t slots = 0;    ///< The capture slots read.
+                                uint32_t frames = 0;   ///< Frames read.
+                                int32_t  peak[4] = {}; ///< Each slot's largest magnitude.
+                                int64_t  sum[4] = {};  ///< Each slot's sum (its DC: sum / frames).
+                                uint64_t sumSquares[4] = {};
+                                uint32_t toneHz = 0;   ///< The frequency looked for (0: none).
+                                float    tone[4] = {}; ///< Each slot's amplitude at it (full scale 1).
+                };
+
+                /**
+                 * @brief Reads the capture chip's inputs for @p ms while the device plays (held or
+                 *        playing), its chip started for the read and stopped after
+                 *        (`audio levels`, devplan/audio.md §28).
+                 * @return `Ok`, `NotSupported` (no capture chip), `InvalidState` (not running), or
+                 *         the chip's or the DMA's error.
+                 * @blocking
+                 */
+                Error measureInputs(uint32_t ms, InputLevels &out, uint32_t toneHz = 0);
+
         private:
                 friend struct AudioDeviceIsr;
 
@@ -358,6 +381,7 @@ class AudioDevice {
                 Error       startLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       stopLocked(bool keepStreams);
                 void        setSpeaker(bool on);
+                void        deleteChannels();
                 void        routeLocked(bool starting);
                 Error       restartLocked(uint32_t rateHz, uint32_t periodFrames);
                 Error       attachLocked(AudioStream &stream);
@@ -378,6 +402,8 @@ class AudioDevice {
                 Task        _task;
                 void       *_channel = nullptr; // i2s_chan_handle_t
                 uint32_t    _channelPeriod = 0; // its DMA buffers' frames
+                void       *_rxChannel = nullptr; // capture's (i2s_chan_handle_t), with a capture chip
+                Es7210     *_adc = nullptr;       // the capture chip, if the board has one
                 uint8_t     _number;
                 State       _state = State::Stopped;
                 Error       _lastError = Error::Ok;

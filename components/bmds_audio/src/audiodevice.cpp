@@ -10,6 +10,7 @@
  */
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <utility>
 #include <driver/i2s_std.h>
@@ -26,7 +27,9 @@
 #include <bmds/boardlines.h>
 #include <bmds/es8311.h>
 #include <bmds/es8311regs.h>
+#include <bmds/es7210.h>
 #include <bmds/es8388.h>
+#include <driver/i2s_tdm.h>
 #include <bmds/flashwrites.h>
 #include <bmds/i2cbus.h>
 #include <bmds/interrupt.h>
@@ -227,6 +230,19 @@ namespace {
 
         constinit StaticObject<Es8311>      es8311s[AudioDevice::MaxDevices];
         constinit StaticObject<Es8388>      es8388s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es7210>      es7210s[AudioDevice::MaxDevices];
+
+        // Capture's TDM frame (devplan/audio.md §28): four 16-bit slots in playback's 64 BCLKs.
+        constexpr uint32_t CaptureSlots = 4;
+
+        i2s_tdm_clk_config_t captureClockFor(uint32_t rateHz) {
+                i2s_tdm_clk_config_t c = {};
+                c.sample_rate_hz = rateHz;
+                c.clk_src = I2S_CLK_SRC_APLL;
+                c.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+                c.bclk_div = 8;
+                return c;
+        }
         constinit StaticObject<AudioDevice> devices[AudioDevice::MaxDevices];
 
         // dsp0's pads, its I2S controller and the codec's power switch, held for good
@@ -307,6 +323,10 @@ Error AudioDevice::init() {
                 codec = &*es8311s[0];
         }
         devices[0].create(*codec, static_cast<uint8_t>(0));
+        if (a.adc == BoardAudioAdc::Es7210) {
+                es7210s[0].create(*bus, a.adcAddr);
+                devices[0]->_adc = &*es7210s[0];
+        }
         AudioDevice &d = *devices[0];
         d._settings = d.readSettings();
         if (SysConf::isReady()) {
@@ -438,6 +458,79 @@ void AudioDevice::applySettingsLocked() {
 
 // ---- Starting and stopping
 
+void AudioDevice::deleteChannels() {
+        if (_adc != nullptr && _adc->isRunning()) (void)_adc->stop();
+        if (_rxChannel != nullptr) (void)i2s_del_channel(handleOf(_rxChannel));
+        if (_channel != nullptr) (void)i2s_del_channel(handleOf(_channel));
+        _rxChannel = nullptr;
+        _channel = nullptr;
+        _channelPeriod = 0;
+        return;
+}
+
+// devplan/audio.md §28: the inputs read straight from the DMA for @p ms, while it plays.
+Error AudioDevice::measureInputs(uint32_t ms, InputLevels &out, uint32_t toneHz) {
+        out = {};
+        out.toneHz = toneHz;
+        Mutex::Locker locker(_lock, WaitForever);
+        if (_adc == nullptr) return Error::NotSupported;
+        if (_state != State::Running || _rxChannel == nullptr) return Error::InvalidState;
+        Error err = _adc->attach();
+        if (err.isOk()) err = _adc->start(_rateHz * MclkMultiple, _rateHz);
+        if (err.isError()) {
+                bmdsWarn("audio: dsp%u: ES7210: %s (register 0x%02x, id 0x%04x)", _number, err.desc(),
+                         unsigned(_adc->faultRegister() & 0xff), unsigned(_adc->chipId()));
+                return err;
+        }
+        i2s_chan_handle_t rx = handleOf(_rxChannel);
+        err = Error::fromEspErr(i2s_channel_enable(rx));
+        if (err.isError()) {
+                (void)_adc->stop();
+                return err;
+        }
+        constexpr size_t ChunkFrames = 240;
+        int16_t *buf = static_cast<int16_t *>(Memory::alloc(MemSpace::Internal, ChunkFrames * CaptureSlots * 2));
+        if (buf == nullptr) err = Error::NoMem;
+        // The first 50 ms dropped: the chip's filters and the DMA settling.
+        const uint32_t settle = _rateHz / 20;
+        const uint32_t wanted = settle + static_cast<uint32_t>(uint64_t(_rateHz) * ms / 1000);
+        uint32_t       seen = 0;
+        out.slots = CaptureSlots;
+        // Goertzel at toneHz: each slot's amplitude there, apart from everything else it hears.
+        const float coeff = toneHz != 0 ? 2.0f * std::cos(2.0f * 3.14159265f * float(toneHz) / float(_rateHz)) : 0.0f;
+        float       s1[CaptureSlots] = {}, s2[CaptureSlots] = {};
+        while (err.isOk() && seen < wanted) {
+                size_t got = 0;
+                err = Error::fromEspErr(i2s_channel_read(rx, buf, ChunkFrames * CaptureSlots * 2, &got, 200));
+                const size_t frames = got / (CaptureSlots * 2);
+                for (size_t f = 0; f < frames; ++f, ++seen) {
+                        if (seen < settle) continue;
+                        for (size_t s = 0; s < CaptureSlots; ++s) {
+                                const int32_t v = buf[f * CaptureSlots + s];
+                                const int32_t a = v < 0 ? -v : v;
+                                if (a > out.peak[s]) out.peak[s] = a;
+                                out.sum[s] += v;
+                                out.sumSquares[s] += static_cast<uint64_t>(int64_t(v) * v);
+                                if (toneHz != 0) {
+                                        const float s0 = float(v) / 32768.0f + coeff * s1[s] - s2[s];
+                                        s2[s] = s1[s];
+                                        s1[s] = s0;
+                                }
+                        }
+                        ++out.frames;
+                }
+        }
+        Memory::free(buf);
+        if (toneHz != 0 && out.frames != 0)
+                for (size_t s = 0; s < CaptureSlots; ++s) {
+                        const float power = s1[s] * s1[s] + s2[s] * s2[s] - coeff * s1[s] * s2[s];
+                        out.tone[s] = 2.0f * std::sqrt(power > 0 ? power : 0) / float(out.frames);
+                }
+        (void)i2s_channel_disable(rx);
+        (void)_adc->stop();
+        return err;
+}
+
 void AudioDevice::setSpeaker(bool on) {
         const BoardLine &amp = board().audio.speakerOn;
         if (!amp.isValid() || (on == _speakerOn && _speakerKnown)) return;
@@ -485,7 +578,10 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
         cc.dma_frame_num = periodFrames;
         cc.auto_clear_after_cb = true; // a buffer not refilled in time plays silence
         i2s_chan_handle_t tx = nullptr;
-        esp_err_t         err = i2s_new_channel(&cc, &tx, nullptr);
+        i2s_chan_handle_t rx = nullptr;
+        // With a capture chip, both directions on the one controller: playback the master,
+        // capture the internal slave on its BCLK and LRCK (ESP-IDF's full duplex).
+        esp_err_t err = i2s_new_channel(&cc, &tx, _adc != nullptr ? &rx : nullptr);
         if (err != ESP_OK) return Error::fromEspErr(err);
         i2s_std_config_t sc = {};
         sc.clk_cfg = clockFor(DefaultRateHz);
@@ -501,10 +597,26 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
                 cbs.on_sent = AudioDeviceIsr::sent;
                 err = i2s_channel_register_event_callback(tx, &cbs, this);
         }
+        if (err == ESP_OK && rx != nullptr) {
+                i2s_tdm_config_t rc = {};
+                rc.clk_cfg = captureClockFor(DefaultRateHz);
+                rc.slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(
+                        I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
+                        static_cast<i2s_tdm_slot_mask_t>(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 |
+                                                         I2S_TDM_SLOT3));
+                rc.gpio_cfg.mclk = static_cast<gpio_num_t>(a.mclk);
+                rc.gpio_cfg.bclk = static_cast<gpio_num_t>(a.bclk);
+                rc.gpio_cfg.ws = static_cast<gpio_num_t>(a.ws);
+                rc.gpio_cfg.dout = I2S_GPIO_UNUSED;
+                rc.gpio_cfg.din = static_cast<gpio_num_t>(a.din);
+                err = i2s_channel_init_tdm_mode(rx, &rc);
+        }
         if (err != ESP_OK) {
+                if (rx != nullptr) (void)i2s_del_channel(rx);
                 (void)i2s_del_channel(tx);
                 return Error::fromEspErr(err);
         }
+        _rxChannel = rx;
         _channel = tx;
         _channelPeriod = periodFrames;
         return Error::Ok;
@@ -543,14 +655,15 @@ Error AudioDevice::startLocked(uint32_t rateHz, uint32_t periodFrames) {
         }
         Error err = _codec.attach();
         // The DMA buffers are a period each: another period, another channel.
-        if (err.isOk() && _channel != nullptr && _channelPeriod != periodFrames) {
-                (void)i2s_del_channel(handleOf(_channel));
-                _channel = nullptr;
-        }
+        if (err.isOk() && _channel != nullptr && _channelPeriod != periodFrames) deleteChannels();
         if (err.isOk() && _channel == nullptr) err = makeChannel(periodFrames);
         if (err.isOk()) {
                 const i2s_std_clk_config_t clk = clockFor(rateHz);
                 err = Error::fromEspErr(i2s_channel_reconfig_std_clock(handleOf(_channel), &clk));
+        }
+        if (err.isOk() && _rxChannel != nullptr) {
+                const i2s_tdm_clk_config_t clk = captureClockFor(rateHz);
+                err = Error::fromEspErr(i2s_channel_reconfig_tdm_clock(handleOf(_rxChannel), &clk));
         }
         // The streams attached follow the rate (the engine isn't running them).
         for (auto &slot : _slots) {
@@ -656,9 +769,7 @@ Error AudioDevice::stopLocked(bool keepStreams) {
         if (!keepStreams) {
                 // Stopped for good (not a restart): the channel's DMA buffers and the mix's go back
                 // to internal RAM (about 20 KB), made again by the next start.
-                if (_channel != nullptr) (void)i2s_del_channel(handleOf(_channel));
-                _channel = nullptr;
-                _channelPeriod = 0;
+                deleteChannels();
                 Memory::free(_mix);
                 Memory::free(_scratch);
                 _mix = _scratch = nullptr;

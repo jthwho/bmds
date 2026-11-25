@@ -3158,21 +3158,74 @@ shared by two Everest chips on the system I²C bus:
   stops (no pop), and stereo mixed down (the amplifier takes the left only). Logged as it changes;
   `audio status` gains `Output:` on boards with both (appended).
 
-### 12b: capture (next)
+### 12b: capture
 
-- **Framing.** Playback and capture share BCLK and LRCK, so one frame serves both: I2S0 in TDM,
-  full duplex. Playback keeps two 32-bit words a frame (slots 0 and 2 of four, so the ES8388 sees
-  its left and right words at each LRCK half; `skip_mask`: the DMA carries only those two). Capture
-  takes all four slots from the ES7210 in its 1×FS I²S TDM mode. Which slot carries which mic is
-  measured with MIC3's loopback (a tone out, found in its slot), not taken on trust.
-- **Word size**, to decide by measurement: four 16-bit slots in 64 BCLKs (the vendor's choice; the
-  ES8388 then sees 32-bit halves as today), or four 32-bit slots in 128 BCLKs (24 bits of the
-  ES7210's ADC kept; BCLK 6.1 MHz, MCLK / 2). The second keeps the converter's resolution and is
-  preferred if the ES8388 takes the longer frame cleanly.
-- **The ABI:** opening `/dev/dsp0` for reading has failed with `ENOTSUP` since §18 for this. It
-  will capture: the channels and format asked (OSS's `SNDCTL_DSP_CHANNELS`, `SETFMT`, `SPEED`), the
-  rate converted as playback's is. Real-time clients get their `in` pointer (§20). Which inputs a
-  stereo read takes (the mics, or the headset mic when HP_DET says one is in) is a setting
-  (`audio/dsp0/input`). Designed in full, with the calls, before it is built.
-- **`record`** (WAV), and the loopback self-test of §10 step 9: the round-trip latency measured
-  through MIC3, with no cable.
+**Measured (2026-11-24, `audio levels MS FREQ`: each slot's peak, RMS, DC and, by a Goertzel
+filter, its level at a tone played on the left output):**
+
+- **The frame:** four 16-bit slots in the 64 BCLKs playback already runs (I2S0 full duplex:
+  playback standard I²S, the master; capture TDM, ESP-IDF's internal slave on the same BCLK and
+  LRCK). Four 32-bit slots aren't possible at MCLK 256 × rate: ESP-IDF raises MCLK to 3 × BCLK
+  for TDM reception (below that it reads wrong), 384 × rate, which neither the engine nor the
+  ES7210's table at 256 × expects. 16 bits a mic is still beyond these MEMS mics' range.
+- **The slots** (the ES7210's 1×FS I²S TDM puts MIC1/MIC3 in LRCK's first half, MIC2/MIC4 in the
+  second), each found by moving one input's gain and seeing only its slot follow (MIC3 +18 dB:
+  slot 1 +18.0 dB; MIC1 −12 dB: slot 0 −11.9 dB):
+
+  | Slot | Input |
+  |---|---|
+  | 0 | MIC1, a mic |
+  | 1 | MIC3, the left output's loopback |
+  | 2 | MIC2, the other mic |
+  | 3 | MIC4, the headset mic (−113 dBFS at the tone with nothing plugged in) |
+
+- **Levels:** a 1 kHz tone at −35 dBFS on the left output (−20 dBFS, the −9 dB volume, mixed down
+  for the speaker) reads −43 and −46 dBFS on the mics at 30 dB of gain (acoustically, from the
+  speaker), and −60 dBFS on the loopback at 0 dB: the loopback reads about 25 dB under the
+  digital level, so an echo reference wants about 21 dB of gain (3 dB of headroom at full
+  scale). The loopback's floor is −54 dBFS RMS with nothing playing; the mics' −36 to −40 in an
+  ordinary room. The ES7210 is powered only while it is read.
+- **Rates:** the ES7210's table at MCLK 256 × rate has 16, 32, 44.1 and 48 kHz; capture runs at
+  the device's rate, so it is offered at those, and a stream at another rate is resampled.
+
+**The design (ABI: appended only). Decisions (the user, 2026-11-24): one fd read-write is full
+duplex; a full ring drops its oldest frames; a capture fd may ask for all four inputs raw;
+`audio/dspN/input` is `auto` by default.**
+
+- **Opening `/dev/dspN` for reading** captures (it has failed with `ENOTSUP` since §18 for
+  this); for writing plays, as now; **read-write** is both on one fd (OSS's full duplex), one
+  configuration for both directions.
+- **`audio_config`** as for playback: `format`, `rate` (resampled from the device's), `ring_frames`,
+  `wake_frames` (`io_poll`'s readable mark), and `channels`:
+  - 1 or 2: the input chosen by `audio/dspN/input` (below), the mics as a stereo pair, or the
+    headset mic in both;
+  - 4 (new, capture only): every input as the chip has them, in a fixed order the status
+    reports: the two mics, the loopback, the headset mic (for echo cancelling, measuring).
+- **`read()`** blocks until all it asked for is there (a signal interrupts it); `O_NONBLOCK`
+  takes what is there. Capture starts at the first read (or `BMDS_AUDIO_START`) and runs until
+  the close or `BMDS_AUDIO_DROP`. **A full ring drops its oldest frames** (the newest kept, so a
+  late reader catches up to now) and counts an overrun.
+- **`audio_status`** on a capture fd: `written_frames` the frames captured into the ring,
+  `played_frames` those read, `timestamp_ns` when the last captured frame entered the ADC,
+  `queued_frames` in the ring, `delay_frames` how old the oldest is; a new state
+  `BMDS_AUDIO_CAPTURING`; appended fields `overruns` and `inputs` (what each channel carries).
+- **Real-time clients** get `in` in `audio_cycle`: the period captured during the period before,
+  as floats, `channels` wide (the device's frames, no resampling). A client opened read-write
+  makes `out` from `in`: the pedal of §10's step 9.
+- **Settings:** `audio/dspN/input` (`auto`: the headset mic while one is plugged in, else the
+  mics; `mics`; `headset`), `audio/dspN/mic-gain` and `headset-gain` (dB, 0 to 37.5; 30 by
+  default), the loopback's fixed (21 dB).
+- **OSS:** `GETISPACE`, `GETIPTR`, `GETCAPS`'s `DSP_CAP_DUPLEX`, `SETDUPLEX`; the mixer's
+  `RECMASK`/`RECSRC` (`MIC`) and `IGAIN`/`MIC` as the gain settings.
+- **`record FILE.wav [SECONDS]`** (`-r RATE`, `-c CHANNELS`, `-f FORMAT`), and **`audio
+  loopback`**: the round trip through MIC3 measured (a click out, found in, the frames between).
+- **In the kernel:** the capture DMA's periods follow playback's (one interrupt a period for
+  both); each period's frames go to every capture stream's ring (each converts and resamples its
+  own), and to the real-time clients' `in`. Capture keeps the device running as playback does.
+- **Not yet:** the Olimex's ES8311 has an ADC too (a mic input); the same calls cover it later.
+- **Open:** on a board with a capture chip, the capture channel is made with playback's (ESP-IDF
+  pairs the two directions only when both are made together), so its DMA buffers (about 6 KB of
+  internal RAM at a 240-frame period) exist while anything plays, and ESP-IDF logs a warning at
+  each start ("the rx channel ... is switched from master to slave"). Making the pair only while
+  something captures would restart playback's channel when capture starts (a gap); to measure
+  against keeping it, once capture streams exist.

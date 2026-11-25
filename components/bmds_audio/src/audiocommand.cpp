@@ -257,6 +257,57 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // `audio levels [MS] [FREQ]`: each capture input's level (devplan/audio.md §28), with a
+        // tone on the left output while it reads if asked (the loopback finds its slot).
+        int runLevels(CommandContext &ctx, AudioDevice &d, Args args, size_t at) {
+                uint32_t ms = 1000, frequency = 0;
+                if (at < args.size() && (!parseNumber(args[at++], ms) || ms == 0 || ms > 60000)) return ctx.usage();
+                if (at < args.size() && !parseNumber(args[at++], frequency)) return ctx.usage();
+                if (at != args.size()) return ctx.usage();
+                bool stopAfter = false;
+                if (d.status().state != AudioDevice::State::Running) {
+                        if (const Error err = d.hold(0); err.isError()) {
+                                ctx.eprintf("audio: dsp%u: start: %s\n", static_cast<unsigned>(d.number()), err.desc());
+                                return Shell::ExitFailure;
+                        }
+                        stopAfter = true;
+                }
+                uint32_t tone = 0;
+                if (frequency != 0) {
+                        auto [id, err] = d.playTone(frequency, ms + 300, -2000, SineTone::Left);
+                        if (err.isError()) {
+                                ctx.eprintf("audio: tone: %s\n", err.desc());
+                                if (stopAfter) (void)d.stop();
+                                return Shell::ExitFailure;
+                        }
+                        tone = id;
+                }
+                AudioDevice::InputLevels l;
+                const Error              err = d.measureInputs(ms, l, frequency);
+                if (tone != 0) d.cancelTone(tone);
+                if (stopAfter) (void)d.stop();
+                if (err.isError()) {
+                        ctx.eprintf("audio: dsp%u: levels: %s\n", static_cast<unsigned>(d.number()), err.desc());
+                        return Shell::ExitFailure;
+                }
+                ctx.printf("%lu frames%s\n", static_cast<unsigned long>(l.frames),
+                           frequency != 0 ? ", a tone on the left output" : "");
+                for (uint32_t s = 0; s < l.slots && l.frames != 0; ++s) {
+                        const double rms = std::sqrt(static_cast<double>(l.sumSquares[s]) / l.frames);
+                        auto         db = [](double v) {
+                                return v <= 0 ? -120.0 : 20.0 * std::log10(v / 32768.0);
+                        };
+                        ctx.printf("slot %lu: peak %6.1f dBFS, rms %6.1f dBFS, dc %+ld", static_cast<unsigned long>(s),
+                                   db(l.peak[s]), db(rms),
+                                   static_cast<long>(l.sum[s] / static_cast<int64_t>(l.frames)));
+                        if (frequency != 0)
+                                ctx.printf(", at %lu Hz %6.1f dBFS", static_cast<unsigned long>(frequency),
+                                           db(static_cast<double>(l.tone[s]) * 32768.0));
+                        ctx.printf("\n");
+                }
+                return Shell::ExitSuccess;
+        }
+
         int runSound(CommandContext &ctx, AudioDevice &d, Args args, size_t at) {
                 if (at + 1 != args.size()) return ctx.usage();
                 for (size_t i = 0; i < SystemSoundCount; ++i) {
@@ -509,7 +560,8 @@ namespace {
                 if (std::strcmp(what, "status") == 0 || std::strcmp(what, "start") == 0 ||
                     std::strcmp(what, "stop") == 0 || std::strcmp(what, "tone") == 0 || std::strcmp(what, "ctl") == 0 ||
                     std::strcmp(what, "regs") == 0 || std::strcmp(what, "reg") == 0 ||
-                    std::strcmp(what, "sound") == 0 || std::strcmp(what, "sweep") == 0) {
+                    std::strcmp(what, "sound") == 0 || std::strcmp(what, "sweep") == 0 ||
+                    std::strcmp(what, "levels") == 0) {
                         AudioDevice *d = deviceArg(ctx, args, at);
                         if (d == nullptr) return Shell::ExitFailure;
                         if (std::strcmp(what, "status") == 0)
@@ -529,6 +581,7 @@ namespace {
                         if (std::strcmp(what, "tone") == 0) return runTone(ctx, *d, args, at);
                         if (std::strcmp(what, "sound") == 0) return runSound(ctx, *d, args, at);
                         if (std::strcmp(what, "sweep") == 0) return runSweep(ctx, *d, args, at);
+                        if (std::strcmp(what, "levels") == 0) return runLevels(ctx, *d, args, at);
                         if (std::strcmp(what, "ctl") == 0) return runCtl(ctx, *d, args, at);
                         if (std::strcmp(what, "regs") == 0)
                                 return at == args.size() ? showRegisters(ctx, *d) : ctx.usage();
@@ -541,7 +594,8 @@ namespace {
 
 BMDS_SHELL_COMMAND(audio, runAudio,
                    "[status|start [RATE]|stop|tone FREQ [SECONDS] [left|right|both] [dBFS]|ctl [NAME [VALUE]]|"
-                   "regs|reg REG [VALUE]|sound bell|click|error|notify|sweep [RATE] [FORMAT] [SECONDS]] "
+                   "regs|reg REG [VALUE]|sound bell|click|error|notify|sweep [RATE] [FORMAT] [SECONDS]|"
+                   "levels [MS] [FREQ]] "
                    "(each may name a device first: dsp0)",
                    "Audio devices: status, start and stop, test tones and sounds, a sweep, the codec's controls and "
                    "registers")

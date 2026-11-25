@@ -24,6 +24,7 @@
 #include <bmds/audiomix.h>
 #include <bmds/audiostream.h>
 #include <bmds/es8311regs.h>
+#include <bmds/es7210regs.h>
 #include <bmds/es8388regs.h>
 #include <bmds/interrupt.h>
 #include <bmds/memspace.h>
@@ -266,6 +267,29 @@ TEST_CASE("Es8388: DAC and output volume registers, clock ratios") {
         CHECK(E::clockRegister(96000 * 256, 96000).isError()); // double speed isn't used
         CHECK(E::clockRegister(48000 * 100, 48000).isError()); // no such ratio
         CHECK(E::clockRegister(48000 * 384, 48000).value() == 0x03);
+}
+
+TEST_CASE("Es7210: gain codes and clock plans") {
+        namespace E = bmds::Es7210Regs;
+        CHECK(E::gainCode(0) == 0);
+        CHECK(E::gainCode(-500) == 0);
+        CHECK(E::gainCode(299) == 0);
+        CHECK(E::gainCode(300) == 1);
+        CHECK(E::gainCode(3000) == 10);
+        CHECK(E::gainCode(3299) == 10);
+        CHECK(E::gainCode(3300) == 11);
+        CHECK(E::gainCode(3750) == 14);
+        CHECK(E::gainCode(9000) == 14);
+        for (uint8_t code = 0; code <= 14; ++code) CHECK(E::gainCode(E::gainCentiDb(code)) == code);
+        // MCLK 256 x rate: the rates capture offers.
+        for (const uint32_t rate : {16000u, 32000u, 44100u, 48000u}) {
+                const auto [plan, err] = E::clockPlan(rate * 256, rate);
+                CHECK(err.isOk());
+                CHECK(plan.mainClock == 0xc1);
+                CHECK(plan.osr == 0x20);
+        }
+        CHECK(E::clockPlan(8000 * 256, 8000).isError());
+        CHECK(E::clockPlan(96000 * 256, 96000).isError());
 }
 
 TEST_CASE("SineTone: frequency, level, slots and fades") {

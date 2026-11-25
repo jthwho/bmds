@@ -297,6 +297,8 @@ namespace Detail {
                                 .speakerOn = SpeakerOn,
                                 .headphoneDetect = HeadphoneDetect,
                                 .speakerLeftOnly = true,
+                                .adc = BoardAudioAdc::Es7210,
+                                .adcAddr = 0x40,
                         },
                 // No serial number of its own: the chip's factory MAC address.
                 .serial = chipMacSerial,

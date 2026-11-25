@@ -335,6 +335,12 @@ enum class BoardAudioCodec : uint8_t {
         Es8388, ///< Everest ES8388 stereo codec (played only: its inputs aren't the board's capture).
 };
 
+/** @brief Capture chips beside the codec, on its I2S bus. */
+enum class BoardAudioAdc : uint8_t {
+        None,   ///< None (the codec's own ADC, if any).
+        Es7210, ///< Everest ES7210: four inputs in TDM on the I2S data-in line.
+};
+
 /** @brief I2S audio codec. */
 struct BoardAudio {
                 BoardAudioCodec codec = BoardAudioCodec::None; ///< Codec chip.
@@ -349,6 +355,8 @@ struct BoardAudio {
                 BoardLine       speakerOn = {};                ///< The speaker's amplifier enable (on while it plays).
                 BoardLine       headphoneDetect = {};          ///< Asserted with headphones in (the speaker off then).
                 bool            speakerLeftOnly = false; ///< The amplifier takes the left output: mixed down for it.
+                BoardAudioAdc   adc = BoardAudioAdc::None; ///< A capture chip on `din`.
+                uint8_t         adcAddr = 0;               ///< Its 7-bit I2C address (on `i2c`).
 };
 
 /**
