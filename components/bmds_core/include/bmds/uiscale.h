@@ -118,6 +118,33 @@ namespace UiScale {
         }
 
         /** @brief As `px()` at the current scale. */
+        /**
+         * @brief Touch mode (devplan/tablet.md §2, phase 2): sizes made for fingers. Its
+         *        listeners are the scale's: they lay out again as for a new scale.
+         */
+        bool touch();
+
+        /** @brief Turns touch mode on or off (the listeners told if it changed). */
+        void setTouch(bool on);
+
+        /** @brief What decides touch mode (`display/touch-mode`). */
+        enum class TouchMode : uint8_t {
+                Auto, ///< On at a finger's touch, off when a mouse moves (the window manager's).
+                On,
+                Off,
+        };
+
+        /** @brief Sets the policy (On and Off applied at once; Auto left as it is). */
+        void setTouchMode(TouchMode mode);
+
+        /** @brief Returns the policy. */
+        TouchMode touchMode();
+
+        /** @brief @p n logical pixels, or @p touchN in touch mode (whichever larger), at @p percent. */
+        constexpr int pxTouch(int n, int touchN, uint16_t percent, bool touch) {
+                return px(touch && touchN > n ? touchN : n, percent);
+        }
+
         inline int px(int n) {
                 return px(n, percent());
         }
@@ -168,6 +195,24 @@ namespace UiScale {
         };
 
         /** @brief As `Px`, on the 4-pixel columns: a horizontal offset text or a picture is drawn at. */
+        /** @brief A size that grows in touch mode: `logical`, or `touchLogical` for fingers. */
+        struct PxTouch {
+                        uint16_t logical = 0;
+                        uint16_t touchLogical = 0;
+                        operator uint16_t() const {
+                                return uint16_t(pxTouch(logical, touchLogical, percent(), touch()));
+                        }
+        };
+
+        /** @brief As `PxTouch`, on the 4-pixel columns. */
+        struct PxTouchColumn {
+                        uint16_t logical = 0;
+                        uint16_t touchLogical = 0;
+                        operator uint16_t() const {
+                                return uint16_t(pxColumn(touch() && touchLogical > logical ? touchLogical : logical));
+                        }
+        };
+
         struct PxColumn {
                         uint16_t logical = 0;
 

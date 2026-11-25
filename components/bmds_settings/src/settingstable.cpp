@@ -175,6 +175,9 @@ namespace SettingsTable {
                          .label = "Scale (text, windows, icons)",
                          .choices = "auto=Automatic (from the display's density)|100=100%|125=125%|150=150%|175=175%|"
                                     "200=200%|225=225%|250=250%|275=275%|300=300%"},
+                        {.key = "display/touch-mode",
+                         .label = "Sizes for fingers",
+                         .choices = "auto=Automatic (on at a touch, off when a mouse moves)|on=Always|off=Never"},
                         section("Panel"),
                         {.key = "display/rotation",
                          .label = "Rotation",

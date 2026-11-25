@@ -42,7 +42,7 @@ class ScrollBar : public Widget {
                 };
 
                 /** @brief Its thickness, and an arrow's length. */
-                static constexpr UiScale::PxColumn Breadth{16};
+                static constexpr UiScale::PxTouchColumn Breadth{16, 24}; ///< A bar's (24 for fingers).
 
                 ScrollBar(Widget *parent, Orientation orientation);
                 ~ScrollBar() override;

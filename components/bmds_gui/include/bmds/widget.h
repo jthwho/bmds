@@ -73,7 +73,8 @@ struct GuiLength {
 /** @brief The toolkit's sizes (`devplan/gui.md` §4b, §4e). */
 namespace GuiStyle {
         constexpr UiScale::PxColumn ButtonPad{8};         ///< A button's text from its left edge.
-        constexpr UiScale::Px       MinButtonHeight{22};  ///< A button's height at least (a panel's row).
+        constexpr UiScale::PxTouch  MinButtonHeight{22,
+                                                   40}; ///< A button's height at least (a panel's row; 40 for fingers).
         constexpr UiScale::Px       ButtonInk{6};         ///< A button's height past its font's ink box.
         constexpr uint16_t Column = 4;           ///< Text starts on a multiple of this.
         constexpr UiScale::PxIcon   IconSize{16};         ///< A button's or a menu item's icon (at the UI scale).

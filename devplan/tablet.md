@@ -97,3 +97,22 @@ The questions as they were asked:
   what scrolls under them, else turn the wheel.
 - Checked by the user on the Tab5 ("seems ok for now"). The terminal (not a `ScrollArea`) scrolls
   with two fingers only. No ABI.
+
+### Phase 2: touch mode (2026-11-25)
+
+- **`UiScale::touch()`** (`bmds_core`), with `setTouch()` and a policy (`setTouchMode()`: Auto,
+  On, Off). A change tells the UI scale's listeners, so everything lays out again exactly as for
+  a new scale (fonts, the window manager's frames, the toolkit, the panel): no second mechanism.
+  `UiScale::PxTouch`/`PxTouchColumn` (and `pxTouch()`) are sizes with a larger value for fingers.
+- **Sizes for fingers** (logical pixels, then scaled): title bar 36 (was 20), frame buttons a
+  glyph step larger (16 × (text factor + 1)), menu items 40 (20), buttons and so the panel 40
+  (22), scroll bars 24 (16). At the Tab5's 175 %: title bar 63 px, menu items and buttons 70,
+  the panel 80 (was 52), scroll bars 44.
+- **`display/touch-mode`** (`auto`, `on`, `off`; on the Settings app's Display page, "Sizes for
+  fingers"), applied live with the scale. `auto`: on at start where the board has a touch
+  screen, on at a finger's touch, off when a mouse moves (the window manager notices in
+  `applyPointer()` and applies it in its loop with its lock free, since the layout that follows
+  takes the lock). A keyboard alone doesn't switch it: typing on the Tab5's keyboard while
+  using the screen keeps the finger sizes.
+- Checked on the Tab5: the panel 80 px with touch mode on, 52 off, switched live by the setting;
+  bmds0 (a mouse, no touch screen) unchanged. No ABI.

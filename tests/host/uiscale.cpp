@@ -85,3 +85,30 @@ TEST_CASE("UiScale: set rounds, and tells listeners of changes only") {
         UiScale::set(100);
         CHECK(calls == 2);
 }
+
+TEST_CASE("UiScale: touch sizes take the larger, at the scale") {
+        CHECK(UiScale::pxTouch(20, 40, 100, false) == 20);
+        CHECK(UiScale::pxTouch(20, 40, 100, true) == 40);
+        CHECK(UiScale::pxTouch(20, 40, 175, true) == 70);
+        CHECK(UiScale::pxTouch(40, 20, 100, true) == 40); // never smaller for fingers
+}
+
+TEST_CASE("UiScale: touch mode tells listeners of changes only; on and off force it") {
+        static int calls = 0;
+        UiScale::setTouchMode(UiScale::TouchMode::Off);
+        REQUIRE(UiScale::addListener([](void *, uint16_t) { ++calls; }, nullptr).isOk());
+        UiScale::setTouch(true);
+        CHECK(UiScale::touch());
+        CHECK(calls == 1);
+        UiScale::setTouch(true);
+        CHECK(calls == 1);
+        UiScale::setTouchMode(UiScale::TouchMode::Off);
+        CHECK(!UiScale::touch());
+        CHECK(calls == 2);
+        UiScale::setTouchMode(UiScale::TouchMode::Auto); // left as it is
+        CHECK(!UiScale::touch());
+        CHECK(UiScale::touchMode() == UiScale::TouchMode::Auto);
+        UiScale::setTouchMode(UiScale::TouchMode::On);
+        CHECK(UiScale::touch());
+        UiScale::setTouchMode(UiScale::TouchMode::Off);
+}

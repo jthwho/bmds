@@ -388,6 +388,10 @@ void WindowManager::run() {
                 void            *dragEndedArg = nullptr;
                 uint32_t         dragEndedDrag = 0;
                 DropAction       dragEndedDone = DropAction::None;
+                // Touch mode wanted by the last round's pointer (automatic), applied with the lock
+                // free: its listeners lay everything out again, the window manager too.
+                if (const int8_t want = _touchWanted.exchange(-1, std::memory_order_acq_rel); want >= 0)
+                        UiScale::setTouch(want != 0);
                 {
                         Mutex::Locker lock(_lock, WaitForever);
                         surface = _surface;
@@ -606,6 +610,11 @@ void WindowManager::applyPointer() {
                 // A finger's or a mouse's: the windows told (mouseTo()).
                 _eventTouch = event.touch;
                 _eventTouchDrag = event.touchDrag;
+                // Touch mode, automatic: on at a finger, off when a mouse moves (applied by run()
+                // with the lock free: the layout that follows takes it).
+                if (UiScale::touchMode() == UiScale::TouchMode::Auto &&
+                    (event.touch || event.dx != 0 || event.dy != 0) && event.touch != UiScale::touch())
+                        _touchWanted.store(event.touch ? 1 : 0, std::memory_order_release);
                 if (event.absolute) {
                         // A position (an injected tablet's): the motion to it from the pointer, or,
                         // captured (pointer lock, a full screen: the pointer doesn't move), from the
@@ -4027,7 +4036,8 @@ void WindowManager::fontsChanged() {
 // size and place on the screen as far as the screen allows.
 void WindowManager::rescaleLocked() {
         const uint16_t percent = UiScale::percent();
-        if (percent == _framePercent) return;
+        const bool     touch = UiScale::touch();
+        if (percent == _framePercent && touch == _frameTouch) return;
         struct Was {
                         uint8_t id;
                         Rect    client;
@@ -4043,6 +4053,7 @@ void WindowManager::rescaleLocked() {
         }
         WindowFrame::applyScale(percent);
         _framePercent = percent;
+        _frameTouch = touch;
         const Rect screen = _stack.screen();
         for (size_t i = 0; i < n; ++i) {
                 const Was     &w = was[i];

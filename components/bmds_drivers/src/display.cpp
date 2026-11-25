@@ -49,7 +49,15 @@ namespace {
                      "or auto: from the display's density (devplan/uiscale.md)",
                      0, 0, "auto|100|125|150|175|200|225|250|275|300", nullptr)
 
+        BMDS_SYSCONF(displayTouchMode, "display/touch-mode", Config::Type::Enum, "auto",
+                     "Sizes made for fingers (title bars, menus, buttons, scroll bars): auto (on at a touch, "
+                     "off when a mouse moves; on at start where there is a touch screen), on, off "
+                     "(devplan/tablet.md)",
+                     0, 0, "auto|on|off", nullptr)
+
         constinit StaticObject<SysConf::Watcher> scaleWatcher;
+        constinit StaticObject<SysConf::Watcher> touchWatcher;
+        constinit bool                           touchStarted = false; // auto's start applied
 
         void scaleChanged(void *arg) {
                 static_cast<Display *>(arg)->applyScale();
@@ -309,6 +317,9 @@ Result<Display *> Display::display(size_t number) {
                         scaleWatcher.create();
                         const Error serr = scaleWatcher->start(bmdsConf_displayScale.key, scaleChanged, &*slot);
                         if (serr.isError()) bmdsWarn("display/scale isn't followed: %s", serr.desc());
+                        touchWatcher.create();
+                        const Error terr = touchWatcher->start(bmdsConf_displayTouchMode.key, scaleChanged, &*slot);
+                        if (terr.isError()) bmdsWarn("display/touch-mode isn't followed: %s", terr.desc());
                 }
                 slot->_stats.setName("display", int(number));
                 const Error err = Stats::add(slot->_stats);
@@ -455,6 +466,19 @@ uint16_t Display::ppi() const {
 }
 
 void Display::applyScale() {
+        // Touch mode (devplan/tablet.md §2) first: one layout for both when they change together.
+        String mode;
+        (void)SysConf::get(bmdsConf_displayTouchMode.key, mode);
+        if (mode.view() == "on") {
+                UiScale::setTouchMode(UiScale::TouchMode::On);
+        } else if (mode.view() == "off") {
+                UiScale::setTouchMode(UiScale::TouchMode::Off);
+        } else {
+                UiScale::setTouchMode(UiScale::TouchMode::Auto);
+                // At the start: on where the board has a touch screen (fingers before a mouse).
+                if (!touchStarted) UiScale::setTouch(board().touch.chip != BoardTouchChip::None);
+        }
+        touchStarted = true;
         String value;
         if (SysConf::get(bmdsConf_displayScale.key, value).isError() || value.view() == "auto") {
                 UiScale::set(UiScale::automatic(ppi(), isHandheld()));

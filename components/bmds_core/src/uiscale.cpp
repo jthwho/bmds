@@ -21,6 +21,17 @@ namespace {
         constinit std::atomic<uint16_t> current{UiScale::MinPercent};
         constinit Listener              listeners[UiScale::MaxListeners];
         constinit std::atomic<size_t>   listenerCount{0};
+        constinit std::atomic<bool>     touchOn{false};
+        constinit std::atomic<uint8_t>  policy{0}; // TouchMode::Auto
+
+        void notify(uint16_t value) {
+                const size_t n = listenerCount.load(std::memory_order_acquire);
+                for (size_t i = 0; i < n && i < UiScale::MaxListeners; ++i) {
+                        const UiScale::Changed fn = listeners[i].fn.load(std::memory_order_acquire);
+                        if (fn != nullptr) fn(listeners[i].arg, value);
+                }
+                return;
+        }
 
 } // namespace
 
@@ -31,12 +42,29 @@ uint16_t UiScale::percent() {
 void UiScale::set(uint16_t percent) {
         const uint16_t value = round(percent);
         if (current.exchange(value, std::memory_order_acq_rel) == value) return;
-        const size_t n = listenerCount.load(std::memory_order_acquire);
-        for (size_t i = 0; i < n && i < MaxListeners; ++i) {
-                const Changed fn = listeners[i].fn.load(std::memory_order_acquire);
-                if (fn != nullptr) fn(listeners[i].arg, value);
-        }
+        notify(value);
         return;
+}
+
+bool UiScale::touch() {
+        return touchOn.load(std::memory_order_acquire);
+}
+
+void UiScale::setTouch(bool on) {
+        if (touchOn.exchange(on, std::memory_order_acq_rel) == on) return;
+        notify(percent());
+        return;
+}
+
+void UiScale::setTouchMode(TouchMode mode) {
+        policy.store(uint8_t(mode), std::memory_order_release);
+        if (mode == TouchMode::On) setTouch(true);
+        if (mode == TouchMode::Off) setTouch(false);
+        return;
+}
+
+UiScale::TouchMode UiScale::touchMode() {
+        return TouchMode(policy.load(std::memory_order_acquire));
 }
 
 Error UiScale::addListener(Changed listener, void *arg) {

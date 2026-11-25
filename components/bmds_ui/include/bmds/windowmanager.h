@@ -1283,6 +1283,8 @@ class WindowManager {
                 Mutex         _lock;
                 Display      *_display = nullptr;
                 bool _swallowPointer = false; // pointerEntry()'s: what woke the output, until its buttons are up
+                std::atomic<int8_t> _touchWanted{-1};  // applyPointer()'s touch mode for run() (-1: none)
+                bool                _frameTouch = false;     // the frames' sizes are touch mode's
                 bool          _eventTouch = false;     // applyPointer()'s event: a finger's
                 bool          _eventTouchDrag = false; // and a finger's drag starting
                 int           _scrollRest = 0;         // two fingers' pixels not yet a wheel notch

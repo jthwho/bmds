@@ -58,8 +58,8 @@ class MenuLayout {
                 };
 
                 static constexpr size_t   MaxItems = 32;
-                static constexpr UiScale::Px ItemHeight{
-                        20}; ///< An item at least: a 16-pixel row and 2 above and below.
+                static constexpr UiScale::PxTouch ItemHeight{
+                        20, 40}; ///< An item at least: a 16-pixel row and 2 above and below (40 for fingers).
                 static constexpr UiScale::Px       ItemPad{4}; ///< An item past the font's ink box (ascent + descent).
                 static constexpr UiScale::Px       SeparatorHeight{8}; ///< The line in its middle.
                 static constexpr UiScale::PxText   Edge{2};            ///< The bevel around (`Bevel::Style::Window`).

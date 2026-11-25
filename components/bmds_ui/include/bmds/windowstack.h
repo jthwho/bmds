@@ -98,9 +98,12 @@ struct WindowFrame {
 
                 /** @brief Sets the sizes for the UI scale @p percent. */
                 static void applyScale(uint16_t percent) {
+                        // Touch mode (devplan/tablet.md §2): a title bar a finger hits (36 logical
+                        // pixels), its buttons a glyph's whole step larger.
+                        const bool touch = UiScale::touch();
                         BorderWidth = uint16_t(UiScale::pxColumn(4, percent));
-                        TitleHeight = uint16_t(UiScale::px(20, percent));
-                        ButtonSize = uint16_t(16 * UiScale::textWhole(percent));
+                        TitleHeight = uint16_t(UiScale::px(touch ? 36 : 20, percent));
+                        ButtonSize = uint16_t(16 * (UiScale::textWhole(percent) + (touch ? 1 : 0)));
                         ButtonGap = uint16_t(UiScale::pxColumn(4, percent));
                         OutlineWidth = uint16_t(UiScale::pxColumn(4, percent));
                         MinClient = uint16_t(UiScale::px(8, percent));
