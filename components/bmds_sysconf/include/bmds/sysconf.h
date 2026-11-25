@@ -55,11 +55,14 @@ namespace SysConf {
         /** @brief Where the saved values are kept. */
         inline constexpr const char *StorePath = "/cfg/sysconf";
 
-        /** @brief Parameters programs may declare at run time (`declare()`). */
-        inline constexpr size_t MaxRuntime = 64;
+        /**
+         * @brief Parameters declared at run time (`declare()`, `declareKernel()`): programs', and
+         *        devices' (Wi-Fi's 65 saved-network keys among them, devplan/network.md §38.5).
+         */
+        inline constexpr size_t MaxRuntime = 192;
 
         /** @brief Parameters in all, built-in and declared at run time (a watcher's mask has a bit each). */
-        inline constexpr size_t MaxEntries = 256;
+        inline constexpr size_t MaxEntries = 384;
 
         /** @brief A parameter for the rest of the boot (`find()`); never kept across boots. */
         enum class Id : uint16_t {

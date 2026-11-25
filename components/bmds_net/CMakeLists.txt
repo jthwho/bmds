@@ -64,7 +64,7 @@ if(COMMAND idf_component_register)
         # turns IDF's SDIO calls on (its sdkconfig.defaults); the others carry none of it.
         set(BMDS_NET_HOSTED_SRCS)
         if(CONFIG_SD_ENABLE_SDIO_SUPPORT)
-                set(BMDS_NET_HOSTED_SRCS src/hostedlink.cpp src/wificommand.cpp src/wifidevice.cpp)
+                set(BMDS_NET_HOSTED_SRCS src/hostedlink.cpp src/wificommand.cpp src/wifidevice.cpp src/wifinetworks.cpp)
         endif()
         idf_component_register(SRCS ${BMDS_NET_PORTABLE_SRCS}
                                     ${BMDS_LWIP_SRCS}
@@ -133,8 +133,9 @@ else()
         target_include_directories(bmds_lwip PUBLIC ${BMDS_LWIP_INCLUDES})
         bmds_target_options(bmds_lwip)
 
-        add_library(bmds_net STATIC ${BMDS_NET_PORTABLE_SRCS} src/socket.cpp src/socketfastpathnone.cpp)
+        add_library(bmds_net STATIC ${BMDS_NET_PORTABLE_SRCS} src/socket.cpp src/socketfastpathnone.cpp
+                                    src/wifinetworks.cpp)
         target_include_directories(bmds_net PUBLIC include PRIVATE ${BMDS_LWIP_INCLUDES})
-        target_link_libraries(bmds_net PUBLIC bmds_core bmds_kernel bmds_lwip)
+        target_link_libraries(bmds_net PUBLIC bmds_core bmds_kernel bmds_lwip PRIVATE bmds_sysconf)
         bmds_target_options(bmds_net)
 endif()

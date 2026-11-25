@@ -3448,8 +3448,19 @@ protobuf RPCs of which a station needs about twelve.
    -74 dBm: inbound from bmds0 (wired) off 2.0/3.1/7.6 ms (min/avg/max), light 3.7/64/117, deep
    2.3/144/398 (before the setting, ESP-IDF's light: 1.6/78/164); outbound to the router about
    3 ms in every mode. The current each costs waits for a battery reading.)
-10. Saved networks (§38.5): `net/wifi/saved/N/` slots, each network saved as it is joined (the
+10. [x] Saved networks (§38.5): `net/wifi/saved/N/` slots, each network saved as it is joined (the
     Settings dialog, `wifi connect`), `wifi saved` and `wifi forget`.
+    (2026-11-24: `WifiNetworks` (bmds_net), 16 slots of `ssid`, `passphrase` (secret),
+    `auto-join`, `priority`, and `net/wifi/recent` (the slots, most recently joined first: the
+    eviction's order, one key rather than a time a slot), declared with wlan0. Saved when joined,
+    by the control task, with the passphrase that joined (whatever chose the network: Settings,
+    `wifi connect`, a program); a rejoin that changes nothing writes nothing; a slot's
+    `auto-join` and `priority` kept. `wifi connect` saves as entered too (`-n`: not by itself) and,
+    without a passphrase, uses the saved one; `wifi saved`, `wifi forget`, `wifi priority`.
+    SysConf's limits raised for them: `MaxEntries` 256 to 384, `MaxRuntime` 64 to 192 (the Tab5
+    had 238 settings; 303 now; a watcher's mask 32 to 48 bytes). Host-tested (slots, order,
+    eviction, a restart); on the Tab5 the boot's join saved its network. `net/wlan0/passphrase`
+    still feeds the join until step 11.)
 11. Joining by itself (§38.5): at boot and after a loss, the networks around that are saved and
     allowed to join, the highest priority first, then the strongest; the network joined then is
     the one chosen, not a setting typed.

@@ -10,11 +10,13 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <bmds/shell.h>
 #include <bmds/sysconf.h>
 #include <bmds/vfs.h>
 #include <bmds/wifidevice.h>
+#include <bmds/wifinetworks.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -79,7 +81,20 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
-        int runConnect(CommandContext &ctx, const char *ssid, const char *pass) {
+        // `wifi connect [-n] SSID [PASS]`: saved as entered (§38.5; -n: not joined by itself), then
+        // chosen. Without PASS, a saved network's passphrase.
+        int runConnect(CommandContext &ctx, const char *ssid, const char *pass, int autoJoin) {
+                String saved;
+                if (ssid[0] != '\0' && pass[0] == '\0' && WifiNetworks::passphrase(StringView(ssid), saved).isOk())
+                        pass = saved.cStr();
+                if (ssid[0] != '\0') {
+                        const Error s = WifiNetworks::save(StringView(ssid), StringView(pass), autoJoin);
+                        if (s == Error::Full)
+                                ctx.eprintf("wifi: not saved: 16 networks are saved, each allowed to join by itself "
+                                            "(wifi forget one)\n");
+                        else if (s.isError())
+                                ctx.eprintf("wifi: not saved: %s\n", s.desc());
+                }
                 Error err = SysConf::set(StringView("net/wlan0/ssid"), StringView(ssid));
                 if (err.isOk()) err = SysConf::set(StringView("net/wlan0/passphrase"), StringView(pass));
                 if (err.isError()) {
@@ -88,6 +103,34 @@ namespace {
                 }
                 ctx.printf("wlan0 joins %s (sysconf save keeps it)\n", ssid[0] != '\0' ? ssid : "nothing");
                 return Shell::ExitSuccess;
+        }
+
+        int runSaved(CommandContext &ctx) {
+                WifiNetworks::Saved saved[WifiNetworks::MaxSaved];
+                const size_t        n = WifiNetworks::list(Span<WifiNetworks::Saved>(saved, WifiNetworks::MaxSaved));
+                if (n == 0) {
+                        ctx.printf("no saved networks\n");
+                        return Shell::ExitSuccess;
+                }
+                ctx.printf("%-32s  priority  by itself  passphrase  joined\n", "network");
+                for (size_t i = 0; i < n; ++i) {
+                        char joined[12];
+                        if (saved[i].recency < 0)
+                                std::snprintf(joined, sizeof(joined), "never");
+                        else if (saved[i].recency == 0)
+                                std::snprintf(joined, sizeof(joined), "last");
+                        else
+                                std::snprintf(joined, sizeof(joined), "%d before", int(saved[i].recency));
+                        ctx.printf("%-32s  %8ld  %-9s  %-10s  %s\n", saved[i].ssid, long(saved[i].priority),
+                                   saved[i].autoJoin ? "yes" : "no", saved[i].hasPassphrase ? "set" : "none", joined);
+                }
+                return Shell::ExitSuccess;
+        }
+
+        int report(CommandContext &ctx, const char *ssid, Error err) {
+                if (err.isOk()) return Shell::ExitSuccess;
+                ctx.eprintf("wifi: %s: %s\n", ssid, err == Error::NotExist ? "not a saved network" : err.desc());
+                return Shell::ExitFailure;
         }
 
         // An update's image, read from its file; its progress every 64 KB.
@@ -146,18 +189,35 @@ namespace {
                 const auto args = ctx.args();
                 if (args.size() == 1) return runStatus(ctx, *w);
                 if (args.size() == 2 && std::strcmp(args[1], "scan") == 0) return runScan(ctx, *w);
-                if ((args.size() == 3 || args.size() == 4) && std::strcmp(args[1], "connect") == 0)
-                        return runConnect(ctx, args[2], args.size() == 4 ? args[3] : "");
-                if (args.size() == 2 && std::strcmp(args[1], "disconnect") == 0) return runConnect(ctx, "", "");
+                if (args.size() >= 3 && std::strcmp(args[1], "connect") == 0) {
+                        const bool   no = std::strcmp(args[2], "-n") == 0;
+                        const size_t at = no ? 3 : 2;
+                        if (args.size() != at + 1 && args.size() != at + 2) return ctx.usage();
+                        return runConnect(ctx, args[at], args.size() == at + 2 ? args[at + 1] : "", no ? 0 : 1);
+                }
+                if (args.size() == 2 && std::strcmp(args[1], "disconnect") == 0) return runConnect(ctx, "", "", -1);
+                if (args.size() == 2 && std::strcmp(args[1], "saved") == 0) return runSaved(ctx);
+                if (args.size() == 3 && std::strcmp(args[1], "forget") == 0)
+                        return report(ctx, args[2], WifiNetworks::forget(StringView(args[2])));
+                if (args.size() == 4 && std::strcmp(args[1], "priority") == 0) {
+                        char      *end = nullptr;
+                        const long n = std::strtol(args[3], &end, 10);
+                        if (end == args[3] || *end != '\0' || n < -1000 || n > 1000) return ctx.usage();
+                        return report(ctx, args[2], WifiNetworks::setPriority(StringView(args[2]), int32_t(n)));
+                }
                 if (args.size() == 3 && std::strcmp(args[1], "update") == 0) return runUpdate(ctx, *w, args[2]);
                 return ctx.usage();
         }
 
 } // namespace
 
-BMDS_SHELL_COMMAND(wifi, runWifi, "[scan | connect SSID [PASSPHRASE] | disconnect | update IMAGE]",
+BMDS_SHELL_COMMAND(wifi, runWifi,
+                   "[scan | connect [-n] SSID [PASSPHRASE] | disconnect | saved | forget SSID | priority SSID N | "
+                   "update IMAGE]",
                    "Wi-Fi's station, wlan0: where it is; the networks around; the network it joins "
-                   "(net/wlan0/ssid and passphrase: sysconf save keeps them); its coprocessor's "
+                   "(net/wlan0/ssid and passphrase: sysconf save keeps them), saved with its passphrase "
+                   "(a saved one's used when none is given; -n: not joined by itself); the saved networks, "
+                   "one forgotten, one's priority (-1000 to 1000, higher first); its coprocessor's "
                    "firmware replaced by IMAGE (an ESP-IDF app image, written over Wi-Fi's own link)")
 
 BMDS_NAMESPACE_END

@@ -216,6 +216,7 @@ add_executable(bmds_host_tests
         ui.cpp
         time.cpp
         vfs.cpp
+        wifinetworks.cpp
         workerpool.cpp
         ymodem.cpp
         zoneinfo.cpp)

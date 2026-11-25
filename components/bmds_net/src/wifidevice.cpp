@@ -23,6 +23,7 @@
 #include <bmds/staticobject.h>
 #include <bmds/system.h>
 #include <bmds/wifidevice.h>
+#include <bmds/wifinetworks.h>
 #include "hostedlink.h"
 #include "netchanges.h"
 #include "protobuf.h"
@@ -138,6 +139,7 @@ struct WifiDevice::Impl {
                 std::atomic<uint32_t> scanAskedMs{0};
                 std::atomic<bool>         restartAsked{false}; // the control task restarts the coprocessor
                 std::atomic<bool>         updating{false};     // a firmware update runs
+                std::atomic<bool>         joinedNow{false};    // the control task saves the network joined
                 std::atomic<uint32_t>     framesIn{0};         // frames read since the last power-up (its warning's)
                 std::atomic<FirmwareSeen> firmwareSeen{nullptr};
                 std::atomic<void *>       firmwareSeenArg{nullptr};
@@ -240,6 +242,8 @@ Error WifiDevice::init() {
                   "deep (wakes less often: slower still)";
         ps.choices = "auto|off|light|deep";
         if (auto [psId, psErr] = SysConf::declareKernel(ps); psErr.isError()) return psErr;
+        // The saved networks (§38.5): Wi-Fi's, whichever interface joins them.
+        if (Error saved = WifiNetworks::declare(); saved.isError()) return saved;
         Error err = NetDevice::add(d);
         if (err.isOk()) err = m.watcher.start(StringView("net/wlan0"), &WifiDevice::settingsChanged, &d);
         Task::Config tc;
@@ -499,6 +503,8 @@ void WifiDevice::rpcIn(Span<const uint8_t> body) {
                         }
                         if (again) break;
                         bmdsInfo("wlan0: joined %s on channel %u", m.status.ssid, unsigned(m.status.channel));
+                        m.joinedNow.store(true, std::memory_order_release); // saved by the control task
+                        m.controlWake.release();
                         m.backoffMs = 2000;
                         setLink(true);
                         break;
@@ -770,6 +776,17 @@ void WifiDevice::controlEntry(void *arg) {
                 (void)m.controlWake.acquire(wait);
                 d.refreshSignal();
                 while (m.controlWake.tryAcquire().isOk()) {}
+                // A network just joined: saved with the passphrase that joined it (§38.5), made the
+                // one joined last. Its slot's other settings (joining by itself, priority) kept.
+                if (m.joinedNow.exchange(false, std::memory_order_acq_rel) && m.appliedSsid[0] != '\0') {
+                        Error err = WifiNetworks::save(StringView(m.appliedSsid), StringView(m.appliedPass), -1);
+                        if (err.isOk()) err = WifiNetworks::markJoined(StringView(m.appliedSsid));
+                        if (err == Error::Full)
+                                bmdsWarn("wlan0: %s not saved: 16 networks are saved, each allowed to join by itself",
+                                         m.appliedSsid);
+                        else if (err.isError())
+                                bmdsWarn("wlan0: %s not saved: %s", m.appliedSsid, err.desc());
+                }
                 // A firmware update's end: off, then up below (on the slot it set to boot).
                 const bool restarting = m.restartAsked.exchange(false, std::memory_order_acq_rel);
                 if (restarting && m.powered.load(std::memory_order_acquire)) {
