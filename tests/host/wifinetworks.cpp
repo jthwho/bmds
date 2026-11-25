@@ -100,6 +100,18 @@ TEST_CASE("WifiNetworks: saved as joined, listed by priority then recency, kept 
         CHECK(WifiNetworks::setPriority("cafe", 5).isOk());
         CHECK(names() == "cafe home work");
         CHECK(WifiNetworks::setPriority("nowhere", 1) == Error::NotExist);
+        {
+                // Settings' Up and Down: the order given, numbered from the top down.
+                const StringView order[] = {"work", "nowhere", "cafe", "home"};
+                CHECK(WifiNetworks::reorder(Span<const StringView>(order)).isOk());
+                CHECK(names() == "work cafe home");
+                REQUIRE(WifiNetworks::find("work", s).isOk());
+                CHECK(s.priority == 3);
+                const StringView back[] = {"cafe", "home", "work"};
+                CHECK(WifiNetworks::reorder(Span<const StringView>(back)).isOk());
+                CHECK(names() == "cafe home work");
+                CHECK(WifiNetworks::setPriority("cafe", 5).isOk()); // as it was
+        }
 
         // Saved again: its slot updated, its own choices kept unless given.
         CHECK(WifiNetworks::save("home", "new horse", -1).isOk());

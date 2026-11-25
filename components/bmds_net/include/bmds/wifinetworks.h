@@ -71,6 +71,13 @@ namespace WifiNetworks {
         /** @brief Sets @p ssid's priority. @return `Ok`, `NotExist`, or as `save()`. */
         Error setPriority(StringView ssid, int32_t priority);
 
+        /**
+         * @brief Renumbers the priorities to @p ssids' order (the first highest: N-1 down to 0;
+         *        Settings' Up and Down), saved in one write. Names not saved are skipped.
+         * @return `Ok`, or as `save()`.
+         */
+        Error reorder(Span<const StringView> ssids);
+
         /** @brief Sets whether @p ssid may join by itself. @return `Ok`, `NotExist`, or as `save()`. */
         Error setAutoJoin(StringView ssid, bool autoJoin);
 

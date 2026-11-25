@@ -19,6 +19,7 @@
 #include <bmds/memory.h>
 #include <bmds/netstatus.h>
 #include <bmds/password.h>
+#include <bmds/wifinetworks.h>
 #include <bmds/shacrypt.h>
 #include <bmds/vfs.h>
 #include <bmds/uiscale.h>
@@ -331,6 +332,10 @@ Error NetworkDialog::build() {
         _pass->setMasked(true);
         _pass->setMaxLength(64); // WPA's: 8 to 63 characters, or 64 hex digits
         _pass->setAccepted(passAccepted, this);
+        // Saved networks join by themselves only when allowed (devplan/network.md §38.5).
+        _autoJoin = Widget::create<CheckBox>(content(), "Join &automatically");
+        if (_autoJoin == nullptr) return Error::NoMem;
+        _autoJoin->setChecked(true);
 
         (void)addButton("&Join", Accepted);
         (void)addButton("Cancel", Rejected);
@@ -345,6 +350,8 @@ Error NetworkDialog::open(StringView name, StringView current) {
         std::snprintf(title, sizeof(title), "Choose a Network (%s)", _interface);
         setTitle(StringView(title));
         _pass->setText(StringView());
+        _autoFor[0] = '\0';
+        _autoJoin->setChecked(true);
         // Its position among the interfaces, for the scan.
         NetStatus::Info info;
         _position = SIZE_MAX;
@@ -440,13 +447,24 @@ void NetworkDialog::fill() {
         return;
 }
 
-// The passphrase's field only for a network that takes one.
+// The passphrase's field only for a network that takes one; Join automatically as a saved
+// network has it (on for a new one), set when another network is chosen.
 void NetworkDialog::chosenChanged() {
         const int  cur = _view->current();
         const bool open = cur < 0 || size_t(cur) >= _foundCount || security() == NetDevice::Security::Open;
         _pass->setEnabled(!open);
         _passLabel->setEnabled(!open);
+        const StringView name = network();
+        if (!name.isEmpty() && name != StringView(_autoFor)) {
+                std::snprintf(_autoFor, sizeof(_autoFor), "%.*s", int(name.size()), name.data());
+                WifiNetworks::Saved saved;
+                _autoJoin->setChecked(WifiNetworks::find(name, saved).isError() || saved.autoJoin);
+        }
         return;
+}
+
+bool NetworkDialog::autoJoin() const {
+        return _autoJoin->isChecked();
 }
 
 StringView NetworkDialog::network() const {

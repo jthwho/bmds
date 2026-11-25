@@ -36,6 +36,7 @@ class ListEditor;
 class NumberField;
 class Slider;
 class SettingsWindow;
+class SavedNetworksPanel;
 class SoftwarePanel;
 class TextBlock;
 
@@ -205,6 +206,7 @@ class SettingsPage final : public BoxLayout {
                 Button            *_renew = nullptr;    // Network's Renew Lease
                 Button            *_bindings = nullptr; // Keyboard & Gamepads' Edit Bindings...
                 SoftwarePanel     *_software = nullptr; // Software's sources and keys
+                SavedNetworksPanel *_savedNetworks = nullptr; // Network's saved Wi-Fi networks
                 Label             *_litLabel = nullptr; // what a search lit
                 CheckBox          *_litBox = nullptr;
                 FormLayout        *_form = nullptr;

@@ -15,25 +15,12 @@
 #include <bmds/lineedit.h>
 #include <bmds/uiscale.h>
 #include "settingswindow.h"
+#include "shortlist.h"
 #include "softwarepanel.h"
 
 BMDS_NAMESPACE_BEGIN
 
 namespace {
-
-        // A list as tall as this many rows, its header too: a page's row (FormLayout asks).
-        class ShortList final : public DetailsView {
-                public:
-                        ShortList(Widget *parent, uint16_t rows) : DetailsView(parent), _rows(rows) {}
-
-                        GuiSize sizeHint() const override {
-                                return GuiSize{UiScale::PxColumn{200},
-                                               uint16_t(headerHeight() + _rows * rowHeight() + UiScale::px(4))};
-                        }
-
-                private:
-                        uint16_t _rows;
-        };
 
         // @p text quoted for the shell: in '', a ' as '\''.
         void quoted(String &out, StringView text) {

@@ -31,6 +31,7 @@
 #include "previews.h"
 #include "settingspage.h"
 #include "settingswindow.h"
+#include "savednetworks.h"
 #include "softwarepanel.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -776,6 +777,13 @@ Error SettingsPage::build() {
                 i = end;
         }
         if (err.isError()) return err;
+        // Network's saved Wi-Fi networks, last, where there is Wi-Fi (its slots declared).
+        if (network && SysConf::find(StringView("net/wifi/recent")).isOk()) {
+                if (_form->addSection("Saved Wi-Fi networks") == nullptr) return Error::NoMem;
+                _savedNetworks = Widget::create<SavedNetworksPanel>(_form, _window);
+                if (_savedNetworks == nullptr) return Error::NoMem;
+                if (Error e = _savedNetworks->build(); e.isError()) return e;
+        }
         applyConditions();
         _form->relayout();
         return Error::Ok;
@@ -894,6 +902,12 @@ bool SettingsPage::changed(SysConf::Id id) {
         // pkg changed a setting of its own (a source added or removed), or one was edited here.
         if (_software != nullptr && (id == SysConf::NoId || SysConf::keyOf(id).startsWith(StringView("pkg/"))))
                 _software->refresh();
+        // The saved networks changed (joined, saved, forgotten, here or elsewhere).
+        if (_savedNetworks != nullptr &&
+            (id == SysConf::NoId || SysConf::keyOf(id).startsWith(StringView("net/wifi/")))) {
+                _savedNetworks->refresh();
+                if (id != SysConf::NoId) return true; // shown by the panel, not a row
+        }
         // The desktop's: the pattern's editors and the preview read them all (a pattern chosen sets
         // its colors too; the desktop color shows through).
         const StringView key = id == SysConf::NoId ? StringView() : SysConf::keyOf(id);

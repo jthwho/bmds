@@ -294,6 +294,25 @@ Error WifiNetworks::setPriority(StringView ssid, int32_t priority) {
         return err;
 }
 
+Error WifiNetworks::reorder(Span<const StringView> ssids) {
+        if (!lock.isCreated()) return Error::NotExist;
+        Mutex::Locker l(*lock, WaitForever);
+        SysConf::Id   ids[MaxSaved];
+        size_t        n = 0;
+        for (size_t i = 0; i < ssids.size() && n < MaxSaved; ++i) {
+                const int slot = slotOf(ssids[i]);
+                if (slot < 0) continue;
+                char key[KeyBytes], text[16];
+                keyOf(key, size_t(slot), "priority");
+                std::snprintf(text, sizeof(text), "%u", unsigned(ssids.size() - 1 - i));
+                if (Error err = SysConf::set(StringView(key), StringView(text)); err.isError()) return err;
+                auto [id, ferr] = SysConf::find(StringView(key));
+                if (ferr.isError()) return ferr;
+                ids[n++] = id;
+        }
+        return n == 0 ? Error(Error::Ok) : SysConf::save(Span<const SysConf::Id>(ids, n));
+}
+
 Error WifiNetworks::setAutoJoin(StringView ssid, bool autoJoin) {
         if (!lock.isCreated()) return Error::NotExist;
         Mutex::Locker l(*lock, WaitForever);

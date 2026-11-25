@@ -544,7 +544,12 @@ void SettingsWindow::networkDone(void *arg, Dialog &, int result) {
                 return;
         }
         Error err = Error::Ok;
-        if (open || !pass.isEmpty()) err = WifiNetworks::save(network, open ? StringView() : pass, 1);
+        // Saved with its passphrase and Join automatically; one known, typed nothing: the box alone.
+        const int autoJoin = d.autoJoin() ? 1 : 0;
+        if (open || !pass.isEmpty())
+                err = WifiNetworks::save(network, open ? StringView() : pass, autoJoin);
+        else
+                err = WifiNetworks::setAutoJoin(network, autoJoin != 0);
         d.clearPassphrase();
         if (err.isOk()) err = SysConf::set(StringView(ssidKey), network);
         if (err.isOk()) err = SysConf::set(StringView(autoKey), "true");

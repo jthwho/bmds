@@ -3479,9 +3479,18 @@ protobuf RPCs of which a station needs about twelve.
     with unsaved changes only: Disconnect stayed off; turned on again with none chosen it joined
     `how` by itself (looked 2.4 s, joined 5.2 s); a chosen network not there gave up after 3 tries
     and joined `how`; with `how` not allowed it looked at 30 s and 60 s, off between.)
-12. Settings' and the tray's side (§38.5): Saved Networks (allow joining by itself, the
+12. [x] Settings' and the tray's side (§38.5): Saved Networks (allow joining by itself, the
     priority, Forget), "Join automatically" in the chooser; the tray's networks to join once a
     programs' Wi-Fi interface exists.
+    (2026-11-24: the Network page ends with "Saved Wi-Fi networks" where Wi-Fi exists
+    (`SavedNetworksPanel`: the list in the order they join by themselves, Move Up / Move Down
+    renumbering the priorities in one write (`WifiNetworks::reorder()`), "Joins by itself",
+    Forget), following the settings as they change; the chooser's "Join automatically" (on for a
+    new network, a saved one's own otherwise; with nothing typed for a saved network, the box
+    alone is set). `ShortList` shared with the Software page. Checked on the Tab5 with a test
+    network beside `how`: Move Down, the box, Forget, the chooser's box; the saved networks left
+    as they were. Not yet: the tray's networks to join, which wait for a programs' Wi-Fi
+    interface (§38.4).)
 
 ### 38.4 The antenna, the tray, Settings, and several interfaces (the user, 2026-11-24)
 

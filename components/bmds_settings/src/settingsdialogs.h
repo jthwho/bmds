@@ -22,6 +22,7 @@
 BMDS_NAMESPACE_BEGIN
 
 class Button;
+class CheckBox;
 class DetailsView;
 class ItemView;
 class Label;
@@ -187,6 +188,9 @@ class NetworkDialog final : public Dialog {
                 /** @brief Empties the passphrase's field (after it is taken). */
                 void clearPassphrase();
 
+                /** @brief Returns whether the network chosen is to join by itself ("Join automatically"). */
+                bool autoJoin() const;
+
                 /** @brief `Finished`'s results. */
                 enum Choice : int {
                         Rejected = 0,
@@ -210,6 +214,8 @@ class NetworkDialog final : public Dialog {
                 Label                  *_state = nullptr;
                 Label                  *_passLabel = nullptr;
                 LineEdit               *_pass = nullptr;
+                CheckBox               *_autoJoin = nullptr;
+                char                    _autoFor[33] = {}; // the network the box was last set for
                 Button                 *_rescan = nullptr;
                 Thread                  _thread;
                 GuiApplication::Pending _done;
