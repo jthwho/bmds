@@ -61,6 +61,7 @@
 #include "panelicons.h"
 #include "notifyarea.h"
 #include "cpumeter.h"
+#include "batterystatus.h"
 #include "networkstatus.h"
 #include "screensharing.h"
 #include "notificationserver.h"
@@ -123,6 +124,8 @@ namespace {
         BMDS_SYSCONF(panelTrayNetworkHidden, "panel/tray/network-hidden", Config::Type::String, "",
                      "The interfaces whose tray icons are hidden, separated by spaces (\"wlan0\")", 0, 64, nullptr,
                      nullptr)
+        BMDS_SYSCONF(panelTrayBattery, "panel/tray/battery", Config::Type::Bool, "true",
+                     "The battery in the tray, where the board has one (devplan/power.md)", 0, 0, nullptr, nullptr)
         BMDS_SYSCONF(panelTrayNotifications, "panel/tray/notifications", Config::Type::Bool, "true",
                      "The notification centre's icon in the tray", 0, 0, nullptr, nullptr)
         BMDS_SYSCONF(panelSpacerWidth, "panel/spacer/width", Config::Type::Int, "0",
@@ -219,6 +222,7 @@ namespace {
                 ChooseTop,
                 ChooseBottom,
                 ChooseNetwork,
+                ChooseBattery,
                 ChooseTimeSettings,
                 ChoosePanelSettings,
         };
@@ -499,6 +503,7 @@ namespace {
                         void        setCpuMeter(bool shown);
                         void        setVolumeControl(bool shown);
                         void        setNetworkStatus(bool shown);
+                        void        setBatteryStatus(bool shown);
                         static void startMonitor(void *arg);
                         static void openSettings(void *arg, const char *page);
                         bool        boolSetting(const Config::Param &param);
@@ -535,6 +540,7 @@ namespace {
                         TrayService                    _tray{_app};       // while panel/items has a tray
                         VolumeControl                 *_volume = nullptr; // its icon in the tray (PSRAM)
                         NetworkStatus *_network = nullptr;   // panel/tray/network: its icon in the tray (PSRAM)
+                        BatteryStatus *_battery = nullptr;   // panel/tray/battery: its icon in the tray (PSRAM)
                         CpuMeter *_cpuMeter = nullptr;  // panel/tray/cpu: its icon in the tray (PSRAM)
                         ScreenSharing *_sharing = nullptr;   // "screen shared": always, while anyone watches (PSRAM)
                         Menu     *_panelMenu = nullptr; // the panel's own (devplan/gui.md §4t)
@@ -706,6 +712,7 @@ namespace {
                 setCpuMeter(false);
                 setVolumeControl(false);
                 setNetworkStatus(false);
+                setBatteryStatus(false);
                 if (_sharing != nullptr) {
                         _sharing->~ScreenSharing();
                         Memory::free(_sharing);
@@ -1765,6 +1772,7 @@ namespace {
                 setVolumeControl(boolSetting(bmdsConf_panelTrayVolume));
                 setNetworkStatus(boolSetting(bmdsConf_panelTrayNetwork));
                 if (_network != nullptr) _network->hiddenChanged(); // panel/tray/network-hidden
+                setBatteryStatus(boolSetting(bmdsConf_panelTrayBattery));
                 if (_notify != nullptr) _notify->setCentreShown(boolSetting(bmdsConf_panelTrayNotifications));
                 return;
         }
@@ -1868,6 +1876,23 @@ namespace {
                 return;
         }
 
+        // The battery's icon made or destroyed, as the network's; none where there is no battery.
+        void PanelApp::setBatteryStatus(bool shown) {
+                if (!shown || !Power::hasBattery()) {
+                        if (_battery == nullptr) return;
+                        _battery->~BatteryStatus();
+                        Memory::free(_battery);
+                        _battery = nullptr;
+                        return;
+                }
+                if (_battery != nullptr) return;
+                void *mem = Memory::alloc(MemSpace::Psram, sizeof(BatteryStatus));
+                if (mem != nullptr) _battery = ::new (mem) BatteryStatus(_app);
+                if (_battery != nullptr) _battery->setOpenSettings(openSettings, this);
+                if (_battery == nullptr || _battery->start().isError()) say("panel: no battery icon in the tray\n");
+                return;
+        }
+
         // The CPU meter made or destroyed (kept while the row is made again: its watch goes on).
         void PanelApp::setCpuMeter(bool shown) {
                 if (!shown) {
@@ -1913,6 +1938,9 @@ namespace {
                                    checked(self->boolSetting(bmdsConf_panelTrayVolume)));
                 (void)menu.addItem("Show Ne&twork", ChooseNetwork,
                                    checked(self->boolSetting(bmdsConf_panelTrayNetwork)));
+                if (Power::hasBattery())
+                        (void)menu.addItem("Show &Battery", ChooseBattery,
+                                           checked(self->boolSetting(bmdsConf_panelTrayBattery)));
                 (void)menu.addItem("Show &Notifications", ChooseNotifications,
                                    checked(self->boolSetting(bmdsConf_panelTrayNotifications)));
                 (void)menu.addItem("Show C&lock", ChooseClock, checked(clock));
@@ -1942,6 +1970,10 @@ namespace {
                         case ChooseNetwork:
                                 self->saveSetting(bmdsConf_panelTrayNetwork,
                                                   self->boolSetting(bmdsConf_panelTrayNetwork) ? "false" : "true");
+                                break;
+                        case ChooseBattery:
+                                self->saveSetting(bmdsConf_panelTrayBattery,
+                                                  self->boolSetting(bmdsConf_panelTrayBattery) ? "false" : "true");
                                 break;
                         case ChooseNotifications:
                                 self->saveSetting(bmdsConf_panelTrayNotifications,

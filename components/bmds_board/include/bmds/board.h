@@ -283,8 +283,11 @@ struct BoardPower {
                 uint16_t   packMilliOhm = 0;       ///< The pack's resistance (the rest voltage's correction).
                 BoardLine  chargeOn = {};          ///< The charger enabled (asserted = charging allowed).
                 BoardLine  chargeFast = {};        ///< Its higher current (asserted = the higher).
-                uint16_t   chargeMa = 0;           ///< Its current without `chargeFast`.
+                uint16_t   chargeMa = 0;           ///< Its input current without `chargeFast` (what it takes from USB).
                 uint16_t   chargeFastMa = 0;       ///< With it.
+                /** The charger's input is the console's USB port: `auto` takes the higher current only
+                    when no computer is on it (a charger), devplan/power.md §2. */
+                bool       chargesFromConsolePort = false;
                 BoardLine  chargeStatus = {};      ///< The charger's status pin (an input; its meaning the board's).
                 BoardLine  powerOff = {};          ///< Pulsed to turn the board off.
                 uint8_t    powerOffPulses = 0;     ///< How many pulses.

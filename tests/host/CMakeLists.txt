@@ -46,6 +46,7 @@ add_executable(bmds_host_tests
         hostmemory.cpp
         arena.cpp
         audio.cpp
+        batteryview.cpp
         bench.cpp
         ${BMDS_ROOT}/sdk/bench/bench.c
         blockdevice.cpp

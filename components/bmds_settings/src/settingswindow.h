@@ -171,7 +171,7 @@ class SettingsWindow final : public GuiWindow {
                 ListItemModel                  _groups;
                 ListItemModel                  _results;
                 List<Hit>                      _hits{MemSpace::Psram};
-                OwnedIcon                      _icons[16];
+                OwnedIcon                      _icons[20]; // one a page (16 now)
                 OwnedIcon                      _largeIcon; // Alt+Tab's
                 FileDialog                     _folderDialog;
                 FileDialog                     _fileDialog;

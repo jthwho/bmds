@@ -16,6 +16,7 @@
 #include <bmds/memory.h>
 #include <bmds/netstatus.h>
 #include <bmds/pads.h>
+#include <bmds/power.h>
 #include <bmds/sysconf.h>
 #include <bmds/system.h>
 #include <bmds/timesync.h>
@@ -227,6 +228,32 @@ namespace {
                 return;
         }
 
+        // The battery and where the power comes from (devplan/power.md §2).
+        void power(String &out) {
+                if (!Power::hasBattery()) {
+                        (void)out.append("This board has no battery");
+                        return;
+                }
+                const Power::State s = Power::state();
+                if (!s.battery) {
+                        (void)out.append("The battery's gauge doesn't answer");
+                        return;
+                }
+                (void)out.appendf("Battery %u%%, %ld.%02ld V, %s", unsigned(s.percent), long(s.millivolts / 1000),
+                                  long(s.millivolts % 1000 / 10),
+                                  s.charging                            ? "charging"
+                                  : s.source == Power::Source::External ? "on external power"
+                                                                        : "on battery");
+                const long ma = long(s.milliamps < 0 ? -s.milliamps : s.milliamps);
+                const long mw = long(int64_t(s.millivolts) * ma / 1000);
+                if (s.charging)
+                        (void)out.appendf("\n  Charging @ %ld mA", ma);
+                else if (s.source == Power::Source::Battery)
+                        (void)out.appendf("\n  Discharging @ %ld mA (the board uses %ld.%ld W)", ma, mw / 1000,
+                                          mw % 1000 / 100);
+                return;
+        }
+
         void sharing(String &out) {
                 String     on(MemSpace::Psram), port(MemSpace::Psram);
                 const bool running =
@@ -270,12 +297,12 @@ namespace {
 bool PageStatus::has(StringView id) {
         return id == StringView("general") || id == StringView("time") || id == StringView("display") ||
                id == StringView("network") || id == StringView("sharing") || id == StringView("input") ||
-               id == StringView("sound");
+               id == StringView("sound") || id == StringView("power");
 }
 
 bool PageStatus::ticks(StringView id) {
         return id == StringView("general") || id == StringView("time") || id == StringView("network") ||
-               id == StringView("input") || id == StringView("sound");
+               id == StringView("input") || id == StringView("sound") || id == StringView("power");
 }
 
 void PageStatus::text(StringView id, const Rect &screen, String &out) {
@@ -294,6 +321,8 @@ void PageStatus::text(StringView id, const Rect &screen, String &out) {
                 pads(out);
         } else if (id == StringView("sound")) {
                 sound(out);
+        } else if (id == StringView("power")) {
+                power(out);
         }
         return;
 }

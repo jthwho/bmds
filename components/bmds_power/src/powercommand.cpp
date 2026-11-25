@@ -34,14 +34,19 @@ namespace {
                         ctx.eprintf("power: the battery's gauge doesn't answer\n");
                         return Shell::ExitFailure;
                 }
-                const char *flow = s.charging                           ? "charging"
-                                   : s.source == Power::Source::Battery ? "discharging"
-                                                                        : "resting";
-                ctx.printf("Battery:  %u%%, %ld.%03ld V, %+ld mA (%s)\n", unsigned(s.percent),
-                           long(s.millivolts / 1000), long(s.millivolts % 1000), long(s.milliamps), flow);
+                const long ma = long(s.milliamps < 0 ? -s.milliamps : s.milliamps);
+                ctx.printf("Battery:  %u%%, %ld.%03ld V, ", unsigned(s.percent), long(s.millivolts / 1000),
+                           long(s.millivolts % 1000));
+                if (s.charging)
+                        ctx.printf("charging @ %ld mA\n", ma);
+                else if (s.source == Power::Source::Battery)
+                        ctx.printf("discharging @ %ld mA\n", ma);
+                else
+                        ctx.printf("resting\n");
                 ctx.printf("Power:    %s\n", Power::sourceName(s.source));
-                ctx.printf("Charger:  %s, %u mA (power/charge, power/charge-current)", s.chargeEnabled ? "on" : "off",
-                           unsigned(s.chargeMa));
+                ctx.printf("Charger:  %s, at most %u mA from USB%s (power/charge, power/charge-current)",
+                           s.chargeEnabled ? "on" : "off", unsigned(s.chargeMa),
+                           s.chargeAuto ? ", chosen by itself" : "");
                 if (s.chargeStatus >= 0) ctx.printf("; its status line %s", s.chargeStatus != 0 ? "high" : "low");
                 ctx.printf("\n");
                 return Shell::ExitSuccess;

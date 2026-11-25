@@ -340,6 +340,7 @@ namespace Detail {
                                 .chargeFast = ChargeFast,
                                 .chargeMa = 500,
                                 .chargeFastMa = 1000,
+                                .chargesFromConsolePort = true, // USB-C: the console and the charger's input
                                 .chargeStatus = ChargeStatus,
                                 .powerOff = PowerOff,
                                 .powerOffPulses = 3,

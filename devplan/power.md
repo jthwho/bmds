@@ -89,7 +89,32 @@ written for "a gauge", the INA226 its first.
    2.0 W) 5 s after, back to external power at the next reading, no reset; the estimate held at
    58 % (the 50 mV drop is the 0.15 Ω correction's). **CHG_STAT stayed high both ways**: it isn't
    USB power (M5Stack's reading); likely low only while charging, to confirm with a charger.)
-2. The ABI (`power_info`, `power_watch`), the tray's battery, Settings' Power page.
+2. [x] The ABI (`power_info`, `power_watch`), the tray's battery, Settings' Power page.
+   (2026-11-24: slots 149 and 150, `bmds_power_info_t` 28 bytes (flags, source, percent, mV, mA,
+   the charger's mA, changes), the watch a file as `net_watch`'s (`Power::Watcher`, told on the
+   power task when the source, charging, the percent or the charger's settings change);
+   `progtest power` on the Tab5 (58 %, external power) and bmds0 (no battery: `-BMDS_ENODEV` for
+   the watch). The panel's `BatteryStatus` (`panel/tray/battery`, "Show Battery" only where there
+   is one): the level drawn green, amber below 30 %, red below 15 %, a bolt on external power;
+   its tooltip and menu the lines (`BatteryView`, host-tested), Power Settings... and Remove from
+   Panel. Settings' Power page (between Sound and Notifications): the status, Charging. Not
+   yet: the time left (no coulomb count) and a plug apart from charging (the current says
+   charging only above 20 mA).)
+   **On a wall charger** (the user, 2026-11-24): "charging, -299 mA" at the 0.5 A setting. The
+   setting is the charger's input current: 0.5 A at 5 V, boosted to the pack's 7.7 V at about 90 %,
+   is 0.29 A into the battery; 1 A gives about 0.6 A. From the laptop's port it doesn't charge at
+   all (the board takes the port's current first), so a wall charger is how it charges while on.
+   **`auto`** (the user's, 2026-11-24; the default where the charger's input is the console's
+   port, `BoardPower::chargesFromConsolePort`): 0.5 A on battery and with a computer on the port,
+   1 A after two readings (about 10 s) on external power with no computer, so a computer plugged
+   in never meets 1 A first. A computer: the USB device configured (`usb/device/mode`), else the
+   USB-Serial/JTAG's frame number moving across 3 ms (a host's frames every millisecond; IDF's
+   `usb_serial_jtag_is_connected()` would hook every tick). The current is said as a direction
+   and an amount ("Charging @ 299 mA", "Discharging @ 265 mA (2.0 W)", "Resting"), never a sign.
+   On the laptop it keeps 0.5 A ("chosen by itself"); the charger half not tried yet. The wall
+   charger's log (before `auto`): charging began 54 s after it was plugged in (7.77 V, -302 mA),
+   58 % to 61 % in 3.5 min, and **CHG_STAT stayed high while charging too**: high on battery,
+   resting and charging alike, so its meaning is still unknown (perhaps low only at fault or full).
 3. Power-off: `poweroff`, the panel's Shut Down, the low-battery warnings and the shutdown.
 4. Idle: dimming and the backlight off, wake on input.
 5. The supplies as settings; Wi-Fi's `auto` power saving from the source.

@@ -1249,6 +1249,17 @@ _Static_assert(offsetof(bmds_net_ap_t, network) == 4 && offsetof(bmds_net_ap_t, 
                        offsetof(bmds_net_ap_t, channel) == 46 && offsetof(bmds_net_ap_t, rssi) == 47 &&
                        offsetof(bmds_net_ap_t, security) == 48 && sizeof(bmds_net_ap_t) == 52,
                "ABI: bmds_net_ap_t");
+/* The board's power (devplan/power.md §2, 2026-11-24). */
+_Static_assert(BMDS_SYS_POWER_INFO == 149 && BMDS_SYS_POWER_WATCH == 150, "ABI: slots POWER_INFO, POWER_WATCH");
+_Static_assert(BMDS_POWER_BATTERY == 1 && BMDS_POWER_CHARGING == 2 && BMDS_POWER_CHARGE_ENABLED == 4 &&
+                       BMDS_POWER_SOURCE_UNKNOWN == 0 && BMDS_POWER_SOURCE_BATTERY == 1 &&
+                       BMDS_POWER_SOURCE_EXTERNAL == 2,
+               "ABI: power_info flags and sources");
+_Static_assert(offsetof(bmds_power_info_t, flags) == 4 && offsetof(bmds_power_info_t, source) == 8 &&
+                       offsetof(bmds_power_info_t, percent) == 9 && offsetof(bmds_power_info_t, millivolts) == 12 &&
+                       offsetof(bmds_power_info_t, milliamps) == 16 && offsetof(bmds_power_info_t, charge_ma) == 20 &&
+                       offsetof(bmds_power_info_t, changes) == 24 && sizeof(bmds_power_info_t) == 28,
+               "ABI: bmds_power_info_t");
 _Static_assert(offsetof(bmds_adc_reading_t, raw) == 8 && offsetof(bmds_adc_reading_t, mv) == 12 &&
                        offsetof(bmds_adc_reading_t, time_ns) == 16 && sizeof(bmds_adc_reading_t) == 24,
                "ABI: bmds_adc_reading_t");

@@ -14,12 +14,12 @@ if(COMMAND idf_component_register)
                                     src/powercommand.cpp
                                INCLUDE_DIRS include
                                REQUIRES bmds_core bmds_kernel
-                               PRIV_REQUIRES bmds_board bmds_drivers bmds_shell bmds_sysconf
+                               PRIV_REQUIRES bmds_board bmds_drivers bmds_input bmds_shell bmds_sysconf esp_hal_usb
                                WHOLE_ARCHIVE)
         bmds_target_options(${COMPONENT_LIB})
 else()
         add_library(bmds_power STATIC ${BMDS_POWER_PURE_SRCS})
         target_include_directories(bmds_power PUBLIC include)
-        target_link_libraries(bmds_power PUBLIC bmds_core)
+        target_link_libraries(bmds_power PUBLIC bmds_core bmds_kernel)
         bmds_target_options(bmds_power)
 endif()

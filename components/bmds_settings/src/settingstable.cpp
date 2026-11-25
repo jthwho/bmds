@@ -339,6 +339,16 @@ namespace SettingsTable {
                         {.key = "net/mdns/enabled", .label = "Answer .local"},
                 };
 
+                // The battery's charger, where the board has one (devplan/power.md §2).
+                constexpr Row PowerRows[] = {
+                        section("Charging"),
+                        {.key = "power/charge", .label = "Charge the battery", .help = "From external power (USB)"},
+                        {.key = "power/charge-current",
+                         .label = "Current",
+                         .choices = "auto=Automatic|0.5a=0.5 A|1a=1 A",
+                         .when = "power/charge=true"},
+                };
+
                 constexpr Row SharingRows[] = {
                         section("SSH"),
                         {.key = "net/ssh/server", .label = "SSH server", .flags = Confirm},
@@ -443,6 +453,7 @@ namespace SettingsTable {
                         {"desktop", "Desktop & Panel", "preferences-desktop-panel", Span<const Row>(DesktopRows)},
                         {"display", "Display", "preferences-desktop-display", Span<const Row>(DisplayRows)},
                         {"sound", "Sound", "audio-volume-high", Span<const Row>(SoundRows)},
+                        {"power", "Power", "battery", Span<const Row>(PowerRows)},
                         {"notifications", "Notifications", "preferences-desktop-notification",
                          Span<const Row>(NotificationRows)},
                         {"time", "Date & Time", "preferences-system-time", Span<const Row>(TimeRows)},

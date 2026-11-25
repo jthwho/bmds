@@ -171,7 +171,10 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   and 0 to 1.5 mA, the battery idle at 58 % with charging on at 0.5 A (the port's current goes
   to the board); CHG_STAT (0x44 P6) high. Unplugged: 7.67 V, +265 mA (the board draws about 2.0 W
   with the display on and Wi-Fi joined), CHG_STAT still high: it isn't USB power present, as
-  M5Stack's code takes it.
+  M5Stack's code takes it. On a wall charger at the 0.5 A setting: -299 mA into the battery (the
+  setting is the IP2326's input current: 0.5 A at 5 V is about 0.3 A at 7.7 V). From a laptop's port
+  it doesn't charge while the board runs. CHG_STAT stays high while charging too (and on battery,
+  and resting): what it says is unknown.
 - **Power:** 2S Li-ion (NP-F550 style; full ~8.2 V, cut-off 6.0 V). IP2326 charger (CHG_EN,
   nCHG_QC_EN). INA226 (5 mΩ shunt) is the only battery voltage and current reading (charging reads
   negative). A small power MCU (PMS150G) owns the power button and the main supply: **the P4 can't

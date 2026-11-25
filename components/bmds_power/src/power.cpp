@@ -12,17 +12,26 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
+#include <new>
+#include <utility>
 #include <bmds/board.h>
 #include <bmds/boardlines.h>
 #include <bmds/configtypes.h>
 #include <bmds/i2cbus.h>
+#include <bmds/interrupt.h>
 #include <bmds/log.h>
+#include <bmds/memory.h>
+#include <bmds/mutex.h>
+#include <bmds/waitlist.h>
 #include <bmds/power.h>
 #include <bmds/semaphore.h>
 #include <bmds/spinlock.h>
 #include <bmds/staticobject.h>
 #include <bmds/sysconf.h>
 #include <bmds/task.h>
+#include <bmds/usbdevice.h>
+#include <hal/usb_serial_jtag_ll.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -47,14 +56,19 @@ namespace {
         constexpr unsigned int SmoothMs = 60'000;     // the charge's average
 
         struct Service {
-                        I2cDevice        *gauge = nullptr;
-                        Task              task;
-                        Semaphore         wake{4, 0};
-                        SysConf::Watcher  settings;
-                        SpinLock          lock;
-                        Power::State      state;
-                        uint32_t          smoothedMv = 0; // the resting voltage's average
-                        std::atomic<bool> applyAsked{true};
+                        I2cDevice            *gauge = nullptr;
+                        Task                  task;
+                        Semaphore             wake{4, 0};
+                        SysConf::Watcher      settings;
+                        SpinLock              lock;
+                        Power::State          state;
+                        uint32_t              smoothedMv = 0; // the resting voltage's average
+                        std::atomic<bool>     applyAsked{true};
+                        bool                  autoFast = false; // `auto`'s choice: the higher current
+                        uint8_t               noComputer = 0;   // readings on external power with no computer seen
+                        Mutex                 watchLock;        // the watchers' list, and their telling
+                        Power::Watcher       *watchers = nullptr;
+                        std::atomic<uint32_t> changes{0};
         };
 
         constinit StaticObject<Service> service;
@@ -72,6 +86,14 @@ namespace {
                 return d.write(ByteSpan(buf, 3), BusMs);
         }
 
+        // A change told: counted, then each watcher (the power task's).
+        void tell(Service &s) {
+                s.changes.fetch_add(1, std::memory_order_acq_rel);
+                Mutex::Locker l(s.watchLock, WaitForever);
+                for (Power::Watcher *w = s.watchers; w != nullptr; w = w->next) w->notify(w->arg);
+                return;
+        }
+
         // The charger's settings onto its lines (the task's: they are on an expander).
         void applyCharger(Service &s) {
                 const BoardPower &p = board().power;
@@ -82,16 +104,59 @@ namespace {
                         if (BoardLines::set(p.chargeOn, on, 100).isError())
                                 bmdsWarn("power: the charger's enable didn't answer");
                 }
+                bool automatic = false;
                 if (p.chargeFast.isValid()) {
                         String v;
                         (void)SysConf::get(StringView(KeyChargeCurrent), v);
-                        fast = v.view() == "1a";
+                        automatic = v.view() == "auto";
+                        fast = automatic ? s.autoFast : v.view() == "1a";
                         if (BoardLines::set(p.chargeFast, fast, 100).isError())
                                 bmdsWarn("power: the charger's current didn't answer");
                 }
-                SpinLock::Locker l(s.lock);
-                s.state.chargeEnabled = on;
-                s.state.chargeMa = fast ? p.chargeFastMa : p.chargeMa;
+                const uint16_t ma = fast ? p.chargeFastMa : p.chargeMa;
+                bool           changed = false;
+                {
+                        SpinLock::Locker l(s.lock);
+                        changed = s.state.chargeEnabled != on || s.state.chargeMa != ma ||
+                                  s.state.chargeAuto != automatic;
+                        s.state.chargeEnabled = on;
+                        s.state.chargeMa = ma;
+                        s.state.chargeAuto = automatic;
+                }
+                if (changed) tell(s);
+                return;
+        }
+
+        // A computer on the console's USB port: the USB device's configured, else the USB-Serial/JTAG
+        // seeing frames (a host sends one a millisecond; a charger none). Its frame number read twice.
+        bool computerOnConsolePort() {
+                const UsbDevice::Status d = UsbDevice::status();
+                if (d.on) return d.configured;
+                const uint32_t first = usb_serial_jtag_ll_get_frame_num();
+                Task::sleep(3);
+                return usb_serial_jtag_ll_get_frame_num() != first;
+        }
+
+        // `auto`'s current (devplan/power.md §2): the lower on battery and with a computer on the port
+        // (its supply may not give more: the link would drop); the higher only after two readings on
+        // external power with no computer, so a computer plugged in never meets the higher first.
+        void chooseAuto(Service &s, Power::Source source) {
+                const BoardPower &p = board().power;
+                if (!p.chargesFromConsolePort || !p.chargeFast.isValid()) return;
+                bool want = false;
+                if (source == Power::Source::External && !computerOnConsolePort()) {
+                        if (s.noComputer < 2) ++s.noComputer;
+                        want = s.noComputer >= 2;
+                } else {
+                        s.noComputer = 0;
+                }
+                if (want == s.autoFast) return;
+                s.autoFast = want;
+                bmdsInfo("power: charging from USB at up to %u mA (%s)", unsigned(want ? p.chargeFastMa : p.chargeMa),
+                         want                                ? "a charger"
+                         : source == Power::Source::External ? "a computer"
+                                                             : "on battery");
+                applyCharger(s); // `auto` or not: applyCharger() reads which
                 return;
         }
 
@@ -133,12 +198,12 @@ namespace {
                 const bool          charging = ma < ChargingBelowMa;
                 const Power::Source source = ma > BatteryAboveMa ? Power::Source::Battery : Power::Source::External;
 
-                bool sourceChanged = false;
+                bool sourceChanged = false, changed = false;
                 {
                         SpinLock::Locker l(s.lock);
                         Power::State    &st = s.state;
                         sourceChanged = st.source != source || st.charging != charging || st.chargeStatus != status;
-                        const bool changed = sourceChanged || st.percent != percent || !st.battery;
+                        changed = sourceChanged || st.percent != percent || !st.battery;
                         st.battery = true;
                         st.source = source;
                         st.charging = charging;
@@ -147,8 +212,9 @@ namespace {
                         st.milliamps = ma;
                         st.chargeStatus = status;
                         ++st.readings;
-                        if (changed) ++st.changes;
                 }
+                if (changed) tell(s);
+                chooseAuto(s, source);
                 if (sourceChanged)
                         bmdsInfo("power: %s%s, %ld.%02ld V, %+ld mA, %u%% (charger status line %s)",
                                  Power::sourceName(source), charging ? ", charging" : "", long(mv / 1000),
@@ -199,10 +265,12 @@ Error Power::init() {
                 Config::Param current;
                 current.key = KeyChargeCurrent;
                 current.type = Config::Type::Enum;
-                current.defaultValue = "0.5a";
-                current.choices = "0.5a|1a";
-                current.help = "The charger's current: 1 A only from a supply that gives it (from a laptop's USB "
-                               "port the supply sags and the USB link drops)";
+                current.defaultValue = p.chargesFromConsolePort ? "auto" : "0.5a";
+                current.choices = p.chargesFromConsolePort ? "auto|0.5a|1a" : "0.5a|1a";
+                current.help =
+                        "What the charger takes from USB (about 0.3 or 0.6 A into the battery): 1 A only from "
+                        "a supply that gives it (from a laptop's USB port the supply sags and the USB link drops); "
+                        "auto: 1 A from a charger, 0.5 A with a computer on the port";
                 if (auto [id, err] = SysConf::declareKernel(current); err.isError()) return err;
         }
 
@@ -225,13 +293,128 @@ bool Power::hasBattery() {
 
 Power::State Power::state() {
         if (!started) return State{};
-        SpinLock::Locker l(service->lock);
-        return service->state;
+        State s;
+        {
+                SpinLock::Locker l(service->lock);
+                s = service->state;
+        }
+        s.changes = service->changes.load(std::memory_order_acquire);
+        return s;
 }
 
 void Power::refresh() {
         if (started) service->wake.release();
         return;
+}
+
+Error Power::Watcher::start(Notify fn, void *argument) {
+        if (!started || fn == nullptr) return Error::InvalidState;
+        Mutex::Locker l(service->watchLock, WaitForever);
+        if (notify != nullptr) return Error::InvalidState;
+        notify = fn;
+        arg = argument;
+        next = service->watchers;
+        service->watchers = this;
+        return Error::Ok;
+}
+
+void Power::Watcher::stop() {
+        if (notify == nullptr || !started) return;
+        Mutex::Locker l(service->watchLock, WaitForever);
+        for (Watcher **w = &service->watchers; *w != nullptr; w = &(*w)->next) {
+                if (*w == this) {
+                        *w = next;
+                        break;
+                }
+        }
+        next = nullptr;
+        notify = nullptr;
+        arg = nullptr;
+        return;
+}
+
+namespace {
+
+        // A watch as a file (the SDK's power_watch), as net_watch's: a read gives the changes
+        // since boot after one since the last read, waiting while there was none.
+        class WatchStream final : public Stream {
+                public:
+                        Error start() {
+                                _seen.store(service->changes.load());
+                                return _watcher.start(changed, this);
+                        }
+
+                        Result<size_t> read(WritableByteSpan buf, unsigned int timeoutMs) override {
+                                if (buf.size() < sizeof(uint32_t) || buf.size() % sizeof(uint32_t) != 0)
+                                        return makeError<size_t>(Error::Invalid);
+                                Deadline deadline(timeoutMs);
+                                if (_readLock.lock(deadline).isError()) return makeError<size_t>(Error::Timeout);
+                                Result<size_t> result;
+                                for (;;) {
+                                        const uint32_t now = service->changes.load();
+                                        if (now != _seen.load()) {
+                                                _seen.store(now);
+                                                std::memcpy(buf.data(), &now, sizeof(now));
+                                                result = makeResult(sizeof(now));
+                                                break;
+                                        }
+                                        const Error err = Interrupt::waitCurrent(_changed, deadline);
+                                        if (err.isError()) {
+                                                result = makeError<size_t>(err);
+                                                break;
+                                        }
+                                }
+                                _readLock.unlock();
+                                return result;
+                        }
+
+                        Result<size_t> write(ByteSpan, unsigned int) override {
+                                return makeError<size_t>(Error::NotSupported);
+                        }
+
+                        uint8_t readiness() override { return service->changes.load() != _seen.load() ? Readable : 0; }
+
+                        WaitList *readinessWaiters() override { return &_pollers; }
+
+                        // Its only handle went: the watch ends.
+                        void handleClosed(uint8_t) override {
+                                _watcher.stop();
+                                this->~WatchStream();
+                                Memory::free(this);
+                                return;
+                        }
+
+                private:
+                        static void changed(void *arg) {
+                                auto *self = static_cast<WatchStream *>(arg);
+                                self->_changed.release();
+                                self->_pollers.notify();
+                                return;
+                        }
+
+                        Power::Watcher        _watcher;
+                        std::atomic<uint32_t> _seen{0};
+                        Mutex                 _readLock;
+                        Semaphore             _changed{1, 0};
+                        WaitListOf<4>         _pollers;
+        };
+
+} // namespace
+
+Result<FileHandle::Ptr> Power::openWatch() {
+        if (!started) return makeError<FileHandle::Ptr>(Error::InvalidState);
+        void *memory = Memory::alloc(MemSpace::Psram, sizeof(WatchStream));
+        if (memory == nullptr) return makeError<FileHandle::Ptr>(Error::NoMem);
+        auto *stream = ::new (memory) WatchStream();
+        Error err = stream->start();
+        if (err.isOk()) {
+                auto [handle, herr] = FileHandle::open(*stream, FileHandle::Read);
+                if (herr.isOk()) return makeResult(std::move(handle));
+                err = herr;
+        }
+        stream->~WatchStream();
+        Memory::free(stream);
+        return makeError<FileHandle::Ptr>(err);
 }
 
 const char *Power::sourceName(Source source) {

@@ -3358,6 +3358,42 @@ static int64_t ms_now(void) {
         return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* The board's power (devplan/power.md §2): power_info, power_watch, their errors. A board without a
+   battery answers without BMDS_POWER_BATTERY and refuses the watch. */
+static int power_test(void) {
+        bmds_power_info_t info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        CHECK(bmds_power_info(&info) == 0);
+        printf("power: flags %#x source %u %u%% %d mV %d mA charger %u mA changes %u\n", (unsigned)info.flags,
+               info.source, info.percent, (int)info.millivolts, (int)info.milliamps, (unsigned)info.charge_ma,
+               (unsigned)info.changes);
+        CHECK(bmds_power_info(NULL) == -BMDS_EFAULT);
+        bmds_power_info_t small;
+        memset(&small, 0xab, sizeof(small));
+        small.size = 12; /* through source and percent only */
+        CHECK(bmds_power_info(&small) == 0 && small.size == 12 && small.flags == info.flags);
+        CHECK(small.millivolts == (int32_t)0xabababab); /* past its size: untouched */
+        CHECK(bmds_power_watch(0x80000000u) == -BMDS_EINVAL);
+        if ((info.flags & BMDS_POWER_BATTERY) == 0) {
+                CHECK(info.source == BMDS_POWER_SOURCE_UNKNOWN);
+                CHECK(bmds_power_watch(0) == -BMDS_ENODEV);
+                printf("power: all passed (no battery)\n");
+                return 0;
+        }
+        CHECK(info.source == BMDS_POWER_SOURCE_BATTERY || info.source == BMDS_POWER_SOURCE_EXTERNAL);
+        CHECK(info.percent <= 100 && info.millivolts > 0);
+        const int w = bmds_power_watch(BMDS_O_CLOEXEC);
+        CHECK(w >= 0 && (fcntl(w, F_GETFD) & FD_CLOEXEC));
+        struct pollfd pw = {.fd = w, .events = POLLIN};
+        CHECK(poll(&pw, 1, 0) == 0); /* nothing changed since it opened */
+        uint32_t buf[2];
+        CHECK(read(w, buf, 3) < 0 && errno == EINVAL);
+        close(w);
+        printf("power: all passed\n");
+        return 0;
+}
+
 static int net_test(void) {
         CHECK(bmds_sys_has(BMDS_SYS_NET_INFO));
         signal(SIGPIPE, SIG_IGN);
@@ -6176,6 +6212,7 @@ int main(int argc, char **argv) {
         if (strcmp(what, "syntax") == 0) return syntax_test();
         if (strcmp(what, "notify") == 0) return notify_test(argc > 2 && strcmp(arg, "served") == 0);
         if (strcmp(what, "net") == 0) return net_test();
+        if (strcmp(what, "power") == 0) return power_test();
         if (strcmp(what, "netwatch") == 0) return net_watch_test(argc > 2 ? atoi(arg) : 1);
         if (strcmp(what, "rtnet") == 0) return rt_net_test(argc > 2 ? arg : NULL);
         if (strcmp(what, "tls") == 0) return tls_test(arg, argc > 3 ? argv[3] : "github.com");

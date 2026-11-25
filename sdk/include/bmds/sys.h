@@ -235,6 +235,8 @@ static inline int bmds_sys_has(uint32_t n) {
 #define BMDS_SYS_WRITE_NOW 146u      /**< `int32_t write_now(fd, buf, size)`: what fits now. */
 #define BMDS_SYS_ADC_CTL 147u        /**< `int32_t adc_ctl(fd, op, arg)`: `/dev/adcN`. */
 #define BMDS_SYS_NET_SCAN 148u       /**< `int32_t net_scan(index, bmds_net_ap_t *out, count)`. */
+#define BMDS_SYS_POWER_INFO 149u     /**< `int32_t power_info(bmds_power_info_t *info)`. */
+#define BMDS_SYS_POWER_WATCH 150u    /**< `int32_t power_watch(uint32_t flags)`: a new fd. */
 
 /* --- Constants ------------------------------------------------------- */
 
@@ -1553,6 +1555,32 @@ typedef struct bmds_net_ap_t {
                 uint8_t  security;    /**< `BMDS_NET_SECURITY_*`. */
                 uint8_t  reserved[3]; /**< Zero. */
 } bmds_net_ap_t;
+
+/** @brief `bmds_power_info_t::flags` (appended 2026-11-24, devplan/power.md §2). */
+#define BMDS_POWER_BATTERY 0x1u        /**< The board has a battery, and it reads. */
+#define BMDS_POWER_CHARGING 0x2u       /**< The battery is charging. */
+#define BMDS_POWER_CHARGE_ENABLED 0x4u /**< Its charger is allowed to charge (`power/charge`). */
+
+/** @brief `bmds_power_info_t::source`: where the power comes from. */
+#define BMDS_POWER_SOURCE_UNKNOWN 0u  /**< Not known (no battery reading). */
+#define BMDS_POWER_SOURCE_BATTERY 1u  /**< The battery. */
+#define BMDS_POWER_SOURCE_EXTERNAL 2u /**< External power (USB): the battery charges or rests. */
+
+/**
+ * @brief The board's power (`power_info`, appended 2026-11-24): its battery, where its power
+ *        comes from, its charger. The caller sets `size`; the kernel fills the fields that fit.
+ */
+typedef struct bmds_power_info_t {
+                uint32_t size;        /**< Set by the caller: `sizeof(bmds_power_info_t)`. */
+                uint32_t flags;       /**< `BMDS_POWER_*`. */
+                uint8_t  source;      /**< `BMDS_POWER_SOURCE_*`. */
+                uint8_t  percent;     /**< The charge, estimated from its voltage (0-100). */
+                uint8_t  reserved[2]; /**< Zero. */
+                int32_t  millivolts;  /**< The battery's voltage. */
+                int32_t  milliamps;   /**< Its current: out of it positive, into it (charging) negative. */
+                uint32_t charge_ma;   /**< The charger's current as set (0: none). */
+                uint32_t changes;     /**< Changes since boot (as `power_watch` counts them). */
+} bmds_power_info_t;
 
 /**
  * @brief The filesystem a path is on (`fs_info`, appended 2026-10-11, slot 111): what `statfs`
@@ -3212,6 +3240,8 @@ typedef int32_t (*bmds_sys_parlio_ctl_fn)(int32_t fd, uint32_t op, void *arg);
 typedef int32_t (*bmds_sys_write_now_fn)(int32_t fd, const void *buf, uint32_t size);
 typedef int32_t (*bmds_sys_adc_ctl_fn)(int32_t fd, uint32_t op, void *arg);
 typedef int32_t (*bmds_sys_net_scan_fn)(uint32_t index, bmds_net_ap_t *out, uint32_t count);
+typedef int32_t (*bmds_sys_power_info_fn)(bmds_power_info_t *info);
+typedef int32_t (*bmds_sys_power_watch_fn)(uint32_t flags);
 
 /** @brief Ends the program with @p status (0-255; its exit status in the shell). */
 static inline void bmds_exit(int32_t status) {
@@ -4823,6 +4853,32 @@ static inline int32_t bmds_adc_ctl(int32_t fd, uint32_t op, void *arg) {
 static inline int32_t bmds_net_scan(uint32_t index, bmds_net_ap_t *out, uint32_t count) {
         if (!bmds_sys_has(BMDS_SYS_NET_SCAN)) return -BMDS_ENOSYS;
         return ((bmds_sys_net_scan_fn)bmds_sys->slot[BMDS_SYS_NET_SCAN])(index, out, count);
+}
+
+/**
+ * @brief Fills @p info (its `size` set) with the board's power: its battery's charge, voltage and
+ *        current, where the power comes from, its charger (slot 149, appended 2026-11-24,
+ *        devplan/power.md §2). A board without a battery reading gives no `BMDS_POWER_BATTERY`.
+ * @return 0, or `-BMDS_EFAULT`, `-BMDS_EINVAL` (`size`), `-BMDS_ENOSYS`.
+ */
+static inline int32_t bmds_power_info(bmds_power_info_t *info) {
+        if (!bmds_sys_has(BMDS_SYS_POWER_INFO)) return -BMDS_ENOSYS;
+        return ((bmds_sys_power_info_fn)bmds_sys->slot[BMDS_SYS_POWER_INFO])(info);
+}
+
+/**
+ * @brief Opens a watch on the board's power (slot 150, appended 2026-11-24): a descriptor readable
+ *        (`io_poll`) after a change to where the power comes from, charging, the charge by a whole
+ *        point or the charger's settings (not every reading). A read (a multiple of 4 bytes) gives
+ *        one `uint32_t`, the changes since boot, waiting while nothing changed since the
+ *        descriptor's last read or its opening; then `power_info` says what. Closing it ends the
+ *        watch. @p flags: 0 or `BMDS_O_CLOEXEC`.
+ * @return The descriptor, or `-BMDS_EINVAL`, `-BMDS_ENODEV` (no battery reading), `-BMDS_ENOMEM`,
+ *         `-BMDS_EMFILE`, `-BMDS_ENOSYS`.
+ */
+static inline int32_t bmds_power_watch(uint32_t flags) {
+        if (!bmds_sys_has(BMDS_SYS_POWER_WATCH)) return -BMDS_ENOSYS;
+        return ((bmds_sys_power_watch_fn)bmds_sys->slot[BMDS_SYS_POWER_WATCH])(flags);
 }
 
 /**
