@@ -134,6 +134,21 @@ written for "a gauge", the INA226 its first.
    power-off", not a crash (checked: off from the console, on by the button). Not yet: off on
    battery alone. A start after the battery ran flat with no note still counts as one crash (the
    count clears after a minute up).)
-4. Idle: dimming and the backlight off, wake on input.
+4. [x] Idle: dimming and the backlight off, wake on input.
+   (2026-11-24: `display/dim-after` (300 s) and `display/off-after` (900 s) for a panel, 0 (never)
+   for a monitor (HDMI: the user's, it doesn't blank by default), and on battery
+   `display/dim-after-battery` (60) and `display/off-after-battery` (180), where there is a
+   battery; 0 never; Settings' Power page, "Screen when idle". The power component's idle part: one
+   FreeRTOS timer armed for the next thing due, armed again when it fires, when the picture comes
+   back (`Display::setWoken()`), a setting changes, or the source does; nothing ticks while idle.
+   `Display` notes each local input's time in `wake()` (keys, pointer, touch, and gamepads now),
+   dims through the link (`DisplayLink::setDimmed()`: the panel's backlight at a fifth, never under
+   the board's least; a monitor can't), and turns the output off for idle only where
+   `display/output` is `on`; idle's off always wakes on input, and the input that woke it (a key; a
+   touch or click until its buttons are up) isn't passed on. Anything else turning the output on
+   starts idle again. `display` says "dimmed (idle)" or "off (idle)". Checked on the Tab5 with 10 s
+   and 20 s: dimmed, then off; the user's tap woke it without clicking what was under it. Later:
+   programs keeping
+   it awake (a video playing), which needs a call for them.)
 5. The supplies as settings; Wi-Fi's `auto` power saving from the source.
 6. Later: sleep with the screen off, measured; waking by the RTC (step 13) and motion (step 14).

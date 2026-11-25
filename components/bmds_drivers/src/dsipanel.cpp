@@ -356,7 +356,18 @@ uint32_t DsiPanel::backlightHz() const {
 }
 
 uint16_t DsiPanel::backlightPermille() const {
-        return _testPermille != 0 ? _testPermille : permille(brightness());
+        const uint16_t share = _testPermille != 0 ? _testPermille : permille(brightness());
+        if (!_dimmed) return share;
+        // Dimmed: a fifth, but not under the board's dimmest (where it would go dark).
+        const uint16_t least = board().display.backlightMin;
+        return share / 5 > least ? uint16_t(share / 5) : share < least ? share : least;
+}
+
+Error DsiPanel::setDimmed(bool dimmed) {
+        if (_dimmed == dimmed) return Error::Ok;
+        _dimmed = dimmed;
+        if (_lit && _pwm) return SystemPwm::setDuty(board().display.backlightPwm, backlightPermille());
+        return backlightHz() != 0 ? Error::Ok : Error::NotSupported; // on or off only: nothing to dim
 }
 
 Error DsiPanel::testBacklight(uint32_t hz, uint16_t permille) {

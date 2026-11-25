@@ -131,11 +131,43 @@ class Display {
                 Error requestOutput(bool on);
 
                 /**
-                 * @brief Local input (a keyboard's or mouse's, not injected): turns the output back on
-                 *        if it is off and `display/output-wake` allows (as DPMS wakes a monitor).
-                 * @nonblocking Cheap while the output is on (one load).
+                 * @brief Local input (a keyboard's, mouse's or touch screen's, not injected): its
+                 *        time noted (idle's), the picture undimmed, and the output turned back on if it
+                 *        is off: always after idle's `idleOff()`, else if `display/output-wake` allows
+                 *        (as DPMS wakes a monitor).
+                 * @return True if it turned the output on (the waking input is the waking's alone:
+                 *         the window manager doesn't pass it on).
+                 * @nonblocking Cheap while the output is on (a few loads and a store).
                  */
-                void wake();
+                bool wake();
+
+                /** @brief Returns when local input last came (uptime ms; 0: none since boot). */
+                uint32_t lastInputMs() const { return _lastInputMs.load(std::memory_order_acquire); }
+
+                /** @brief Dims the picture, or brings it back (idle's; a monitor can't). @nonblocking */
+                void setDimmed(bool dimmed);
+
+                /** @brief Returns true while idle has it dimmed. */
+                bool isDimmed() const { return _dimmed.load(std::memory_order_acquire); }
+
+                /**
+                 * @brief Idle: the output off until input (`wake()`), where the output is on by
+                 *        `display/output` (`on`). @return True if it turned it off. @nonblocking
+                 */
+                bool idleOff();
+
+                /** @brief Returns true while idle has the output off. */
+                bool isIdleOff() const { return _idleOff.load(std::memory_order_acquire); }
+
+                /** @brief Told on the input's task when `wake()` brings the picture back from idle. */
+                using Woken = void (*)(void *arg);
+
+                /** @brief Has @p fn told (idle's timer, armed again). */
+                void setWoken(Woken fn, void *arg) {
+                        _wokenArg = arg;
+                        _woken.store(fn, std::memory_order_release);
+                        return;
+                }
 
                 /**
                  * @brief Says whether any program watches the screen (`ScreenWatch`): with
@@ -231,7 +263,13 @@ class Display {
                 uint8_t     _number;
                 bool        _attached = false;
                 std::atomic<bool> _outputOn{true}; // setOutput(): read by wake() on input tasks
+                void                  idleEnded();     // the output on by anything but wake(): idle starts again
                 std::atomic<bool> _viewers{false}; // setViewers()
+                std::atomic<uint32_t> _lastInputMs{0}; // wake()'s
+                std::atomic<bool>     _dimmed{false};  // setDimmed()
+                std::atomic<bool>     _idleOff{false}; // idleOff(), until wake()
+                std::atomic<Woken>    _woken{nullptr};
+                void                 *_wokenArg = nullptr;
 
                 // Its counters, displayN (devplan/sysmon.md §6); the interrupt's cycles, widened.
                 Stats::Group _stats;

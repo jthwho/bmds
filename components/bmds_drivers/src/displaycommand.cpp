@@ -130,7 +130,10 @@ namespace {
                            m->tested ? "" : " (untested: its vendor's setup)");
                 printTiming(ctx, m->timing, "the panel's");
                 ctx.printf("Backlight: %u%% (display/brightness), %s\n", static_cast<unsigned>(DsiPanel::brightness()),
-                           d.isRunning() && d.isOutputOn() ? "on" : "off");
+                           d.isIdleOff()                       ? "off (idle)"
+                           : !d.isRunning() || !d.isOutputOn() ? "off"
+                           : d.isDimmed()                      ? "dimmed (idle)"
+                                                               : "on");
                 return Shell::ExitSuccess;
         }
 

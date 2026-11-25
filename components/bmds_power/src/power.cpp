@@ -27,6 +27,8 @@
 #include <bmds/system.h>
 #include <bmds/update.h>
 #include <bmds/vfs.h>
+
+#include "idle.h"
 #include <bmds/waitlist.h>
 #include <bmds/power.h>
 #include <bmds/semaphore.h>
@@ -290,6 +292,7 @@ namespace {
                 if (changed) tell(s);
                 chooseAuto(s, source);
                 watchLow(s, source, percent, mv);
+                if (sourceChanged) Idle::sourceChanged();
                 if (sourceChanged)
                         bmdsInfo("power: %s%s, %ld.%02ld V, %+ld mA, %u%% (charger status line %s)",
                                  Power::sourceName(source), charging ? ", charging" : "", long(mv / 1000),
@@ -312,65 +315,80 @@ namespace {
 
 } // namespace
 
+namespace {
+
+        // The battery's part: its gauge, settings and task (a board without one: none).
+        Error initBattery() {
+                const BoardPower &p = board().power;
+                if (p.gauge != BoardGauge::Ina226 || p.cells == 0 || p.shuntMicroOhm == 0) return Error::Ok; // none
+                I2cBus *bus = I2cBus::bus(p.i2c);
+                if (bus == nullptr) return Error::NotExist;
+                auto [gauge, gerr] = bus->device(p.address, 400'000, BusMs);
+                if (gerr.isError()) return gerr;
+                uint16_t maker = 0;
+                if (Error err = readWord(*gauge, RegMaker, maker); err.isError() || maker != MakerTi) {
+                        bmdsWarn("power: no INA226 at 0x%02x (%s)", unsigned(p.address),
+                                 err.isError() ? err.desc() : "another chip");
+                        return Error::NotExist;
+                }
+                if (Error err = writeWord(*gauge, RegConfig, Ina226Config); err.isError()) return err;
+
+                // The charger's settings, where the board has its lines.
+                if (p.chargeOn.isValid()) {
+                        Config::Param charge;
+                        charge.key = KeyCharge;
+                        charge.type = Config::Type::Bool;
+                        charge.defaultValue = "true";
+                        charge.help = "Charge the battery from external power";
+                        if (auto [id, err] = SysConf::declareKernel(charge); err.isError()) return err;
+                }
+                if (p.chargeFast.isValid()) {
+                        Config::Param current;
+                        current.key = KeyChargeCurrent;
+                        current.type = Config::Type::Enum;
+                        current.defaultValue = p.chargesFromConsolePort ? "auto" : "0.5a";
+                        current.choices = p.chargesFromConsolePort ? "auto|0.5a|1a" : "0.5a|1a";
+                        current.help =
+                                "What the charger takes from USB (about 0.3 or 0.6 A into the battery): 1 A only from "
+                                "a supply that gives it (from a laptop's USB port the supply sags and the USB link "
+                                "drops); "
+                                "auto: 1 A from a charger, 0.5 A with a computer on the port";
+                        if (auto [id, err] = SysConf::declareKernel(current); err.isError()) return err;
+                }
+
+                if (p.powerOff.isValid()) {
+                        Config::Param at;
+                        at.key = KeyShutdownAt;
+                        at.type = Config::Type::Int;
+                        at.defaultValue = "3";
+                        at.min = 0;
+                        at.max = 20;
+                        at.help = "On battery, the charge (percent) at which the board turns itself off, after a "
+                                  "warning and 30 seconds (0: only when a cell is nearly flat)";
+                        if (auto [id, err] = SysConf::declareKernel(at); err.isError()) return err;
+                }
+                service.create();
+                Service &s = *service;
+                s.gauge = gauge;
+                if (Error err = s.settings.start(StringView("power"), settingsChanged, &s); err.isError()) return err;
+                Task::Config tc;
+                tc.name = "power";
+                tc.stackBytes = 3072;
+                tc.priority = 2;
+                if (Error err = s.task.start(tc, taskEntry, &s); err.isError()) return err;
+                started = true;
+                return Error::Ok;
+        }
+
+} // namespace
+
+// The battery (where there is one), then idle on every board with a display (after: its delays
+// for the battery are declared only where there is one).
 Error Power::init() {
-        const BoardPower &p = board().power;
-        if (p.gauge != BoardGauge::Ina226 || p.cells == 0 || p.shuntMicroOhm == 0) return Error::Ok; // none
-        I2cBus *bus = I2cBus::bus(p.i2c);
-        if (bus == nullptr) return Error::NotExist;
-        auto [gauge, gerr] = bus->device(p.address, 400'000, BusMs);
-        if (gerr.isError()) return gerr;
-        uint16_t maker = 0;
-        if (Error err = readWord(*gauge, RegMaker, maker); err.isError() || maker != MakerTi) {
-                bmdsWarn("power: no INA226 at 0x%02x (%s)", unsigned(p.address),
-                         err.isError() ? err.desc() : "another chip");
-                return Error::NotExist;
-        }
-        if (Error err = writeWord(*gauge, RegConfig, Ina226Config); err.isError()) return err;
-
-        // The charger's settings, where the board has its lines.
-        if (p.chargeOn.isValid()) {
-                Config::Param charge;
-                charge.key = KeyCharge;
-                charge.type = Config::Type::Bool;
-                charge.defaultValue = "true";
-                charge.help = "Charge the battery from external power";
-                if (auto [id, err] = SysConf::declareKernel(charge); err.isError()) return err;
-        }
-        if (p.chargeFast.isValid()) {
-                Config::Param current;
-                current.key = KeyChargeCurrent;
-                current.type = Config::Type::Enum;
-                current.defaultValue = p.chargesFromConsolePort ? "auto" : "0.5a";
-                current.choices = p.chargesFromConsolePort ? "auto|0.5a|1a" : "0.5a|1a";
-                current.help =
-                        "What the charger takes from USB (about 0.3 or 0.6 A into the battery): 1 A only from "
-                        "a supply that gives it (from a laptop's USB port the supply sags and the USB link drops); "
-                        "auto: 1 A from a charger, 0.5 A with a computer on the port";
-                if (auto [id, err] = SysConf::declareKernel(current); err.isError()) return err;
-        }
-
-        if (p.powerOff.isValid()) {
-                Config::Param at;
-                at.key = KeyShutdownAt;
-                at.type = Config::Type::Int;
-                at.defaultValue = "3";
-                at.min = 0;
-                at.max = 20;
-                at.help = "On battery, the charge (percent) at which the board turns itself off, after a "
-                          "warning and 30 seconds (0: only when a cell is nearly flat)";
-                if (auto [id, err] = SysConf::declareKernel(at); err.isError()) return err;
-        }
-        service.create();
-        Service &s = *service;
-        s.gauge = gauge;
-        if (Error err = s.settings.start(StringView("power"), settingsChanged, &s); err.isError()) return err;
-        Task::Config tc;
-        tc.name = "power";
-        tc.stackBytes = 3072;
-        tc.priority = 2;
-        if (Error err = s.task.start(tc, taskEntry, &s); err.isError()) return err;
-        started = true;
-        return Error::Ok;
+        const Error battery = initBattery();
+        const Error idle = Idle::init();
+        if (idle.isError()) bmdsWarn("power: idle: %s", idle.desc());
+        return battery;
 }
 
 bool Power::hasBattery() {

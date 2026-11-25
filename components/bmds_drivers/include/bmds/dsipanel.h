@@ -104,6 +104,9 @@ class DsiPanel final : public DisplayLink {
                 /** @brief Applies `display/brightness` (its watcher's). */
                 void applyBrightness();
 
+                /** @brief The backlight at a fifth of its brightness (never under the board's least), or back. */
+                Error setDimmed(bool dimmed) override;
+
                 /**
                  * @brief Runs the backlight's PWM at @p hz (0: the board's) and, if @p permille
                  *        isn't 0, that share of each period instead of `display/brightness`'s
@@ -130,6 +133,7 @@ class DsiPanel final : public DisplayLink {
                 uint32_t             _hz = 0;           // testBacklight()'s frequency (0: the board's)
                 uint16_t             _testPermille = 0; // and its share (0: display/brightness's)
                 bool                 _wantOn = true;    // the output on (setOutput())
+                bool                 _dimmed = false;   // setDimmed()
 };
 
 BMDS_NAMESPACE_END

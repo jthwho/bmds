@@ -341,6 +341,11 @@ namespace SettingsTable {
 
                 // The battery's charger, where the board has one (devplan/power.md §2).
                 constexpr Row PowerRows[] = {
+                        section("Screen when idle"),
+                        {.key = "display/dim-after", .label = "Dim after", .unit = "s"},
+                        {.key = "display/off-after", .label = "Turn off after", .unit = "s"},
+                        {.key = "display/dim-after-battery", .label = "On battery, dim after", .unit = "s"},
+                        {.key = "display/off-after-battery", .label = "On battery, turn off after", .unit = "s"},
                         section("Charging"),
                         {.key = "power/charge", .label = "Charge the battery", .help = "From external power (USB)"},
                         {.key = "power/charge-current",

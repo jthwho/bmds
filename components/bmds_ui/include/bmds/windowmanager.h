@@ -1271,6 +1271,7 @@ class WindowManager {
 
                 Mutex         _lock;
                 Display      *_display = nullptr;
+                bool _swallowPointer = false; // pointerEntry()'s: what woke the output, until its buttons are up
                 Surface      *_surface = nullptr;
                 WindowStack   _stack{0, 0};
                 List<Window>  _windows; // by number - 1, grown as numbers are used

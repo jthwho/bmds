@@ -11,10 +11,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/bmds.cmake)
 if(COMMAND idf_component_register)
         idf_component_register(SRCS ${BMDS_POWER_PURE_SRCS}
                                     src/power.cpp
+                                    src/idle.cpp
                                     src/powercommand.cpp
                                INCLUDE_DIRS include
                                REQUIRES bmds_core bmds_kernel
-                               PRIV_REQUIRES bmds_board bmds_console bmds_drivers bmds_fs bmds_input bmds_shell bmds_sysconf bmds_update esp_hal_usb
+                               PRIV_REQUIRES bmds_board bmds_console bmds_drivers bmds_fs bmds_input bmds_shell bmds_sysconf bmds_update esp_hal_usb freertos
                                WHOLE_ARCHIVE)
         bmds_target_options(${COMPONENT_LIB})
 else()

@@ -449,7 +449,8 @@ void WindowManager::run() {
 
 void WindowManager::keyEntry(void *arg, const KeyEvent &event) {
         auto *self = static_cast<WindowManager *>(arg);
-        if (self->_display != nullptr) self->_display->wake(); // a local keyboard: the output back on
+        // A local keyboard: the output back on; the key that woke it is the waking's alone.
+        if (self->_display != nullptr && self->_display->wake()) return;
         self->key(event);
         return;
 }
@@ -519,6 +520,8 @@ void WindowManager::deliverKeys() {
 
 void WindowManager::padEntry(void *arg, const PadEvent &event) {
         auto *self = static_cast<WindowManager *>(arg);
+        // A gamepad is input too: idle's dimming and off kept away while it plays (passed on).
+        if (self->_display != nullptr) (void)self->_display->wake();
         {
                 SpinLock::Locker pads(self->_inputLock);
                 if (self->_padCount == PadQueue) return; // nobody is taking them
@@ -549,7 +552,13 @@ void WindowManager::deliverPads() {
 
 void WindowManager::pointerEntry(void *arg, const PointerEvent &event) {
         auto *self = static_cast<WindowManager *>(arg);
-        if (self->_display != nullptr) self->_display->wake(); // a local mouse: the output back on
+        // A local mouse or touch: the output back on; what woke it (a touch, a click: until its
+        // buttons are up) is the waking's alone, not a tap on what was under it.
+        if (self->_display != nullptr && self->_display->wake()) self->_swallowPointer = true;
+        if (self->_swallowPointer) {
+                if (event.buttons == 0) self->_swallowPointer = false;
+                return;
+        }
         self->pointer(event);
         return;
 }

@@ -78,6 +78,17 @@ class DisplayLink {
                  */
                 virtual Error setOutput(bool on) = 0;
 
+                /**
+                 * @brief Dims the picture (idle, devplan/power.md §2), or brings it back, where the
+                 *        link can (a panel's backlight).
+                 * @return `Ok`, or `NotSupported` (a monitor: it can only go off).
+                 * @nonblocking
+                 */
+                virtual Error setDimmed(bool dimmed) {
+                        (void)dimmed;
+                        return Error::NotSupported;
+                }
+
                 /** @brief Returns the bus a monitor's EDID is read on, or null (none). */
                 virtual I2cBus *ddcBus() { return nullptr; }
 

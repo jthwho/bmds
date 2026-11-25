@@ -15,6 +15,7 @@
 #include <bmds/log.h>
 #include <bmds/staticobject.h>
 #include <bmds/sysconf.h>
+#include <bmds/system.h>
 #include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -476,13 +477,23 @@ Surface::Turn Display::rotation() {
         }
 }
 
+// Turned on by anything but idle's wake(): idle starts again (its timer armed).
+void Display::idleEnded() {
+        if (!_idleOff.exchange(false, std::memory_order_acq_rel)) return;
+        const Woken fn = _woken.load(std::memory_order_acquire);
+        if (fn != nullptr) fn(_wokenArg);
+        return;
+}
+
 Error Display::setOutput(bool on, unsigned int timeoutMs) {
+        if (on) idleEnded();
         _outputOn = on;
         if (!_scanout.isRunning()) return Error::Ok; // applied by start()
         return _scanout.setDark(!on, timeoutMs);
 }
 
 Error Display::requestOutput(bool on) {
+        if (on) idleEnded();
         _outputOn = on;
         if (!_scanout.isRunning()) return Error::Ok;
         return _scanout.requestDark(!on);
@@ -496,12 +507,43 @@ void Display::setViewers(bool any) {
         return;
 }
 
-void Display::wake() {
-        if (_outputOn || !_scanout.isRunning()) return;
-        const Result<bool> allowed = SysConf::getBool(StringView(bmdsConf_displayOutputWake.key));
-        if (allowed.isOk() && !allowed.value()) return;
-        (void)requestOutput(true);
+bool Display::wake() {
+        const uint32_t now = uint32_t(System::uptimeUs() / 1000);
+        _lastInputMs.store(now != 0 ? now : 1, std::memory_order_release);
+        const bool idleOffWas = _idleOff.exchange(false, std::memory_order_acq_rel);
+        const bool fromIdle = _dimmed.load(std::memory_order_acquire) || idleOffWas;
+        if (_dimmed.load(std::memory_order_acquire)) setDimmed(false);
+        bool woke = false;
+        if (!_outputOn && _scanout.isRunning()) {
+                // Idle's off always wakes; display/output = off only as display/output-wake says.
+                bool allowed = idleOffWas;
+                if (!allowed) {
+                        const Result<bool> setting = SysConf::getBool(StringView(bmdsConf_displayOutputWake.key));
+                        allowed = !setting.isOk() || setting.value();
+                }
+                if (allowed) {
+                        (void)requestOutput(true);
+                        woke = true;
+                }
+        }
+        if (fromIdle) {
+                const Woken fn = _woken.load(std::memory_order_acquire);
+                if (fn != nullptr) fn(_wokenArg);
+        }
+        return woke;
+}
+
+void Display::setDimmed(bool dimmed) {
+        if (_dimmed.exchange(dimmed, std::memory_order_acq_rel) == dimmed) return;
+        (void)_link.setDimmed(dimmed);
         return;
+}
+
+bool Display::idleOff() {
+        if (!_outputOn || !_scanout.isRunning() || outputPolicy() != OutputPolicy::On) return false;
+        _idleOff.store(true, std::memory_order_release);
+        (void)requestOutput(false);
+        return true;
 }
 
 // The scan dark or lit (the scanout's task): the link's output follows, off while dark so a
