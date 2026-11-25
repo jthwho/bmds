@@ -45,6 +45,7 @@
 #include <bmds/usbdevice.h>
 #include <bmds/m5tab5keyboard.h>
 #include <bmds/paneltouch.h>
+#include <bmds/power.h>
 #if CONFIG_SD_ENABLE_SDIO_SUPPORT
 #include <bmds/wifidevice.h>
 #endif
@@ -136,6 +137,7 @@ namespace {
                 {"usb", bmds::UsbHost::init},
                 {"keyboard", bmds::M5Tab5Keyboard::init}, // a keyboard on the board's bus (the Tab5's)
                 {"touch", bmds::PanelTouch::init},        // a touch screen as a pointer (the Tab5's)
+                {"power", bmds::Power::init},             // the battery and the charger (devplan/power.md)
                 {"usbdev", startUsbDevice},               // usb/device/mode: the console port as a USB device
                 {"net", bmds::EthernetDevice::init},      // eth0 (devplan/network.md)
 #if CONFIG_SD_ENABLE_SDIO_SUPPORT

@@ -39,6 +39,7 @@ add_subdirectory(${BMDS_ROOT}/components/bmds_clipboard ${CMAKE_BINARY_DIR}/bmds
 add_subdirectory(${BMDS_ROOT}/components/bmds_sysconf ${CMAKE_BINARY_DIR}/bmds_sysconf)
 add_subdirectory(${BMDS_ROOT}/components/bmds_net ${CMAKE_BINARY_DIR}/bmds_net)
 add_subdirectory(${BMDS_ROOT}/components/bmds_io ${CMAKE_BINARY_DIR}/bmds_io)
+add_subdirectory(${BMDS_ROOT}/components/bmds_power ${CMAKE_BINARY_DIR}/bmds_power)
 
 add_executable(bmds_host_tests
         main.cpp
@@ -171,6 +172,7 @@ add_executable(bmds_host_tests
         updatepackage.cpp
         pkg.cpp
         pkgrecord.cpp
+        powercurve.cpp
         packages.cpp
         http.cpp
         httpclient.cpp
@@ -303,7 +305,7 @@ endif()
 # libbmdsgui's transport is a given fd on the host (devplan/guiprograms.md §8).
 set_source_files_properties(${BMDS_ROOT}/sdk/gui/gui.c PROPERTIES COMPILE_DEFINITIONS BMDS_GUI_HOST)
 target_link_libraries(bmds_host_tests PRIVATE bmds_core bmds_bench bmds_kernel bmds_console bmds_shell bmds_pkg bmds_fs bmds_loader bmds_drivers bmds_audio bmds_midi bmds_synth bmds_fonts bmds_speech bmds_input bmds_ui bmds_gui bmds_clipboard
-        bmds_sysconf bmds_files bmds_mplayer bmds_sysmon bmds_settings bmds_panel bmds_imageview bmds_net bmds_lwip bmds_io)
+        bmds_sysconf bmds_files bmds_mplayer bmds_sysmon bmds_settings bmds_panel bmds_imageview bmds_net bmds_lwip bmds_io bmds_power)
 bmds_target_options(bmds_host_tests)
 
 # bmds-elfcheck: the loader's format check as a host tool (tools/elfcheck).

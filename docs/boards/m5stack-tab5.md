@@ -166,6 +166,12 @@ power-on order is the reference (`pmic_ops.hpp`, `tab5_power_on`).
   4-channel TDM capture: two mics, a loopback of the left output for echo cancelling, the headset
   mic). Speaker through an NS4150B (SPK_EN); headphone jack HP_DET. **GPIO26/27 are the second
   full-speed USB PHY's pads**, so the console PHY swap (`usbDeviceOnConsole`) is impossible here.
+- **Power (measured 2026-11-24, devplan/power.md §1):** the INA226's shunt carries only the
+  battery's current (USB powers the system through ideal diodes): from a laptop's USB port, 7.73 V
+  and 0 to 1.5 mA, the battery idle at 58 % with charging on at 0.5 A (the port's current goes
+  to the board); CHG_STAT (0x44 P6) high. Unplugged: 7.67 V, +265 mA (the board draws about 2.0 W
+  with the display on and Wi-Fi joined), CHG_STAT still high: it isn't USB power present, as
+  M5Stack's code takes it.
 - **Power:** 2S Li-ion (NP-F550 style; full ~8.2 V, cut-off 6.0 V). IP2326 charger (CHG_EN,
   nCHG_QC_EN). INA226 (5 mΩ shunt) is the only battery voltage and current reading (charging reads
   negative). A small power MCU (PMS150G) owns the power button and the main supply: **the P4 can't

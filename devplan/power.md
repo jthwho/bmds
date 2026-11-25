@@ -1,0 +1,96 @@
+# Power: the battery, charging, power-off, idle (2026-11-24, devplan/tab5.md step 11)
+
+The Tab5 runs from a 2S Li-ion pack (NP-F550 style, 7.4 V nominal; M5Stack: full about 8.2 V,
+cut-off 6.0 V) or from USB-C. The Olimex board has neither battery nor a power-off line: everything
+here is the board's to describe and absent where it isn't (`BoardPower`), and nothing assumes the
+Tab5. The custom board (`custom-board-wifi`) is expected to bring its own gauge; the service is
+written for "a gauge", the INA226 its first.
+
+## 1. The board, as measured and from the schematic
+
+- **The power path** (schematic p. 5): the battery (J12, through Q6) reaches the system's battery
+  node `SYS_BAT_2S` through the INA226's 5 mΩ shunt (R39); the IP2326 charger's output feeds that
+  node too. USB-C's 5 V reaches the system through ideal diodes (MAX40200) beside the battery's
+  buck (SY8113), so **with USB in, the system runs from USB** and the shunt carries only the
+  battery's own current: negative while charging, near zero when the battery is idle (full, or
+  charging off), positive (a few hundred mA) on the battery. Measured 2026-11-24 on USB from a
+  laptop: 7.73 V, +0.5 to +1.5 mA (idle).
+- **INA226** at 0x41 on i2c0: bus voltage 1.25 mV a count, shunt 2.5 µV a count (0.5 mA through
+  5 mΩ), manufacturer 0x5449. BMDS computes the current itself (no calibration register needed).
+- **Lines** (expander 0x44): P7 CHG_EN (charging on), P5 nCHG_QC_EN (low: 1 A, high: 0.5 A; BMDS
+  keeps 0.5 A: 1 A from a laptop's port drops the USB link, tab5.md §2.6), P6 CHG_STAT (the
+  IP2326's BAT_STAT; M5Stack's code reads it as "USB-C power present", but it stays high on
+  battery too (§4 step 1): likely low while charging only), P4 PWROFF_PULSE (M5Stack: high 100 ms, low
+  100 ms, three times; the power MCU then cuts the supply), P3 USB-A 5 V, and 0x43 P2 EXT5V.
+- **The power button** belongs to the power MCU (PMS150G): the P4 can't read it, so pressing it
+  can't ask BMDS to shut down cleanly; holding it cuts power (§3).
+
+## 2. What BMDS offers
+
+- **A power service** (`Power`, its own component `bmds_power`): reads the gauge every 5 s (1 s
+  while something watches closely), and keeps the state: voltage, current, the source (battery or
+  external), charging or not, the charge estimated (percent), and the time left or to full when it
+  can say. Watchers are told when the source, charging, or the percent (by whole points) change,
+  not every reading.
+- **The charge estimate:** from the voltage at rest, corrected for the current
+  (V_rest ≈ V + I × R, R the pack's resistance, about 0.15 Ω for a 2S pack), through a 2S Li-ion
+  curve (per cell: 4.20 V 100 %, 4.10 90, 4.00 80, 3.92 70, 3.87 60, 3.82 50, 3.79 40, 3.77 30,
+  3.73 20, 3.68 10, 3.50 5, 3.00 0), smoothed (a minute's average) so it doesn't jump with the
+  load. A coulomb count is later (it needs the capacity, which the pack doesn't say).
+- **Charging** as settings: `power/charge` (on), `power/charge-current` (`0.5a | 1a`, `0.5a`: what a
+  laptop's port gives); applied as they change.
+- **`power`**: the state in a few lines; `power -w` follows it.
+- **Programs** (ABI, append-only): `power_info(bmds_power_info_t *)` (a boundary struct, its size
+  first: present, source, charging, percent, millivolts, milliamps, the estimate's minutes) and
+  `power_watch(flags)` (a descriptor readable on a change, as `net_watch`). The panel uses only
+  these.
+- **The panel:** a battery in the tray (its level drawn, a plug while on external power, a bolt
+  while charging; red below 15 %), its tooltip the percent and source and the time left; its menu
+  the lines and Power Settings. Removable as the other tray icons.
+- **Low battery:** a notification at 15 % and at 5 % (once each, until it charges again); at the
+  shutdown level (`power/shutdown-at`, 3 %, or 6.2 V whichever first) a last notification, then
+  a clean power-off 30 s later unless external power comes.
+- **Power-off:** `poweroff` (the shell) and the panel's Shut Down (the Apps menu, and the power
+  icon's menu): programs told to end (as a restart does), the card and `/flash` synced and
+  unmounted, the display dark, then the board's power-off pulse. A board without a power-off line
+  says so. Restart stays `reboot`.
+- **Idle:** the backlight dims after `display/dim-after` (60 s on battery, 5 min on external power)
+  and goes off after `display/off-after` (3 min on battery, 15 min on external power; 0 never);
+  any input (key, pointer, touch) brings it back at once, the waking touch not passed on. Then, with
+  the screen off, lighter CPU clocks and peripherals' sleep (a later step, measured).
+- **Supplies:** `power/usb-a` (on: the USB-A port's 5 V; the USB host turns it off with its ports
+  unused later) and `power/ext5v` (on: Grove, M-Bus and the side header's 5 V).
+- **Wi-Fi's `auto` power saving** (network.md §38.3 step 9): off on external power, light on the
+  battery.
+
+## 3. Not possible or not yet
+
+- The power button can't be read: a long press cuts power uncleanly (as pulling the battery);
+  BMDS's writes are journaled (littlefs) or synced, so the cost is unsaved work.
+- Waking at a time from off needs the RTC's alarm (tab5.md step 13); waking on motion the IMU
+  (step 14).
+- No coulomb counting, so no "health" and the estimate is the curve's.
+
+## 4. Steps
+
+1. [x] The board's power (`BoardPower`: the gauge, the cells, the lines), the INA226, the service, the
+   charge settings, `power`. The source and charging told by the current; CHG_STAT logged beside
+   it, its meaning confirmed by unplugging.
+   (2026-11-24: `bmds_power`, a `power` boot stage after `touch`; the INA226 set to 64 samples of
+   1.1 ms each, read every 5 s by its task; on battery above +40 mA, charging below -20 mA,
+   external power otherwise; the charge from the resting voltage (the reading plus the current
+   through 0.15 Ω), averaged over a minute, through the curve (host-tested). `power/charge` and
+   `power/charge-current` declared where the board has the lines and applied as they change. The
+   source, charging and the status line logged when they change. On the Tab5 from a laptop's USB
+   port: 58 %, 7.726 V, 0 mA, the status line high, **no charging at 0.5 A**: the board itself
+   takes about 0.4 A from the port through the ideal diodes, and the IP2326 holds back as its input
+   sags (its input under-voltage regulation, likely; to confirm with a charger that gives 1-2 A).
+   Unplugged for 30 s (the user): "on battery, 7.67 V, +265 mA" (the board's own draw, about
+   2.0 W) 5 s after, back to external power at the next reading, no reset; the estimate held at
+   58 % (the 50 mV drop is the 0.15 Ω correction's). **CHG_STAT stayed high both ways**: it isn't
+   USB power (M5Stack's reading); likely low only while charging, to confirm with a charger.)
+2. The ABI (`power_info`, `power_watch`), the tray's battery, Settings' Power page.
+3. Power-off: `poweroff`, the panel's Shut Down, the low-battery warnings and the shutdown.
+4. Idle: dimming and the backlight off, wake on input.
+5. The supplies as settings; Wi-Fi's `auto` power saving from the source.
+6. Later: sleep with the screen off, measured; waking by the RTC (step 13) and motion (step 14).

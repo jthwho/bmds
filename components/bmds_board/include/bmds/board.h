@@ -263,6 +263,36 @@ struct BoardWifi {
                 uint16_t chipId = 0;
 };
 
+/** @brief A battery gauge's chip (`BoardPower::gauge`). */
+enum class BoardGauge : uint8_t {
+        None,   ///< No battery reading.
+        Ina226, ///< TI INA226: the pack's voltage and the current through a shunt.
+};
+
+/**
+ * @brief The board's power (devplan/power.md): its battery's gauge and pack, the charger's
+ *        lines, the power-off line, switchable supplies. Absent where it isn't.
+ */
+struct BoardPower {
+                BoardGauge gauge = BoardGauge::None;
+                uint8_t    i2c = 0;                ///< The gauge's bus (`Board::i2c`).
+                uint8_t    address = 0;            ///< Its 7-bit address.
+                uint16_t   shuntMicroOhm = 0;      ///< Its shunt: the current is the shunt's voltage over this.
+                bool       chargeNegative = false; ///< The shunt reads charging as negative current.
+                uint8_t    cells = 0;              ///< Li-ion cells in series (0: no battery).
+                uint16_t   packMilliOhm = 0;       ///< The pack's resistance (the rest voltage's correction).
+                BoardLine  chargeOn = {};          ///< The charger enabled (asserted = charging allowed).
+                BoardLine  chargeFast = {};        ///< Its higher current (asserted = the higher).
+                uint16_t   chargeMa = 0;           ///< Its current without `chargeFast`.
+                uint16_t   chargeFastMa = 0;       ///< With it.
+                BoardLine  chargeStatus = {};      ///< The charger's status pin (an input; its meaning the board's).
+                BoardLine  powerOff = {};          ///< Pulsed to turn the board off.
+                uint8_t    powerOffPulses = 0;     ///< How many pulses.
+                uint16_t   powerOffPulseMs = 0;    ///< Each pulse's high and low time.
+                BoardLine  usbA = {};              ///< The USB-A port's 5 V (asserted = on).
+                BoardLine  ext5v = {};             ///< External 5 V outputs (asserted = on).
+};
+
 /** @brief USB host port (USB 2.0 HS OTG, possibly behind a hub). */
 struct BoardUsbHost {
                 uint8_t  portCount = 0;  ///< User-facing ports; 0 = no USB host.
@@ -393,6 +423,7 @@ struct Board {
                 BoardKeyboard              keyboard = {};         ///< A keyboard on a bus (attachable), if any.
                 BoardTouch                 touch = {};            ///< A touch screen, if any.
                 BoardWifi                  wifi = {};             ///< A Wi-Fi coprocessor, if any.
+                BoardPower                 power = {};            ///< Its battery and power lines, if any.
 
                 /** @brief Returns the heap mapping for @p space. */
                 constexpr const BoardMemSpace &memSpace(MemSpace space) const {

@@ -164,7 +164,8 @@ namespace Detail {
                 {3, "USB-A power", "MT9700 switch, current limited"},
                 {4, "Power off", "Pulses to the power MCU turn the board off"},
                 {5, "Charge current", "Active low: low 1 A, high 0.5 A (IP2326)"},
-                {6, "Charge status", "Input: the IP2326's BAT_STAT (trickle and CC only)"},
+                {6, "Charge status",
+                 "Input: CHG_STAT, the IP2326's BAT_STAT (high on USB and on battery: likely low while charging)"},
                 {7, "Charge enable", "IP2326 EN"},
         };
 
@@ -185,6 +186,8 @@ namespace Detail {
         inline constexpr BoardLine PowerOff = expanderLine(Exp1, 4);
         inline constexpr BoardLine ChargeFast = expanderLine(Exp1, 5, true);
         inline constexpr BoardLine ChargeOn = expanderLine(Exp1, 7);
+        inline constexpr BoardLine ChargeStatus =
+                expanderLine(Exp1, 6); // CHG_STAT: high on USB and battery alike (not USB power)
 
         // M5GFX's order (pmic_ops.hpp, tab5_power_on): the panel and touch held in reset with the
         // supplies set, 10 ms, then let go. Unlike M5Stack's, the speaker amplifier, the C6 and
@@ -320,6 +323,29 @@ namespace Detail {
                                 .power = WifiPower,
                                 .antenna = AntennaExternal, // the MMCX connector; the internal one by default
                                 .chipId = 13,               // ESP32-C6
+                        },
+                // The 2S pack through the INA226's 5 mOhm shunt (devplan/power.md §1): charging reads
+                // negative; with USB in the system runs from USB and the shunt carries only the
+                // battery's current. The IP2326 charges at 0.5 A, or 1 A with nCHG_QC_EN low.
+                .power =
+                        {
+                                .gauge = BoardGauge::Ina226,
+                                .i2c = 0,
+                                .address = 0x41,
+                                .shuntMicroOhm = 5000,
+                                .chargeNegative = true,
+                                .cells = 2,
+                                .packMilliOhm = 150,
+                                .chargeOn = ChargeOn,
+                                .chargeFast = ChargeFast,
+                                .chargeMa = 500,
+                                .chargeFastMa = 1000,
+                                .chargeStatus = ChargeStatus,
+                                .powerOff = PowerOff,
+                                .powerOffPulses = 3,
+                                .powerOffPulseMs = 100, // M5Stack's (bsp_generate_poweroff_signal)
+                                .usbA = UsbAPower,
+                                .ext5v = Ext5vOn,
                         },
         };
 
