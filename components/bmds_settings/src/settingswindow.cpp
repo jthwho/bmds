@@ -20,9 +20,11 @@
 #include <bmds/lineedit.h>
 #include <bmds/memory.h>
 #include <bmds/vfs.h>
+#include <bmds/wifinetworks.h>
 
 #include "pagestatus.h"
 #include "settingspage.h"
+
 #include "settingswindow.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -505,8 +507,9 @@ void SettingsWindow::chooseNetwork(StringView interface) {
         return;
 }
 
-// Joined: the passphrase set first, then the network (its change is what the interface acts on),
-// both saved. The passphrase kept when the network joined now is chosen again without one.
+// Joined: the network saved with its passphrase first (devplan/network.md §38.5: Wi-Fi's saved
+// networks), then chosen (what the interface acts on), joining by itself on again; a saved
+// network's passphrase used when none is typed.
 void SettingsWindow::networkDone(void *arg, Dialog &, int result) {
         auto            &self = *static_cast<SettingsWindow *>(arg);
         NetworkDialog   &d = self._networkDialog;
@@ -517,18 +520,18 @@ void SettingsWindow::networkDone(void *arg, Dialog &, int result) {
                 if (result == NetworkDialog::Accepted) self.say("No network chosen");
                 return;
         }
-        char ssidKey[::bmds::Config::MaxKey + 1], passKey[::bmds::Config::MaxKey + 1], text[160];
+        char ssidKey[::bmds::Config::MaxKey + 1], autoKey[::bmds::Config::MaxKey + 1], text[160];
         std::snprintf(ssidKey, sizeof(ssidKey), "net/%.*s/ssid", int(name.size()), name.data());
-        std::snprintf(passKey, sizeof(passKey), "net/%.*s/passphrase", int(name.size()), name.data());
-        String current(MemSpace::Psram);
-        (void)SysConf::get(StringView(ssidKey), current);
+        std::snprintf(autoKey, sizeof(autoKey), "net/%.*s/auto-join", int(name.size()), name.data());
+        WifiNetworks::Saved       saved;
+        const bool                known = WifiNetworks::find(network, saved).isOk() && saved.hasPassphrase;
         const NetDevice::Security security = d.security();
         const StringView          pass = d.passphrase();
         const bool                open = security == NetDevice::Security::Open;
         const char               *problem = nullptr;
         if (security == NetDevice::Security::Enterprise || security == NetDevice::Security::Other) {
                 problem = "it isn't joined with a passphrase (not supported yet)";
-        } else if (!open && pass.isEmpty() && current.view() != network) {
+        } else if (!open && pass.isEmpty() && !known) {
                 problem = "it needs its passphrase";
         } else if (!open && !pass.isEmpty() && security != NetDevice::Security::Wep &&
                    (pass.size() < 8 || pass.size() > 64)) {
@@ -541,12 +544,15 @@ void SettingsWindow::networkDone(void *arg, Dialog &, int result) {
                 return;
         }
         Error err = Error::Ok;
-        if (open || !pass.isEmpty()) err = SysConf::set(StringView(passKey), open ? StringView() : pass);
+        if (open || !pass.isEmpty()) err = WifiNetworks::save(network, open ? StringView() : pass, 1);
         d.clearPassphrase();
         if (err.isOk()) err = SysConf::set(StringView(ssidKey), network);
-        if (err.isOk()) err = SysConf::save(StringView(passKey));
+        if (err.isOk()) err = SysConf::set(StringView(autoKey), "true");
         if (err.isOk()) err = SysConf::save(StringView(ssidKey));
-        if (err.isError())
+        if (err == Error::Full)
+                std::snprintf(text, sizeof(text), "%.*s: not saved: 16 networks are saved, each joined by itself",
+                              int(network.size()), network.data());
+        else if (err.isError())
                 std::snprintf(text, sizeof(text), "Joining %.*s: %s", int(network.size()), network.data(), err.desc());
         else
                 std::snprintf(text, sizeof(text), "%.*s joins %.*s (saved)", int(name.size()), name.data(),

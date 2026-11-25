@@ -96,7 +96,13 @@ namespace {
 
         constexpr const char *KeyEnabled = "net/wlan0/enabled";
         constexpr const char *KeySsid = "net/wlan0/ssid";
-        constexpr const char *KeyPassphrase = "net/wlan0/passphrase";
+        constexpr const char *KeyAutoJoin = "net/wlan0/auto-join";
+
+        // Joining by itself (devplan/network.md §38.5).
+        constexpr unsigned int TriesBeforePick = 3;       // joins of a network lost before looking for another
+        constexpr unsigned int FirstLookMs = 30'000;      // nothing allowed around: looked again after this,
+        constexpr unsigned int MaxLookMs = 5 * 60 * 1000; // doubling up to this
+        constexpr size_t       PickAccessPoints = 32;     // a pick's scan
         constexpr const char *KeyAntenna = "net/wlan0/antenna";
         constexpr const char *KeyPowerSave = "net/wlan0/powersave";
 
@@ -179,6 +185,17 @@ struct WifiDevice::Impl {
                 bool             configured = false;
                 uint32_t         reconnectAtMs = 0; // 0: none due
                 uint32_t         backoffMs = 2000;
+                // Joining by itself (§38.5), the control task's: the chosen network as last read,
+                // the one picked (joined instead of it, or with none chosen), joins tried since the
+                // last association, and the next look for a network when one is needed.
+                char                    chosen[33] = {};
+                char                    picked[33] = {};
+                bool                    autoWasOn = true; // net/wlan0/auto-join as last read
+                unsigned int            tries = 0;
+                bool                    pickNeeded = false;
+                uint32_t                lookAtMs = 0; // 0: now
+                uint32_t                lookBackoffMs = FirstLookMs;
+                NetDevice::AccessPoint *pickAps = nullptr;   // PickAccessPoints
                 int8_t           appliedAntenna = -1; // the switch as set (-1: not yet)
                 int8_t           appliedPs = -1;      // wifi_ps_type_t as set on the coprocessor (-1: not yet)
                 size_t           readerErrors = 0;
@@ -197,24 +214,27 @@ Error WifiDevice::init() {
         m.serial = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, SerialBytes));
         m.reply = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, SerialBytes));
         m.buffers = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, RxBuffers * FrameBytes));
-        if (m.request == nullptr || m.serial == nullptr || m.reply == nullptr || m.buffers == nullptr)
+        m.pickAps = static_cast<AccessPoint *>(Memory::alloc(MemSpace::Psram, PickAccessPoints * sizeof(AccessPoint)));
+        if (m.request == nullptr || m.serial == nullptr || m.reply == nullptr || m.buffers == nullptr ||
+            m.pickAps == nullptr)
                 return Error::NoMem;
+        for (size_t i = 0; i < PickAccessPoints; ++i) ::new (&m.pickAps[i]) AccessPoint();
         // The network it joins (net/wlan0/enabled is the interface's, as eth0's).
         Config::Param ssid;
         ssid.key = KeySsid;
         ssid.type = Config::Type::String;
         ssid.defaultValue = "";
-        ssid.help = "The Wi-Fi network wlan0 joins (empty: none)";
+        ssid.help = "The Wi-Fi network wlan0 joins, its passphrase the saved network's (empty: one of the "
+                    "saved networks around, if it may join by itself)";
         ssid.min = 0;
         ssid.max = 32;
-        Config::Param pass;
-        pass.key = KeyPassphrase;
-        pass.type = Config::Type::Secret;
-        pass.defaultValue = "";
-        pass.help = "Its passphrase (WPA2/WPA3; empty: an open network)";
-        pass.min = 0;
-        pass.max = 63;
-        for (const Config::Param *p : {&ssid, &pass}) {
+        Config::Param autoJoin;
+        autoJoin.key = KeyAutoJoin;
+        autoJoin.type = Config::Type::Bool;
+        autoJoin.defaultValue = "true";
+        autoJoin.help = "wlan0 joins a saved network around by itself when none is chosen, or the chosen one is "
+                        "lost (Disconnect turns it off until a network is chosen or the next boot)";
+        for (const Config::Param *p : {&ssid, &autoJoin}) {
                 auto [id, err] = SysConf::declareKernel(*p);
                 if (err.isError()) return err;
         }
@@ -761,7 +781,7 @@ void WifiDevice::controlEntry(void *arg) {
                 // Woken by the settings, a lost network, a scan's ask, or a time due.
                 uint32_t       wait = WaitForever;
                 const uint32_t now = nowMs();
-                for (uint32_t due : {m.reconnectAtMs, retryAtMs}) {
+                for (uint32_t due : {m.reconnectAtMs, retryAtMs, m.pickNeeded ? m.lookAtMs : 0u}) {
                         if (due == 0) continue;
                         const uint32_t w = int32_t(due - now) > 0 ? due - now : 1;
                         if (wait == WaitForever || w < wait) wait = w;
@@ -778,7 +798,9 @@ void WifiDevice::controlEntry(void *arg) {
                 while (m.controlWake.tryAcquire().isOk()) {}
                 // A network just joined: saved with the passphrase that joined it (§38.5), made the
                 // one joined last. Its slot's other settings (joining by itself, priority) kept.
-                if (m.joinedNow.exchange(false, std::memory_order_acq_rel) && m.appliedSsid[0] != '\0') {
+                const bool joined = m.joinedNow.exchange(false, std::memory_order_acq_rel);
+                if (joined) m.tries = 0;
+                if (joined && m.appliedSsid[0] != '\0') {
                         Error err = WifiNetworks::save(StringView(m.appliedSsid), StringView(m.appliedPass), -1);
                         if (err.isOk()) err = WifiNetworks::markJoined(StringView(m.appliedSsid));
                         if (err == Error::Full)
@@ -795,22 +817,51 @@ void WifiDevice::controlEntry(void *arg) {
                 }
 
                 const Result<bool> enabled = SysConf::getBool(StringView(KeyEnabled));
-                String             ssid, pass;
+                const Result<bool> autoSetting = SysConf::getBool(StringView(KeyAutoJoin));
+                const bool         autoOn = !autoSetting.isOk() || autoSetting.value();
+                String             ssid;
                 (void)SysConf::get(StringView(KeySsid), ssid);
-                (void)SysConf::getSecret(StringView(KeyPassphrase), pass);
                 const uint32_t t = nowMs();
+                // Another network chosen (or none): picking starts over, at once with none chosen.
+                if (std::strcmp(m.chosen, ssid.cStr()) != 0) {
+                        std::snprintf(m.chosen, sizeof(m.chosen), "%s", ssid.cStr());
+                        m.picked[0] = '\0';
+                        m.tries = 0;
+                        m.backoffMs = 2000;
+                        m.lookAtMs = 0;
+                        m.lookBackoffMs = FirstLookMs;
+                        m.pickNeeded = ssid.isEmpty();
+                }
+                if (!autoOn) {
+                        m.pickNeeded = false;
+                        m.picked[0] = '\0';
+                } else if (!m.autoWasOn && m.chosen[0] == '\0' && !m.associated.load(std::memory_order_acquire)) {
+                        m.pickNeeded = true; // turned on again with none chosen: looked for at once
+                        m.lookAtMs = 0;
+                        m.lookBackoffMs = FirstLookMs;
+                }
+                m.autoWasOn = autoOn;
+                const bool     lookDue = autoOn && m.pickNeeded && (m.lookAtMs == 0 || int32_t(m.lookAtMs - t) <= 0);
+                const char    *target = m.picked[0] != '\0' ? m.picked : m.chosen;
                 const uint32_t scan = m.scanAskedMs.load(std::memory_order_acquire);
                 const bool     scanning = scan != 0 && t - scan < ScanKeepsPowerMs;
-                const bool     wanted = (!enabled.isOk() || enabled.value()) && (!ssid.isEmpty() || scanning);
+                const bool wanted = (!enabled.isOk() || enabled.value()) && (target[0] != '\0' || scanning || lookDue);
                 {
                         SpinLock::Locker l(m.statusLock);
                         m.status.enabled = !enabled.isOk() || enabled.value();
+                        m.status.autoJoin = autoOn;
+                        m.status.looking = autoOn && m.pickNeeded && target[0] == '\0';
+                        m.status.lookAtMs = m.lookAtMs;
                 }
                 d.applyAntenna();
                 if (m.readerRun.load(std::memory_order_acquire)) d.applyPowerSave();
                 if (m.powered.load(std::memory_order_acquire) && !m.readerRun.load(std::memory_order_acquire))
                         d.powerDown(); // the coprocessor stopped answering: started again below
                 if (!wanted) {
+                        if (target[0] == '\0') {
+                                SpinLock::Locker l(m.statusLock);
+                                m.status.ssid[0] = '\0'; // joining nothing
+                        }
                         if (m.powered.load(std::memory_order_acquire)) {
                                 bmdsInfo("wlan0: off");
                                 d.powerDown();
@@ -828,26 +879,45 @@ void WifiDevice::controlEntry(void *arg) {
                         retryAtMs = 0;
                         if (m.updating.load(std::memory_order_acquire)) m.restarted.release();
                 }
-                // The network: set again when the settings changed; joined when not associated.
-                const bool changed = !m.configured || std::strcmp(m.appliedSsid, ssid.cStr()) != 0 ||
+                // A network to join by itself: looked for while not associated.
+                if (lookDue && !m.associated.load(std::memory_order_acquire)) {
+                        d.pickNetwork(m.chosen);
+                        target = m.picked[0] != '\0' ? m.picked : m.chosen;
+                        if (target[0] == '\0') m.controlWake.release(); // none: off until the next look
+                }
+                // The network: set again when it changed; joined when not associated.
+                String pass;
+                if (target[0] != '\0') (void)WifiNetworks::passphrase(StringView(target), pass); // none: open
+                const bool changed = !m.configured || std::strcmp(m.appliedSsid, target) != 0 ||
                                      std::strcmp(m.appliedPass, pass.cStr()) != 0;
                 if (changed && m.associated.load(std::memory_order_acquire)) {
                         (void)simple(m, ReqWifiDisconnect, none);
                         d.setLink(false);
                 }
-                if (ssid.isEmpty()) {
+                if (target[0] == '\0') {
                         m.reconnectAtMs = 0;
                         continue;
                 }
                 if (m.associated.load(std::memory_order_acquire) && !changed) continue;
                 if (!changed && m.reconnectAtMs != 0 && int32_t(m.reconnectAtMs - t) > 0) continue;
-                std::snprintf(m.appliedSsid, sizeof(m.appliedSsid), "%s", ssid.cStr());
+                // Lost, and not back after its tries: another looked for (the chosen one first).
+                if (!changed && autoOn && m.tries >= TriesBeforePick && !m.pickNeeded) {
+                        bmdsInfo("wlan0: %s not back after %u tries: looking for a saved network", target, m.tries);
+                        m.pickNeeded = true;
+                        m.lookAtMs = 0;
+                        m.picked[0] = '\0';
+                        m.tries = 0;
+                        m.controlWake.release();
+                        continue;
+                }
+                std::snprintf(m.appliedSsid, sizeof(m.appliedSsid), "%s", target);
                 std::snprintf(m.appliedPass, sizeof(m.appliedPass), "%s", pass.cStr());
                 m.configured = true;
                 {
                         SpinLock::Locker l(m.statusLock);
-                        std::snprintf(m.status.ssid, sizeof(m.status.ssid), "%s", ssid.cStr());
+                        std::snprintf(m.status.ssid, sizeof(m.status.ssid), "%s", target);
                 }
+                ++m.tries;
                 const Error err = d.join(m.appliedSsid, m.appliedPass);
                 if (err.isError()) bmdsWarn("wlan0: joining %s: %s", m.appliedSsid, err.desc());
                 // Tried again after a while unless it joins (the connected event clears the wait).
@@ -855,6 +925,57 @@ void WifiDevice::controlEntry(void *arg) {
                 if (m.reconnectAtMs == 0) m.reconnectAtMs = 1;
                 m.backoffMs = m.backoffMs * 2 > MaxBackoffMs ? MaxBackoffMs : m.backoffMs * 2;
         }
+}
+
+// The network to join by itself (§38.5): the networks around scanned; the chosen one if it is there,
+// else the saved one that may join by itself, of the highest priority, the strongest of those. None:
+// looked for again later (30 s, doubling to 5 min), the coprocessor off meanwhile unless wanted.
+void WifiDevice::pickNetwork(const char *chosen) {
+        Impl &m = *_impl;
+        if (m.scanLock.tryLock().isError()) return; // a scan of someone else's: looked for next time
+        auto [n, err] = scanPowered(Span<AccessPoint>(m.pickAps, PickAccessPoints), nowMs() + 15'000);
+        m.scanLock.unlock();
+        WifiNetworks::Saved saved[WifiNetworks::MaxSaved];
+        const size_t        count =
+                err.isOk() ? WifiNetworks::list(Span<WifiNetworks::Saved>(saved, WifiNetworks::MaxSaved)) : 0;
+        const char *best = nullptr;
+        int32_t     bestPriority = 0;
+        for (size_t i = 0; err.isOk() && i < n && best != chosen; ++i) { // strongest first
+                const char *name = m.pickAps[i].network;
+                if (name[0] == '\0') continue;
+                if (chosen[0] != '\0' && std::strcmp(name, chosen) == 0) {
+                        best = chosen;
+                        break;
+                }
+                for (size_t k = 0; k < count; ++k) {
+                        if (!saved[k].autoJoin || std::strcmp(saved[k].ssid, name) != 0) continue;
+                        if (best == nullptr || saved[k].priority > bestPriority) {
+                                best = saved[k].ssid;
+                                bestPriority = saved[k].priority;
+                        }
+                }
+        }
+        if (best == nullptr) {
+                m.lookAtMs = nowMs() + m.lookBackoffMs;
+                if (m.lookAtMs == 0) m.lookAtMs = 1;
+                bmdsInfo("wlan0: %s; looking again in %u s",
+                         err.isError() ? "no scan" : "no saved network around may join by itself",
+                         unsigned(m.lookBackoffMs / 1000));
+                m.lookBackoffMs = m.lookBackoffMs * 2 > MaxLookMs ? MaxLookMs : m.lookBackoffMs * 2;
+                return;
+        }
+        m.pickNeeded = false;
+        m.lookBackoffMs = FirstLookMs;
+        m.tries = 0;
+        m.backoffMs = 2000;
+        m.reconnectAtMs = 0;
+        if (best == chosen) {
+                m.picked[0] = '\0';
+        } else {
+                std::snprintf(m.picked, sizeof(m.picked), "%.32s", best);
+                bmdsInfo("wlan0: joining saved network %s by itself", m.picked);
+        }
+        return;
 }
 
 // ---- Scans and status
@@ -874,6 +995,12 @@ Result<size_t> WifiDevice::scan(Span<AccessPoint> out, unsigned int timeoutMs) {
                 if (int32_t(until - nowMs()) <= 0) return makeError<size_t>(Error::NotReady);
                 Task::sleep(100);
         }
+        return scanPowered(out, until);
+}
+
+// A scan on the coprocessor, up: the scan lock held. The control task's and scan()'s.
+Result<size_t> WifiDevice::scanPowered(Span<AccessPoint> out, uint32_t until) {
+        Impl &m = *_impl;
         while (m.scanDone.tryAcquire().isOk()) {}
         Error err = simple(m, ReqWifiScanStart, [](Protobuf::Writer &w) {
                 w.varint(2, 0); // not blocking: its end is an event

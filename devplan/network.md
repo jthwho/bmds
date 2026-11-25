@@ -3461,9 +3461,24 @@ protobuf RPCs of which a station needs about twelve.
     had 238 settings; 303 now; a watcher's mask 32 to 48 bytes). Host-tested (slots, order,
     eviction, a restart); on the Tab5 the boot's join saved its network. `net/wlan0/passphrase`
     still feeds the join until step 11.)
-11. Joining by itself (§38.5): at boot and after a loss, the networks around that are saved and
+11. [x] Joining by itself (§38.5): at boot and after a loss, the networks around that are saved and
     allowed to join, the highest priority first, then the strongest; the network joined then is
     the one chosen, not a setting typed.
+    (2026-11-24: `net/wlan0/passphrase` gone: a join's passphrase is the saved network's (none:
+    open). `net/wlan0/auto-join` (bool, default on) holds joining by itself: `wifi disconnect`
+    empties the choice and sets it off, unsaved, so it lasts until a network is chosen (`wifi
+    connect`, Settings' chooser set it on again) or the next boot. A chosen network is joined
+    directly (the boot as fast as before: joined 4.3 s); after 3 tries without it coming back,
+    the control task scans (`pickNetwork()`, the scan lock tried, not waited for) and joins the
+    chosen one if it is around, else the saved one allowed to join of the highest priority, the
+    strongest of those (the scan's order); with none chosen, it looks at once. Nothing allowed
+    around: looked for again after 30 s, doubling to 5 min, the C6 off between looks (about 4 s up
+    each: 1.4 s to come up, 2.4 s to scan). `wifi` says when it is looking and when the next look
+    is. Settings' chooser saves the network with `WifiNetworks::save()` (now in every build: it is
+    portable) and shows "Join saved networks by itself" where Passphrase was. Checked on the Tab5
+    with unsaved changes only: Disconnect stayed off; turned on again with none chosen it joined
+    `how` by itself (looked 2.4 s, joined 5.2 s); a chosen network not there gave up after 3 tries
+    and joined `how`; with `how` not allowed it looked at 30 s and 60 s, off between.)
 12. Settings' and the tray's side (§38.5): Saved Networks (allow joining by itself, the
     priority, Forget), "Join automatically" in the chooser; the tray's networks to join once a
     programs' Wi-Fi interface exists.

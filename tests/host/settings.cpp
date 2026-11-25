@@ -148,7 +148,7 @@ TEST_CASE("SettingsTable: an interface's rows in a section repeated for each") {
         CHECK((ssid.section->flags & T::Each) != 0);
         // The same section over every interface's rows, Ethernet's and Wi-Fi's.
         CHECK(T::place("net/eth0/ipv4/mode").section == ssid.section);
-        CHECK(T::place("net/wlan0/passphrase").section == ssid.section);
+        CHECK(T::place("net/wlan0/auto-join").section == ssid.section);
         CHECK(T::place("net/wlan0/antenna").section == ssid.section);
         CHECK(T::place("net/dns/servers").section != ssid.section);
 }

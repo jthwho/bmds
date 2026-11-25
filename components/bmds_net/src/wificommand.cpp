@@ -6,7 +6,7 @@
  * See LICENSE file in the project root folder for license information.
  *
  * `wifi`: Wi-Fi's station, wlan0 (devplan/network.md §38): where it is, a scan, the network to
- * join (net/wlan0/ssid and passphrase, as sysconf would set them).
+ * join (net/wlan0/ssid, its passphrase the saved network's), the saved networks (§38.5).
  */
 
 #include <cstdio>
@@ -14,6 +14,7 @@
 #include <cstring>
 #include <bmds/shell.h>
 #include <bmds/sysconf.h>
+#include <bmds/system.h>
 #include <bmds/vfs.h>
 #include <bmds/wifidevice.h>
 #include <bmds/wifinetworks.h>
@@ -56,8 +57,14 @@ namespace {
                         ctx.printf("  joining %s", s.ssid);
                         if (s.lastReason != 0) ctx.printf(" (last left: reason %u)", unsigned(s.lastReason));
                         ctx.printf("\n");
+                } else if (s.looking) {
+                        const uint32_t now = uint32_t(System::uptimeUs() / 1000);
+                        const int32_t  in = s.lookAtMs == 0 ? 0 : int32_t(s.lookAtMs - now) / 1000;
+                        ctx.printf("  looking for a saved network that may join by itself (next look %s%d s)\n",
+                                   in > 0 ? "in " : "", in > 0 ? int(in) : 0);
                 } else {
-                        ctx.printf("  no network set (wifi connect SSID [PASSPHRASE])\n");
+                        ctx.printf("  no network chosen%s (wifi connect SSID [PASSPHRASE])\n",
+                                   s.autoJoin ? "" : ", none joined by itself");
                 }
                 ctx.printf("  %u joins since boot\n", unsigned(s.connects));
                 return Shell::ExitSuccess;
@@ -95,13 +102,19 @@ namespace {
                         else if (s.isError())
                                 ctx.eprintf("wifi: not saved: %s\n", s.desc());
                 }
+                // Chosen: joining by itself on again (Disconnect turned it off: §38.5).
                 Error err = SysConf::set(StringView("net/wlan0/ssid"), StringView(ssid));
-                if (err.isOk()) err = SysConf::set(StringView("net/wlan0/passphrase"), StringView(pass));
+                if (err.isOk())
+                        err = SysConf::set(StringView("net/wlan0/auto-join"), ssid[0] != '\0' ? "true" : "false");
                 if (err.isError()) {
                         ctx.eprintf("wifi: %s\n", err.desc());
                         return Shell::ExitFailure;
                 }
-                ctx.printf("wlan0 joins %s (sysconf save keeps it)\n", ssid[0] != '\0' ? ssid : "nothing");
+                if (ssid[0] != '\0')
+                        ctx.printf("wlan0 joins %s (sysconf save keeps the choice)\n", ssid);
+                else
+                        ctx.printf("wlan0 left its network; it joins none by itself until one is chosen or the next "
+                                   "boot\n");
                 return Shell::ExitSuccess;
         }
 
@@ -215,8 +228,9 @@ BMDS_SHELL_COMMAND(wifi, runWifi,
                    "[scan | connect [-n] SSID [PASSPHRASE] | disconnect | saved | forget SSID | priority SSID N | "
                    "update IMAGE]",
                    "Wi-Fi's station, wlan0: where it is; the networks around; the network it joins "
-                   "(net/wlan0/ssid and passphrase: sysconf save keeps them), saved with its passphrase "
-                   "(a saved one's used when none is given; -n: not joined by itself); the saved networks, "
+                   "(net/wlan0/ssid: sysconf save keeps the choice), saved with its passphrase (a saved one's "
+                   "used when none is given; -n: not joined by itself); disconnect: none joined, by itself "
+                   "either, until one is chosen or the next boot; the saved networks, "
                    "one forgotten, one's priority (-1000 to 1000, higher first); its coprocessor's "
                    "firmware replaced by IMAGE (an ESP-IDF app image, written over Wi-Fi's own link)")
 

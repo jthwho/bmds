@@ -60,6 +60,9 @@ class WifiDevice final : public NetDevice {
                                 uint32_t   connects = 0;   ///< Associations since boot.
                                 bool       antennaSwitch = false;   ///< The board can choose an antenna.
                                 bool       externalAntenna = false; ///< The external one is in use.
+                                bool       autoJoin = true;         ///< It may join a saved network by itself.
+                                bool       looking = false;         ///< None to join: looking for a saved one around.
+                                uint32_t   lookAtMs = 0;            ///< Its next look (uptime ms; 0: now).
                                 uint8_t    powerSave = 0; ///< As set: 0 none, 1 light, 2 deep (`net/wlan0/powersave`).
                 };
 
@@ -153,6 +156,8 @@ class WifiDevice final : public NetDevice {
                 void  applyAntenna();
                 void  applyPowerSave(); // net/wlan0/powersave on the coprocessor, while it is up
                 void  refreshSignal(); // the RSSI asked for while joined (the tray's bars)
+                Result<size_t> scanPowered(Span<AccessPoint> out, uint32_t untilMs); // up, the scan lock held
+                void           pickNetwork(const char *chosen); // a saved network to join by itself (control)
 
                 Impl *_impl = nullptr;
 };
