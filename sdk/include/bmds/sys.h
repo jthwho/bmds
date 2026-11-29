@@ -2572,6 +2572,14 @@ typedef struct bmds_adc_sample_t {
 #define BMDS_SURFACE_MAXIMIZED 0x8u
 
 /**
+ * @brief Fingers on it as contacts (appended 2026-11-25, devplan/tablet.md §6): each finger of a
+ *        gesture that starts on the surface is told by `BMDS_EVENT_TOUCH` (down, its moves, up)
+ *        until every finger has lifted, and that gesture makes no `BMDS_EVENT_POINTER` events.
+ *        Without it (or with no touch screen) fingers are the pointer, as before.
+ */
+#define BMDS_SURFACE_TOUCH 0x10u
+
+/**
  * @brief A surface's longest side (appended 2026-11-25, devplan/tablet.md §2, phase 3): its width
  *        and its height each at most this, so a turned screen's portrait (720×1280) fits as its
  *        landscape (1280×720) does, with room for larger screens. Before, the width was at most
@@ -2837,6 +2845,23 @@ typedef struct bmds_surface_blit_t {
  *        before. While a surface is full screen, the screen stays landscape and nothing is told.
  */
 #define BMDS_EVENT_SCREEN 9u
+
+/**
+ * @brief A touch screen's contact, for a surface opened with `BMDS_SURFACE_TOUCH` (appended
+ *        2026-11-25, devplan/tablet.md §6). flags: `BMDS_TOUCH_DOWN`... (one of them, not bits).
+ *        data[0], data[1]: x and y (int32, the surface's pixels; outside it, negative or past
+ *        it, as a finger leaves it). data[2]: the contact's number (bits 0-7: unique among those
+ *        down, reused after it lifts) | the contacts down after this event << 8 (0: every finger
+ *        has lifted). data[3]: pressure (bits 0-7) | area << 8 (bits 8-15), each the panel's own
+ *        scale, 1 to 255, 0 when it doesn't say.
+ */
+#define BMDS_EVENT_TOUCH 10u
+
+/** @brief `BMDS_EVENT_TOUCH`'s flags. */
+#define BMDS_TOUCH_DOWN 1u   /**< A finger went down. */
+#define BMDS_TOUCH_MOVE 2u   /**< It moved, or its pressure changed. */
+#define BMDS_TOUCH_UP 3u     /**< It lifted. */
+#define BMDS_TOUCH_CANCEL 4u /**< It is no longer followed: as up, but not a tap's end. */
 
 /** @brief `BMDS_EVENT_KEY`'s flags. */
 #define BMDS_KEY_DOWN 0x1u

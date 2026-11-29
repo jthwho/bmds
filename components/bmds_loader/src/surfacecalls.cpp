@@ -39,7 +39,8 @@ namespace {
         static_assert(BMDS_SURFACE_FULL_SCREEN == ProgramSurface::FullScreen &&
                               BMDS_SURFACE_WHOLE == ProgramSurface::Whole &&
                               BMDS_SURFACE_FAST == ProgramSurface::Fast &&
-                              BMDS_SURFACE_MAXIMIZED == ProgramSurface::Maximized,
+                              BMDS_SURFACE_MAXIMIZED == ProgramSurface::Maximized &&
+                              BMDS_SURFACE_TOUCH == ProgramSurface::Touch,
                       "the ABI's flags");
         static_assert(BMDS_EVENT_KEY == uint32_t(ProgramSurface::EventType::Key) &&
                               BMDS_EVENT_POINTER == uint32_t(ProgramSurface::EventType::Pointer) &&
@@ -49,7 +50,10 @@ namespace {
                               BMDS_EVENT_CLOSE == uint32_t(ProgramSurface::EventType::Close) &&
                               BMDS_EVENT_ACTION == uint32_t(ProgramSurface::EventType::Action) &&
                               BMDS_EVENT_PAD == uint32_t(ProgramSurface::EventType::Pad) &&
-                              BMDS_EVENT_SCREEN == uint32_t(ProgramSurface::EventType::Screen),
+                              BMDS_EVENT_SCREEN == uint32_t(ProgramSurface::EventType::Screen) &&
+                              BMDS_EVENT_TOUCH == uint32_t(ProgramSurface::EventType::Touch) &&
+                              BMDS_TOUCH_DOWN == uint32_t(bmds::PointerEvent::Contact::Down) &&
+                              BMDS_TOUCH_CANCEL == uint32_t(bmds::PointerEvent::Contact::Cancel),
                       "the ABI's events");
         static_assert(BMDS_KEY_DOWN == ProgramSurface::KeyDown && BMDS_KEY_UP == ProgramSurface::KeyUp &&
                               BMDS_KEY_REPEAT == ProgramSurface::KeyRepeat,
@@ -116,8 +120,8 @@ int32_t bmds_k_surface_open(const bmds_surface_config_t *config) {
         if (c.width > UINT16_MAX || c.height > UINT16_MAX ||
             (c.format != BMDS_PIXEL_L8 && c.format != BMDS_PIXEL_RGB565 && c.format != BMDS_PIXEL_BGR24) ||
             c.buffers < 2 || c.buffers > ProgramSurface::MaxBuffers ||
-            (c.flags & ~(BMDS_SURFACE_FULL_SCREEN | BMDS_SURFACE_WHOLE | BMDS_SURFACE_FAST | BMDS_SURFACE_MAXIMIZED)) !=
-                    0 ||
+            (c.flags & ~(BMDS_SURFACE_FULL_SCREEN | BMDS_SURFACE_WHOLE | BMDS_SURFACE_FAST | BMDS_SURFACE_MAXIMIZED |
+                         BMDS_SURFACE_TOUCH)) != 0 ||
             c.aspect_x > UINT16_MAX || c.aspect_y > UINT16_MAX)
                 return -BMDS_EINVAL;
         ProgramSurface::Config k;

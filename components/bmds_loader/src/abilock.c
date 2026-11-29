@@ -832,6 +832,9 @@ _Static_assert(BMDS_EVENT_KEY == 1 && BMDS_EVENT_POINTER == 2 && BMDS_EVENT_WHEE
                "ABI: event types");
 _Static_assert(BMDS_EVENT_SCREEN == 9 && BMDS_SURFACE_MAX_SIDE == 2048,
                "ABI: the screen's event, a surface's side (appended 2026-11-25)");
+_Static_assert(BMDS_SURFACE_TOUCH == 0x10 && BMDS_EVENT_TOUCH == 10 && BMDS_TOUCH_DOWN == 1 && BMDS_TOUCH_MOVE == 2 &&
+                       BMDS_TOUCH_UP == 3 && BMDS_TOUCH_CANCEL == 4,
+               "ABI: touch for surfaces (appended 2026-11-25)");
 _Static_assert(BMDS_KEY_DOWN == 1 && BMDS_KEY_UP == 2 && BMDS_KEY_REPEAT == 4, "ABI: key flags");
 _Static_assert(BMDS_PAD_BUTTON == 1 && BMDS_PAD_AXIS == 2 && BMDS_PAD_ATTACHED == 3 && BMDS_PAD_DETACHED == 4,
                "ABI: pad event flags");

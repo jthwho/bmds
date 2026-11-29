@@ -505,6 +505,14 @@ class Widget {
                  */
                 virtual bool acceptsText() const { return false; }
 
+                /**
+                 * @brief A touch screen's contact (window coordinates), for a widget its window
+                 *        takes touch for (`GuiWindow::setTouchWidget()`): every contact of a
+                 *        gesture whose first finger went down on it, until all have lifted
+                 *        (devplan/tablet.md §6). Such a gesture makes no mouse events.
+                 */
+                virtual void touchEvent(const WindowManager::TouchEvent &event) { (void)event; }
+
                 /** @brief Returns true if it is its window's focus widget. */
                 bool hasFocus() const;
 

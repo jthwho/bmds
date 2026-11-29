@@ -961,6 +961,36 @@ namespace {
                                 ctx.printf("pointer:  drawn in %ux%u at %u,%u\n", at.width, at.height, at.x, at.y);
                         return report(ctx, err);
                 }
+                if ((args.size() == 6 || args.size() == 7) && std::strcmp(what, "touch") == 0) {
+                        // A contact (devplan/tablet.md §6), as a touch screen's driver tells it.
+                        long v[4] = {0, 0, 0, -1};
+                        for (size_t i = 2; i < args.size(); ++i) {
+                                if (i == 5) continue;
+                                char *end = nullptr;
+                                v[i == 6 ? 3 : i - 2] = std::strtol(args[i], &end, 0);
+                                if (end == args[i] || *end != '\0' || v[i == 6 ? 3 : i - 2] < 0 ||
+                                    v[i == 6 ? 3 : i - 2] > 4095)
+                                        return ctx.usage();
+                        }
+                        PointerEvent e;
+                        if (std::strcmp(args[5], "down") == 0)
+                                e.contact = PointerEvent::Contact::Down;
+                        else if (std::strcmp(args[5], "move") == 0)
+                                e.contact = PointerEvent::Contact::Move;
+                        else if (std::strcmp(args[5], "up") == 0)
+                                e.contact = PointerEvent::Contact::Up;
+                        else
+                                return ctx.usage();
+                        if (v[0] > 255 || v[3] > 10) return ctx.usage();
+                        e.absolute = true;
+                        e.touch = true;
+                        e.contactId = uint8_t(v[0]);
+                        e.x = uint16_t(v[1]);
+                        e.y = uint16_t(v[2]);
+                        e.contacts = uint8_t(v[3] >= 0 ? v[3] : e.contact == PointerEvent::Contact::Up ? 0 : 1);
+                        wm->pointer(e);
+                        return report(ctx, wm->sync(SyncTimeoutMs));
+                }
                 if (args.size() == 3 && std::strcmp(what, "close") == 0)
                         return parseId(ctx, args[2], id) ? report(ctx, wm->close(id)) : Shell::ExitUsage;
                 if (args.size() == 3 && std::strcmp(what, "raise") == 0)
@@ -1338,13 +1368,15 @@ BMDS_SHELL_COMMAND(
         "term [N]|type N TEXT|dump N|scroll N DY|check|stats|dnd|"
         "pointer DX DY [BUTTONS [WHEEL]]|decorate N [all|none|+NAME|-NAME...]|minimize N|maximize N|restore N|"
         "resize N W H|pointer on/off|key TEXT|title N [TEXT]|above N on/off|shade N on/off|hid press/release/repeat "
-        "USAGE [MODS]]",
+        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]]",
         "The desktop and its windows on display 0: 'new' opens a test window, 'drag' moves one "
         "as an outline (the palette is sysconf's wm/palette), 'dnd' shows a drag and drop under way, 'check' compares "
         "every pixel with the stack, "
         "'pointer' moves the pointer as a mouse would (BUTTONS: 1 left, 2 right, 4 middle; WHEEL: notches, "
         "positive away), "
         "'key' types TEXT as a keyboard would (escapes as 'type'), "
-        "'decorate' sets a window's frame (border, title, menu, minimize, maximize, close, resize)")
+        "'decorate' sets a window's frame (border, title, menu, minimize, maximize, close, resize), "
+        "'touch' tells a touch screen's contact ID at the screen's X, Y as its driver would (CONTACTS: down "
+        "after it; 1, or 0 for up), with no pointer gesture")
 
 BMDS_NAMESPACE_END

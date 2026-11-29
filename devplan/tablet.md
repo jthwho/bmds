@@ -224,3 +224,47 @@ program could replace through the GUI protocol.
   tapped should bring it up).
 - `guitest` with touch mode on fails its font check (a label's height doesn't grow with a 40 pt
   font: finger-sized widgets fill its window); off, it passes. Not this phase's.
+
+## 6. Phase 5: touch for programs (built 2026-11-25)
+
+- **Contacts from the driver:** `PanelTouch` reads every point of the report (ten at most) with
+  its area and intensity. The report has no contact numbers (each point a valid bit, its place
+  not promised), so each report's points are matched to the contacts down by distance (nearest
+  pairs first, within a quarter of the screen's longer side); the rest are new contacts, the
+  contacts left over lifted. Each is told as a `PointerEvent` whose `contact` is `Down`, `Move` or
+  `Up` (`Cancel` for later), with its number (unique while down), the contacts down after it, its
+  pressure and area (the panel's bytes, 0 unknown). Order: the report's downs and moves, then the
+  pointer's gesture from the two oldest contacts (as before), then its lifts, so a gesture's
+  contacts come before its pointer events and end after them.
+- **One queue:** contacts travel through `Input::pointer()` and the window manager's pointer
+  queue (now 48: a contact's moves merge with its own last move, never with the pointer's), so
+  they stay in order with the gesture's pointer events and the window manager decides on its own
+  task, with no query from the driver into its lock (which `stop()` holds while it sets the sink:
+  that would have deadlocked).
+- **Who takes a gesture:** its first contact's window (the full screen's, if one shows), when it
+  went down in one of that window's touch areas (`WindowManager::setTouchAreas()`, four at most,
+  client coordinates; the full screen's: the whole screen) and no menu is open. Then every
+  contact goes to its `touch` callback, in client coordinates, until the last lifts, and the
+  gesture's pointer events (`touch` set) are dropped; otherwise contacts are dropped and the
+  pointer is as before. A contact also turns touch mode on (automatic), as a finger's pointer
+  event did.
+- **The toolkit:** `GuiWindow::setTouchWidget()` (four a window); their rectangles are its touch
+  areas, told where it sends its redraws (as the text field); a gesture goes to the touch widget
+  its first finger went down on (`Widget::touchEvent()`).
+- **The keyboard** takes its own fingers: a key types as the finger goes down, fingers may
+  overlap, and Backspace and the arrows repeat while held (500 ms, then every 60 ms). A mouse
+  still clicks it.
+- **The ABI:** `BMDS_SURFACE_TOUCH` (0x10) and `BMDS_EVENT_TOUCH` (10: flags `BMDS_TOUCH_DOWN` 1,
+  `MOVE` 2, `UP` 3, `CANCEL` 4; data x, y in the surface's pixels, number | contacts down << 8,
+  pressure | area << 8), mapped as the pointer's (windowed or full screen); the GUI protocol's
+  `Canvas.touch` and `touched(id, action, x, y, pressure, contacts)` at the picture's point.
+  Locked in `abilock.c`, `gui.lock`, `api.lock`.
+- **`win touch ID X Y down|move|up [CONTACTS]`** tells a contact as the driver would (a test aid).
+- **Checked on the Tab5** with `win touch`: the keyboard typed from contacts and Backspace held
+  for a second removed three characters; `progtest touch` (a 320×240 surface shown ×2) was told
+  two fingers' downs, a move, both ups at the right picture points with the counts right and no
+  pointer buttons; `guitest touch` a canvas's down, move and up in logical points; `guitest`'s
+  `Canvas.touch` (four a window, let go when destroyed) passes. **Not checked:** real fingers
+  (the matching, pressure and area values, several at once): the user's.
+- **Not yet:** contacts to a canvas's local surface (`CANVAS-SURFACE`: its events are the
+  protocol's); `Cancel` isn't sent by this driver (a lost point is told up).

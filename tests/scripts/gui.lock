@@ -432,3 +432,7 @@ method InputMethod.commitText(String) -> None
 method InputMethod.sendKey(Int, Int) -> None
 event InputMethod.fieldChanged(Bool, Rect) on
 event InputMethod.keyboardsChanged(Int) on
+
+# 2026-11-25 (devplan/tablet.md §6, phase 5): fingers on a canvas as contacts.
+property Canvas.touch Bool RW
+event Canvas.touched(Int, Atom, Int, Int, Int, Int) on

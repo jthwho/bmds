@@ -29,7 +29,8 @@ struct PointerEvent;
  * moved further than a few pixels, it drags with the left button down from where it went down;
  * held still for `LongPressMs`, it clicks the right button (a context menu) and does nothing more
  * until it is lifted. Its events are marked `PointerEvent::touch`: the arrow hides while touch is
- * the last input. A real touch event (gestures, several fingers) is tablet support's (§7).
+ * the last input. Each finger is also told as a contact (`PointerEvent::contact`, devplan/tablet.md
+ * §6): down, moves, up, with a number while it is down, for the windows that take touch.
  *
  * The controller's interrupt line wakes the driver's task (its reports, as they come); while a
  * finger is down a read every `HeldCheckMs` also finds a lift whose report was missed.
@@ -68,6 +69,21 @@ class PanelTouch {
                 // A finger on the desktop.
                 struct Point {
                                 uint16_t x = 0, y = 0;
+                                uint8_t  pressure = 0; // the report's intensity
+                                uint8_t  area = 0;
+                };
+
+                /** @brief Contacts reported at once at most (the ST712x's ten). */
+                static constexpr size_t MaxContacts = 10;
+
+                // A contact being followed (devplan/tablet.md §6): the report has no ids, so each
+                // report's points are matched to the last's by distance.
+                struct Contact {
+                                Point    at;
+                                uint32_t order = 0; // when it went down (the gesture's fingers by age)
+                                uint8_t  id = 0;
+                                bool     down = false;
+                                bool     lifting = false; // gone from the report: told up after the gesture
                 };
 
                 static void entry(void *arg);
@@ -75,7 +91,9 @@ class PanelTouch {
 
                 void  run();
                 Error attach();
-                Error read(Point (&points)[2], size_t &count); // the first two fingers, on the desktop
+                Error read(Point (&points)[MaxContacts], size_t &count); // the fingers, on the desktop
+                void  track(const Point (&points)[MaxContacts], size_t count, bool lifts);
+                void  contact(PointerEvent::Contact action, const Contact &c);
                 void  finger(const Point (&points)[2], size_t count, uint32_t nowMs);
                 void  send(uint16_t x, uint16_t y, uint8_t buttons, bool touchDrag = false, int scrollX = 0,
                            int scrollY = 0);
@@ -93,6 +111,10 @@ class PanelTouch {
                 uint32_t   _downMs = 0;
                 uint16_t   _lastX = 0; // where it was last seen (the desktop's; two: their midpoint)
                 uint16_t   _lastY = 0;
+                Contact    _contacts[MaxContacts];
+                uint32_t   _order = 0;
+                uint8_t    _nextId = 0;
+                uint8_t    _down = 0; // contacts down
 };
 
 BMDS_NAMESPACE_END

@@ -144,6 +144,26 @@ struct PointerEvent {
                 int16_t scrollX =
                         0; ///< Two fingers moved this far (pixels, right positive): scroll what is under them.
                 int16_t scrollY = 0; ///< Down positive (the content follows the fingers).
+
+                /**
+                 * @brief A touch screen's contact (devplan/tablet.md §6): one finger's own news, not
+                 *        the pointer's. A window that takes touch where the gesture's first finger
+                 *        went down is given every contact until all have lifted, and the gesture's
+                 *        pointer events (`touch`) are not given to anyone; elsewhere contacts are
+                 *        dropped and the pointer's events are as they were.
+                 */
+                enum class Contact : uint8_t {
+                        None,   ///< Not a contact: the pointer's event.
+                        Down,   ///< Contact `contactId` went down at `x`, `y`.
+                        Move,   ///< It moved (or its pressure changed).
+                        Up,     ///< It lifted.
+                        Cancel, ///< It is no longer reported (the panel lost it).
+                };
+                Contact contact = Contact::None;
+                uint8_t contactId = 0; ///< Its number while it is down (reused after).
+                uint8_t contacts = 0;  ///< Contacts down after this event (0: the gesture ended).
+                uint8_t pressure = 0;  ///< The panel's own scale, 1 to 255; 0: unknown.
+                uint8_t area = 0;      ///< Its size in the panel's own units, 1 to 255; 0: unknown.
 };
 
 /**

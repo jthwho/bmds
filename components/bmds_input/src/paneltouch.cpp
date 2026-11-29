@@ -115,10 +115,30 @@ void PanelTouch::run() {
                 }
                 (void)_wake.acquire(wait);
                 while (_wake.tryAcquire().isOk()) {} // one read sees them all
-                Point  points[2];
+                Point  points[MaxContacts];
                 size_t count = 0;
                 if (read(points, count).isError()) continue; // the next edge, or check, reads again
-                finger(points, count, nowMs());
+                // The contacts that went down or moved, then the pointer's gesture, then those that
+                // lifted: a window taking touch knows of a gesture before its pointer events and
+                // until after them (devplan/tablet.md §6).
+                track(points, count, false);
+                // The two oldest contacts still down are the pointer's fingers.
+                const Contact *first = nullptr, *second = nullptr;
+                for (const Contact &k : _contacts) {
+                        if (!k.down || k.lifting) continue;
+                        if (first == nullptr || k.order < first->order) {
+                                second = first;
+                                first = &k;
+                        } else if (second == nullptr || k.order < second->order) {
+                                second = &k;
+                        }
+                }
+                Point  oldest[2];
+                size_t n = 0;
+                if (first != nullptr) oldest[n++] = first->at;
+                if (second != nullptr) oldest[n++] = second->at;
+                finger(oldest, n, nowMs());
+                track(points, count, true);
         }
 }
 
@@ -147,8 +167,8 @@ Error PanelTouch::attach() {
         return Error::Ok;
 }
 
-// The first two valid points of its report, on the desktop (@p count 0: no finger).
-Error PanelTouch::read(Point (&points)[2], size_t &count) {
+// The valid points of its report, on the desktop (@p count 0: no finger).
+Error PanelTouch::read(Point (&points)[MaxContacts], size_t &count) {
         count = 0;
         const uint8_t sreg[] = {uint8_t(RegStatus >> 8), uint8_t(RegStatus)};
         uint8_t       status = 0;
@@ -164,14 +184,111 @@ Error PanelTouch::read(Point (&points)[2], size_t &count) {
         const uint8_t rreg[] = {uint8_t(RegReports >> 8), uint8_t(RegReports)};
         err = _device->writeRead(ByteSpan(rreg, 2), WritableByteSpan(reports, size_t(n) * PointBytes), BusTimeoutMs);
         if (err.isError()) return err;
-        for (size_t i = 0; i < n && count < 2; ++i) {
+        for (size_t i = 0; i < n && count < MaxContacts; ++i) {
                 const uint8_t *p = reports + i * PointBytes;
                 if ((p[0] & 0x80) == 0) continue;
                 const uint32_t px = uint32_t(p[0] & 0x3f) << 8 | p[1];
                 const uint32_t py = uint32_t(p[2]) << 8 | p[3];
-                if (toDesktop(px, py, points[count].x, points[count].y)) ++count;
+                if (!toDesktop(px, py, points[count].x, points[count].y)) continue;
+                points[count].area = p[4];
+                points[count].pressure = p[5];
+                ++count;
         }
         return Error::Ok;
+}
+
+// The report's points as contacts (devplan/tablet.md §6). Not @p lifts: each point matched to the
+// nearest contact down (nearest pairs first, within a quarter of the screen's longer side), the
+// moved told, the rest new (told down); the contacts left over marked lifting. @p lifts: those
+// told up.
+void PanelTouch::track(const Point (&points)[MaxContacts], size_t count, bool lifts) {
+        if (lifts) {
+                for (Contact &c : _contacts) {
+                        if (!c.down || !c.lifting) continue;
+                        c.down = c.lifting = false;
+                        --_down;
+                        contact(PointerEvent::Contact::Up, c);
+                }
+                return;
+        }
+        int reach = 0;
+        if (auto [display, err] = Display::display(0); err.isOk()) {
+                const Surface &s = display->surface();
+                reach = (s.width() > s.height() ? s.width() : s.height()) / 4;
+        }
+        bool taken[MaxContacts] = {};   // the report's points matched
+        bool matched[MaxContacts] = {}; // the contacts matched
+        for (;;) {
+                int      bestC = -1, bestP = -1;
+                uint32_t best = uint32_t(reach) * uint32_t(reach) + 1;
+                for (size_t ci = 0; ci < MaxContacts; ++ci) {
+                        if (!_contacts[ci].down || matched[ci]) continue;
+                        for (size_t pi = 0; pi < count; ++pi) {
+                                if (taken[pi]) continue;
+                                const int      dx = int(points[pi].x) - int(_contacts[ci].at.x);
+                                const int      dy = int(points[pi].y) - int(_contacts[ci].at.y);
+                                const uint32_t d = uint32_t(dx * dx + dy * dy);
+                                if (d < best) {
+                                        best = d;
+                                        bestC = int(ci);
+                                        bestP = int(pi);
+                                }
+                        }
+                }
+                if (bestC < 0) break;
+                matched[bestC] = true;
+                taken[bestP] = true;
+                Contact     &c = _contacts[bestC];
+                const Point &p = points[bestP];
+                if (p.x != c.at.x || p.y != c.at.y || p.pressure != c.at.pressure || p.area != c.at.area) {
+                        c.at = p;
+                        contact(PointerEvent::Contact::Move, c);
+                }
+        }
+        for (size_t ci = 0; ci < MaxContacts; ++ci)
+                if (_contacts[ci].down && !matched[ci]) _contacts[ci].lifting = true;
+        for (size_t pi = 0; pi < count; ++pi) {
+                if (taken[pi]) continue;
+                Contact *slot = nullptr;
+                for (Contact &c : _contacts)
+                        if (!c.down) {
+                                slot = &c;
+                                break;
+                        }
+                if (slot == nullptr) break; // as many as the report holds
+                // A number no contact down has.
+                bool used = true;
+                while (used) {
+                        used = false;
+                        for (const Contact &c : _contacts) used = used || (c.down && c.id == _nextId);
+                        if (used) ++_nextId;
+                }
+                slot->id = _nextId++;
+                slot->at = points[pi];
+                slot->order = ++_order;
+                slot->down = true;
+                slot->lifting = false;
+                ++_down;
+                contact(PointerEvent::Contact::Down, *slot);
+        }
+        return;
+}
+
+// Contact @p c's news, with the contacts down after it as its receiver counts them (each from its
+// down to its up).
+void PanelTouch::contact(PointerEvent::Contact action, const Contact &c) {
+        PointerEvent e;
+        e.absolute = true;
+        e.touch = true;
+        e.x = c.at.x;
+        e.y = c.at.y;
+        e.contact = action;
+        e.contactId = c.id;
+        e.contacts = _down;
+        e.pressure = c.at.pressure;
+        e.area = c.at.area;
+        Input::pointer(e);
+        return;
 }
 
 // The panel's point (@p px, @p py: its controller's range) on the desktop: the picture is turned

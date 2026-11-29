@@ -272,6 +272,21 @@ class GuiWindow : public Widget {
                  */
                 bool takeTextField(Rect &field);
 
+                /**
+                 * @brief Makes @p widget (inside it, or the window itself) take a touch screen's
+                 *        contacts rather than the pointer's events from fingers (on), or not (devplan/
+                 *        tablet.md §6): its rectangle is a touch area while it shows.
+                 * @return `Ok`, or `Full` (`WindowManager::MaxTouchAreas` already).
+                 */
+                Error setTouchWidget(Widget &widget, bool on);
+
+                /**
+                 * @brief Puts the touch widgets' rectangles that show in @p areas (@p count of them)
+                 *        if they changed since last taken (the application's, for
+                 *        `WindowManager::setTouchAreas()`). @return True if they changed.
+                 */
+                bool takeTouchAreas(Rect (&areas)[WindowManager::MaxTouchAreas], size_t &count);
+
                 /** @brief Forgets the widget being destroyed (`Widget::destroy()`). */
                 void forget(Widget *widget);
 
@@ -401,6 +416,12 @@ class GuiWindow : public Widget {
                 void                  *_dragEndedArg = nullptr;
                 Region               _dirty;
                 Rect                   _textField; // as last taken (takeTextField())
+                Widget                *_touchWidgets[WindowManager::MaxTouchAreas] = {};
+                Rect                   _touchAreas[WindowManager::MaxTouchAreas]; // as last taken
+                uint8_t                _touchAreaCount = 0;
+                Widget                *_touchGrab = nullptr; // a gesture's widget (§6)
+                static void            touchEntry(void *arg, const WindowManager::TouchEvent &event);
+                void                   touch(const WindowManager::TouchEvent &event);
                 Closed               _closed = nullptr;
                 void                *_closedArg = nullptr;
                 TabOut               _tabOut = nullptr;

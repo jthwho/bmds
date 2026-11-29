@@ -477,6 +477,13 @@ Children are placed in the order made. A `Splitter` takes two sides, and a third
   (white). Input comes as events: `pressed`, `released`, `moved` (off by default), `wheel` and
   `key` (a HID usage, the modifiers, down or up, and the text typed). Pixels arrive by `PutPixels`
   (§6.11), or through a local surface (§11.3).
+- **Touch on a `Canvas`** (`touch`, off by default): each finger of a gesture that starts on the
+  canvas is told by `touched(id, action, x, y, pressure, contacts)` until every finger has lifted,
+  and that gesture makes no `pressed`, `moved` or `released`. `id` is the contact's number while
+  it is down (reused after); `action` is `down`, `move`, `up` or `cancel`; `x`, `y` the picture's
+  point as the mouse's; `pressure` 1 to 255 on the panel's own scale (0: it doesn't say);
+  `contacts` the fingers down after it (0: the gesture ended). Four canvases a window at most take
+  touch (`BadAccess` past them). Without a touch screen nothing comes.
 
 ### 10.7. The desktop's services
 

@@ -37,6 +37,14 @@ namespace {
 
         constexpr uint32_t ShowPressedMs = 120;    // a tapped key shows pressed this long
         constexpr uint32_t DoubleShiftUs = 400000; // Shift tapped twice within it: Caps Lock
+        constexpr uint32_t RepeatDelayMs = 500;    // a held key starts repeating after this
+        constexpr uint32_t RepeatMs = 60;          // and then repeats this often
+
+        // A key that repeats while held: Backspace and the arrows.
+        bool repeats(const Key &key) {
+                return key.action == Action::Key && key.usage != HidKey::Enter && key.usage != HidKey::Escape &&
+                       key.usage != HidKey::Tab;
+        }
 
         void say(const BuiltinProgram::Context &context, const char *text) {
                 FileHandle *err = context.fds != nullptr ? context.fds->handle(FdTable::Stderr) : nullptr;
@@ -60,7 +68,9 @@ namespace {
         class KeyboardWindow final : public GuiWindow {
                 public:
                         KeyboardWindow(GuiApplication &app, bool always)
-                            : GuiWindow(app, windowConfig()), _always(always) {}
+                            : GuiWindow(app, windowConfig()), _always(always) {
+                                (void)setTouchWidget(*this, true); // fingers as contacts (tablet.md §6)
+                        }
 
                         /** @brief The input method's news: shown, moved or hidden for the text focus. */
                         static void focusEntry(void *arg) {
@@ -73,6 +83,7 @@ namespace {
                         void mouseReleased(const WindowManager::MouseEvent &event) override;
                         void mouseMoved(const WindowManager::MouseEvent &event) override;
                         void mouseLeft() override;
+                        void touchEvent(const WindowManager::TouchEvent &event) override;
 
                 protected:
                         void screenChanged() override { place(); }
@@ -91,18 +102,24 @@ namespace {
                         const Page &page() const { return KeyboardLayouts::us(_page); }
                         uint16_t    rowHeight(const Rect &work) const;
 
-                        Rect       _rects[KeyboardLayouts::MaxKeys];
-                        const Key *_keys[KeyboardLayouts::MaxKeys] = {};
-                        size_t     _count = 0;
-                        uint8_t    _page = KeyboardLayouts::Letters;
-                        bool       _shift = false;
-                        bool       _caps = false;
-                        bool       _ctrl = false;
-                        uint64_t   _shiftUs = 0;
-                        int        _lit = -1;
-                        int        _unlitTimer = -1;
-                        uint8_t    _dismissed = 0;  // Hide: the window whose field it was hidden for
-                        bool       _always = false; // -a: shown with a keyboard attached too
+                        Rect        _rects[KeyboardLayouts::MaxKeys];
+                        const Key  *_keys[KeyboardLayouts::MaxKeys] = {};
+                        size_t      _count = 0;
+                        uint8_t     _page = KeyboardLayouts::Letters;
+                        bool        _shift = false;
+                        bool        _caps = false;
+                        bool        _ctrl = false;
+                        uint64_t    _shiftUs = 0;
+                        int         _lit = -1;
+                        int         _unlitTimer = -1;
+                        int         _repeatTimer = -1;
+                        int         _repeatKey = -1;    // the held key that repeats
+                        uint8_t     _repeatContact = 0; // and the contact holding it
+                        bool        _repeating = false; // past the delay
+                        static void repeatEntry(void *arg);
+                        void        stopRepeat();
+                        uint8_t     _dismissed = 0;  // Hide: the window whose field it was hidden for
+                        bool        _always = false; // -a: shown with a keyboard attached too
         };
 
         // A row's height: a fingertip's (44 logical pixels) where there is room, else what keeps
@@ -118,6 +135,7 @@ namespace {
                 const WindowManager::TextFocus f = app.textFocus();
                 if (f.window == 0 || f.window != _dismissed) _dismissed = 0;
                 if (f.window == 0 || (f.keyboards != 0 && !_always) || _dismissed != 0) {
+                        stopRepeat();
                         if (isShown()) close();
                         // Shown again as new: letters, no Shift.
                         _page = KeyboardLayouts::Letters;
@@ -321,6 +339,63 @@ namespace {
 
         void KeyboardWindow::mouseLeft() {
                 light(-1, 0);
+                return;
+        }
+
+        // A finger (devplan/tablet.md §6): its key types as it goes down, shows pressed while it is
+        // down, and Backspace and the arrows repeat while it is held. Fingers may overlap.
+        void KeyboardWindow::touchEvent(const WindowManager::TouchEvent &event) {
+                using Contact = PointerEvent::Contact;
+                switch (event.action) {
+                        case Contact::Down: {
+                                const int i = keyAt(event.x, event.y);
+                                if (i < 0) break;
+                                const Key &key = *_keys[i];
+                                stopRepeat();
+                                light(i, 0);
+                                activate(key); // may change the page, or hide it
+                                if (isShown() && repeats(key) && i < int(_count) && _keys[i] == &key) {
+                                        auto [id, err] =
+                                                application().startTimer(RepeatDelayMs, false, repeatEntry, this);
+                                        if (err.isOk()) {
+                                                _repeatTimer = id;
+                                                _repeatKey = i;
+                                                _repeatContact = event.id;
+                                        }
+                                }
+                                break;
+                        }
+                        case Contact::Up:
+                        case Contact::Cancel:
+                                if (event.id == _repeatContact) stopRepeat();
+                                if (event.contacts == 0) light(_lit, ShowPressedMs);
+                                break;
+                        default: break;
+                }
+                return;
+        }
+
+        void KeyboardWindow::stopRepeat() {
+                if (_repeatTimer >= 0) application().stopTimer(_repeatTimer);
+                _repeatTimer = -1;
+                _repeatKey = -1;
+                _repeating = false;
+                return;
+        }
+
+        void KeyboardWindow::repeatEntry(void *arg) {
+                auto *self = static_cast<KeyboardWindow *>(arg);
+                if (self->_repeatKey < 0 || self->_repeatKey >= int(self->_count)) {
+                        self->stopRepeat();
+                        return;
+                }
+                self->activate(*self->_keys[self->_repeatKey]);
+                // The delay's one-shot timer ended: every RepeatMs from now on.
+                if (!self->_repeating) {
+                        self->_repeating = true;
+                        auto [id, err] = self->application().startTimer(RepeatMs, true, repeatEntry, self);
+                        self->_repeatTimer = err.isOk() ? id : -1;
+                }
                 return;
         }
 

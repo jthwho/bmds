@@ -181,6 +181,28 @@ class WindowManager {
                  */
                 using ScreenChanged = void (*)(void *arg, const Rect &screen, const Rect &workArea);
 
+                /** @brief A touch screen's contact, as a window taking touch is told it (devplan/tablet.md §6). */
+                struct TouchEvent {
+                                PointerEvent::Contact action = PointerEvent::Contact::Down;
+                                uint8_t               id = 0;       ///< The contact's number while it is down.
+                                uint8_t               contacts = 0; ///< Down after it (0: the gesture ended).
+                                uint8_t               pressure = 0; ///< The panel's scale, 1 to 255 (0: unknown).
+                                uint8_t               area = 0;     ///< The panel's units, 1 to 255 (0: unknown).
+                                int16_t x = 0; ///< From the client area's top-left corner (outside it too).
+                                int16_t y = 0;
+                };
+
+                /**
+                 * @brief A contact (devplan/tablet.md §6): every contact of a gesture whose first
+                 *        finger went down in one of the window's touch areas (`setTouchAreas()`),
+                 *        until all have lifted; that gesture makes no pointer events. Called with
+                 *        the window manager's lock held: it only queues.
+                 */
+                using Touch = void (*)(void *arg, const TouchEvent &event);
+
+                /** @brief Touch areas a window has at most. */
+                static constexpr size_t MaxTouchAreas = 4;
+
                 /**
                  * @brief Pixels to scroll, as two fingers moved (devplan/tablet.md §2; the content
                  *        follows them: positive right and down). A window without it is given wheel
@@ -341,7 +363,7 @@ class WindowManager {
                 static constexpr size_t PadQueue = 32;
 
                 /** @brief Pointer events queued (motion without a button change is merged). */
-                static constexpr size_t PointerQueue = 16;
+                static constexpr size_t PointerQueue = 48; // a contact each finger a report, besides the pointer
 
                 /** @brief The longest title kept, in bytes. */
                 static constexpr size_t MaxTitle = 47;
@@ -422,6 +444,7 @@ class WindowManager {
                                 Wheel       wheel = nullptr;                ///< May be null: the wheel ignored over it.
                                 Scroll      scroll = nullptr; ///< May be null: two fingers' scrolling as wheel notches.
                                 ScreenChanged screenChanged = nullptr; ///< May be null: the screen turned.
+                                Touch touch = nullptr; ///< May be null: fingers are the pointer's (`setTouchAreas()`).
                                 uint8_t     client = 0;     ///< Its application's connection (`connect()`); 0: none.
                                 const char *kind = nullptr; ///< What it is, for `win list` (copied, `MaxKind` bytes).
                                 Dump        dump = nullptr; ///< May be null.
@@ -971,6 +994,15 @@ class WindowManager {
                 Error setTextField(uint8_t id, const Rect &field);
 
                 /**
+                 * @brief Window @p id's touch areas (client coordinates, at most `MaxTouchAreas`; none:
+                 *        fingers are the pointer's over it): a gesture whose first finger goes down
+                 *        in one is given to its `touch` callback (devplan/tablet.md §6).
+                 * @return `Ok`, `NotFound`, or `Invalid` (too many).
+                 * @nonblocking
+                 */
+                Error setTouchAreas(uint8_t id, Span<const Rect> areas);
+
+                /**
                  * @brief Registers the input method (an on-screen keyboard): told the text focus
                  *        at once and whenever it changes. It types into the focused window with
                  *        `key()`. One at a time.
@@ -1039,6 +1071,7 @@ class WindowManager {
                 Error       turnLocked(uint8_t turn); // a Surface::Turn
                 void        screenChangedLocked();    // a turn's new screen: the windows fitted
                 bool        textFocusLocked();        // the input method told; true: start one
+                void        applyContact(const PointerEvent &event); // a touch screen's contact (§6)
                 static void launchInputMethod();
                 static void keyboardsEntry(void *arg, size_t count);
 
@@ -1147,6 +1180,9 @@ class WindowManager {
                                 uint16_t         minWidth = 0; // the client area's, a resize by hand's floor
                                 uint16_t         minHeight = 0;
                                 Rect             textField; // setTextField(): client coordinates
+                                Touch            touch = nullptr;
+                                Rect             touchAreas[MaxTouchAreas]; // setTouchAreas(): client coordinates
+                                uint8_t          touchAreaCount = 0;
                 };
 
                 struct Client {
@@ -1345,6 +1381,8 @@ class WindowManager {
                 bool          _screenTold = false;     // a turn: each window's screenChanged called by run()
                 std::atomic<bool>   _turnAsked{false}; // the display's turn handler: run() applies it
                 bool                _turnHeld = false; // holdLandscape()
+                uint8_t             _touchId = 0;      // the window a gesture's contacts go to (§6)
+                bool                _touchPassing = false; // a gesture no window takes: the pointer's
                 std::atomic<int8_t> _touchWanted{-1};  // applyPointer()'s touch mode for run() (-1: none)
                 // The input method (devplan/tablet.md §5): who is told, what it was told, and
                 // the text focus as last worked out (to start `wm/input-method` once wanted).

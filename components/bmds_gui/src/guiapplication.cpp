@@ -407,6 +407,16 @@ void GuiApplication::queue(const Event &event) {
                                 return; // the loop is awake already
                         }
                 }
+                // A contact's moves, likewise (devplan/tablet.md §6).
+                if (_count > 0 && event.type == Event::Type::Touch &&
+                    event.touch.action == PointerEvent::Contact::Move) {
+                        Event &last = _events[(_head + _count - 1) % QueueSize];
+                        if (last.type == Event::Type::Touch && last.slot == event.slot &&
+                            last.touch.action == PointerEvent::Contact::Move && last.touch.id == event.touch.id) {
+                                last = event;
+                                return;
+                        }
+                }
                 // A drag's motion over the same window, likewise.
                 if (_count > 0 && event.type == Event::Type::Drop &&
                     event.drop.type == WindowManager::DropEvent::Type::Motion) {
@@ -598,17 +608,24 @@ void GuiApplication::flush() {
                 uint8_t id = 0;
                 Rect    field;
                 bool    fieldChanged = false;
+                Rect    areas[WindowManager::MaxTouchAreas];
+                size_t  areaCount = 0;
+                bool    areasChanged = false;
                 {
                         Mutex::Locker lock(_lock, WaitForever);
                         if (i >= _slots.size()) break;
                         if (_slots[i].window != nullptr) {
                                 id = _slots[i].window->takeDirty(dirty);
-                                if (id != 0) fieldChanged = _slots[i].window->takeTextField(field);
+                                if (id != 0) {
+                                        fieldChanged = _slots[i].window->takeTextField(field);
+                                        areasChanged = _slots[i].window->takeTouchAreas(areas, areaCount);
+                                }
                         }
                 }
                 if (id == 0) continue;
                 (void)_wm->invalidate(id, dirty.rects()); // in one round
                 if (fieldChanged) (void)_wm->setTextField(id, field); // the input method's (tablet.md §5)
+                if (areasChanged) (void)_wm->setTouchAreas(id, Span<const Rect>(areas, areaCount)); // §6
         }
         return;
 }

@@ -3225,6 +3225,7 @@ namespace {
 
                         uint16_t width() const { return _width; }
                         uint16_t height() const { return _height; }
+                        bool     takesTouch = false; // Canvas.touch (devplan/tablet.md §6)
 
                         void mousePressed(const WindowManager::MouseEvent &e) override {
                                 setFocus();
@@ -3356,6 +3357,23 @@ namespace {
                                 static_cast<CanvasWidget *>(arg)->changed(r);
                                 return;
                         }
+                        // A contact (devplan/tablet.md §6), at its picture's point as the mouse's.
+                        void touchEvent(const WindowManager::TouchEvent &e) override {
+                                static constexpr const char *Actions[] = {"none", "down", "move", "up", "cancel"};
+                                const Rect                   g = geometry();
+                                const int                    x = (int(e.x) - int(g.x)) * 16 / int(_scale16);
+                                const int                    y = (int(e.y) - int(g.y)) * 16 / int(_scale16);
+                                const size_t                 a = size_t(e.action) < 5 ? size_t(e.action) : 0;
+                                const Value                  v[] = {Value::integer(e.id),
+                                                                    Value::atom(GuiAtoms::intern(StringView(Actions[a]))),
+                                                                    Value::integer(x),
+                                                                    Value::integer(y),
+                                                                    Value::integer(e.pressure),
+                                                                    Value::integer(e.contacts)};
+                                _object.connection->emit(_object, "touched", Args(v, 6));
+                                return;
+                        }
+
                         // The mouse at its picture's point (a logical one's: devplan/uiscale.md §6).
                         void mouse(const char *event, const WindowManager::MouseEvent &e, uint8_t buttons) {
                                 const Rect  g = geometry();
@@ -3428,6 +3446,18 @@ namespace {
         }
         GuiStatus create_Canvas(GuiObject &o, GuiObject *parent) {
                 return makeWidget<CanvasWidget>(o, parent, o);
+        }
+        // Fingers on it as contacts (devplan/tablet.md §6), told by touched; a window takes four.
+        GuiStatus set_Canvas_touch(GuiObject &o, const Value &v) {
+                CanvasWidget *c = canvas(o);
+                GuiWindow    *w = c->window();
+                if (w == nullptr) return BadMatch;
+                if (w->setTouchWidget(*c, v.number != 0).isError()) return BadAccess;
+                c->takesTouch = v.number != 0;
+                return Ok;
+        }
+        Value get_Canvas_touch(GuiObject &o) {
+                return Value::boolean(canvas(o)->takesTouch);
         }
 
         // ---- Step 3d: Clipboard, the connection's application's clipboard (the service its owner)

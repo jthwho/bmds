@@ -363,6 +363,7 @@ class GuiApplication {
                                         CloseRequested, ///< The user asked to close it (`GuiWindow::closeRequested()`).
                                         Scroll, ///< Two fingers scrolled: `x`, `y` hold the pixels (as `int16_t`).
                                         ScreenChanged, ///< The screen turned (`GuiWindow::screenChanged()`).
+                                        Touch,         ///< A touch screen's contact (`touch`).
                                 };
                                 Type                      type = Type::Post;
                                 uint8_t                   slot = 0; ///< The window's (its generation in `generation`).
@@ -371,6 +372,7 @@ class GuiApplication {
                                 KeyEvent                  key;
                                 PadEvent                  pad;
                                 WindowManager::DropEvent  drop;
+                                WindowManager::TouchEvent touch;
                                 int16_t                   wheel = 0;
                                 uint16_t                  width = 0;
                                 uint16_t                  height = 0;

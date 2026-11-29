@@ -486,6 +486,76 @@ void WindowManager::key(const KeyEvent &event) {
         return;
 }
 
+// ---- Touch for windows (devplan/tablet.md §6)
+
+Error WindowManager::setTouchAreas(uint8_t id, Span<const Rect> areas) {
+        if (areas.size() > MaxTouchAreas) return Error::Invalid;
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_surface == nullptr) return Error::InvalidState;
+        if (id == 0 || id > _windows.size() || _stack.rectOf(id).isError()) return Error::NotFound;
+        Window &w = _windows[id - 1];
+        for (size_t i = 0; i < areas.size(); ++i) w.touchAreas[i] = areas[i];
+        w.touchAreaCount = uint8_t(areas.size());
+        return Error::Ok;
+}
+
+// With the lock held. The gesture's first contact picks its window: the one under it (the full
+// screen's, if one shows), when it went down in one of its touch areas and no menu is open; else
+// the gesture is the pointer's. Every contact goes to that window until the last lifts.
+void WindowManager::applyContact(const PointerEvent &event) {
+        using Contact = PointerEvent::Contact;
+        // A finger: touch mode, automatic, on (as the pointer's events would have it).
+        if (UiScale::touchMode() == UiScale::TouchMode::Auto && !UiScale::touch()) _touchWanted.store(1);
+        if (event.contact == Contact::Down && _touchId == 0 && !_touchPassing) {
+                const uint8_t id = _fullScreenId != 0 ? _fullScreenId : windowAt(event.x, event.y);
+                bool          takes = false;
+                if (id != 0 && id == _fullScreenId) {
+                        // Full screen: the whole screen is its, if it takes touch at all.
+                        takes = _windows[id - 1].touch != nullptr && _windows[id - 1].touchAreaCount != 0;
+                } else if (id != 0 && topPopup() == 0 && _windows[id - 1].touch != nullptr) {
+                        auto [z, err] = _stack.layerOf(id);
+                        if (err.isOk()) {
+                                const Rect    client = frame(id, _stack.rectAt(z)).client();
+                                const Window &w = _windows[id - 1];
+                                const Rect    at{uint16_t(event.x - client.x), uint16_t(event.y - client.y), 1, 1};
+                                if (client.contains(Rect{event.x, event.y, 1, 1}))
+                                        for (size_t i = 0; i < w.touchAreaCount && !takes; ++i)
+                                                takes = w.touchAreas[i].contains(at);
+                        }
+                }
+                if (takes)
+                        _touchId = id;
+                else
+                        _touchPassing = true;
+        }
+        if (_touchId != 0) {
+                auto [z, err] = _stack.layerOf(_touchId);
+                const Window &w = _windows[_touchId - 1];
+                const bool    full = _touchId == _fullScreenId;
+                if ((err.isOk() || full) && w.touch != nullptr) {
+                        // A full screen's in the screen's coordinates (as its pointer's).
+                        const Rect client = full ? Rect() : frame(_touchId, _stack.rectAt(z)).client();
+                        TouchEvent t;
+                        t.action = event.contact;
+                        t.id = event.contactId;
+                        t.contacts = event.contacts;
+                        t.pressure = event.pressure;
+                        t.area = event.area;
+                        t.x = int16_t(int(event.x) - client.x);
+                        t.y = int16_t(int(event.y) - client.y);
+                        w.touch(w.arg, t);
+                } else {
+                        _touchId = 0; // gone: the rest of the gesture is nobody's
+                        _touchPassing = true;
+                }
+        }
+        if ((event.contact == Contact::Up || event.contact == Contact::Cancel) && event.contacts == 0) {
+                _touchId = 0;
+                _touchPassing = false;
+        }
+        return;
+}
+
 // ---- The input method (devplan/tablet.md §5)
 
 Error WindowManager::setTextField(uint8_t id, const Rect &field) {
@@ -700,8 +770,16 @@ void WindowManager::pointer(const PointerEvent &event) {
                 SpinLock::Locker keys(_inputLock);
                 PointerEvent    *last =
                         _pointerCount > 0 ? &_pointers[(_pointerHead + _pointerCount - 1) % PointerQueue] : nullptr;
-                if (last != nullptr && last->buttons == event.buttons && last->absolute == event.absolute &&
-                    last->touch == event.touch && last->touchDrag == event.touchDrag) {
+                const bool contactMove = event.contact == PointerEvent::Contact::Move && last != nullptr &&
+                                         last->contact == PointerEvent::Contact::Move &&
+                                         last->contactId == event.contactId;
+                if (contactMove) {
+                        // A contact's moves: its latest place (devplan/tablet.md §6).
+                        *last = event;
+                } else if (last != nullptr && event.contact == PointerEvent::Contact::None &&
+                           last->contact == PointerEvent::Contact::None && last->buttons == event.buttons &&
+                           last->absolute == event.absolute && last->touch == event.touch &&
+                           last->touchDrag == event.touchDrag) {
                         // Motion alone: merged, so a fast mouse costs one event a round (a position
                         // replaces the one before it).
                         last->dx = static_cast<int16_t>(last->dx + event.dx);
@@ -734,6 +812,13 @@ void WindowManager::applyPointer() {
                         _pointerHead = static_cast<uint8_t>((_pointerHead + 1) % PointerQueue);
                         --_pointerCount;
                 }
+                // A finger's contact (devplan/tablet.md §6); a gesture a window takes as contacts
+                // makes no pointer events.
+                if (event.contact != PointerEvent::Contact::None) {
+                        applyContact(event);
+                        continue;
+                }
+                if (event.touch && _touchId != 0) continue;
                 const uint8_t captured = _fullScreenId != 0 ? _fullScreenId : lockedId();
                 // A finger's or a mouse's: the windows told (mouseTo()).
                 _eventTouch = event.touch;
@@ -2473,6 +2558,7 @@ Result<uint8_t> WindowManager::openLocked(const WindowConfig &config) {
         w.wheel = config.wheel;
         w.scroll = config.scroll;
         w.screenChanged = config.screenChanged;
+        w.touch = config.touch;
         w.client = config.client <= _clients.size() ? config.client : 0;
         w.dump = config.dump;
         w.reference = config.reference;

@@ -71,6 +71,7 @@ Error GuiWindow::show(const Rect &rect) {
         c.wheel = wheelEntry;
         c.scroll = scrollEntry;
         c.screenChanged = screenEntry;
+        c.touch = touchEntry;
         c.mouse = mouseEntry;
         c.drop = dropEntry;
         c.arg = this;
@@ -379,6 +380,68 @@ bool GuiWindow::takeTextField(Rect &field) {
         return true;
 }
 
+Error GuiWindow::setTouchWidget(Widget &widget, bool on) {
+        Widget **free = nullptr;
+        for (Widget *&w : _touchWidgets) {
+                if (w == &widget) {
+                        if (!on) w = nullptr;
+                        return Error::Ok;
+                }
+                if (w == nullptr && free == nullptr) free = &w;
+        }
+        if (!on) return Error::Ok;
+        if (free == nullptr) return Error::Full;
+        *free = &widget;
+        return Error::Ok;
+}
+
+bool GuiWindow::takeTouchAreas(Rect (&areas)[WindowManager::MaxTouchAreas], size_t &count) {
+        Rect   now[WindowManager::MaxTouchAreas];
+        size_t n = 0;
+        for (Widget *t : _touchWidgets) {
+                if (t == nullptr || !t->isEnabled()) continue;
+                bool shown = true;
+                for (const Widget *w = t; w != nullptr && w != this && shown; w = w->parent()) shown = w->isVisible();
+                if (shown && !t->geometry().isEmpty()) now[n++] = t->geometry();
+        }
+        bool same = n == _touchAreaCount;
+        for (size_t i = 0; i < n && same; ++i)
+                same = now[i].x == _touchAreas[i].x && now[i].y == _touchAreas[i].y &&
+                       now[i].width == _touchAreas[i].width && now[i].height == _touchAreas[i].height;
+        if (same) return false;
+        for (size_t i = 0; i < n; ++i) areas[i] = _touchAreas[i] = now[i];
+        _touchAreaCount = uint8_t(n);
+        count = n;
+        return true;
+}
+
+void GuiWindow::touchEntry(void *arg, const WindowManager::TouchEvent &event) {
+        GuiApplication::Event e;
+        e.type = Type::Touch;
+        e.touch = event;
+        static_cast<GuiWindow *>(arg)->queue(e);
+        return;
+}
+
+// A contact (devplan/tablet.md §6): the gesture's to the touch widget its first finger went down on.
+void GuiWindow::touch(const WindowManager::TouchEvent &event) {
+        using Contact = PointerEvent::Contact;
+        if (event.action == Contact::Down && _touchGrab == nullptr) {
+                const Rect at{uint16_t(event.x), uint16_t(event.y), 1, 1};
+                for (Widget *t : _touchWidgets)
+                        if (t != nullptr && t->isEnabled() && event.x >= 0 && event.y >= 0 &&
+                            t->geometry().contains(at)) {
+                                _touchGrab = t;
+                                break;
+                        }
+        }
+        Widget *grab = _touchGrab;
+        if ((event.action == Contact::Up || event.action == Contact::Cancel) && event.contacts == 0)
+                _touchGrab = nullptr;
+        if (grab != nullptr) grab->touchEvent(event);
+        return;
+}
+
 void GuiWindow::forget(Widget *widget) {
         _app.forgetToolTip(widget);
         _app.forgetDragSource(widget);
@@ -397,7 +460,14 @@ void GuiWindow::forget(Widget *widget) {
                                 stopFlick();
                                 break;
                         }
-        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget}) {
+        // Touch widgets inside it (devplan/tablet.md §6).
+        for (Widget *&t : _touchWidgets)
+                for (Widget *p = t; p != nullptr; p = p->parent())
+                        if (p == widget) {
+                                t = nullptr;
+                                break;
+                        }
+        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab}) {
                 for (Widget *p = *w; p != nullptr; p = p->parent()) {
                         if (p == widget) {
                                 *w = nullptr;
@@ -668,6 +738,8 @@ void GuiWindow::handle(const GuiApplication::Event &event) {
                                 _active = false;
                                 _dirty.clear();
                                 _textField = Rect(); // the window manager forgot it: told again when shown
+                                _touchAreaCount = 0; // likewise its touch areas
+                                _touchGrab = nullptr;
                                 closedByManager();
                         }
                         break;
@@ -676,6 +748,9 @@ void GuiWindow::handle(const GuiApplication::Event &event) {
                         break;
                 case Type::ScreenChanged:
                         if (isShown()) screenChanged();
+                        break;
+                case Type::Touch:
+                        if (isShown()) touch(event.touch);
                         break;
                 default: break;
         }

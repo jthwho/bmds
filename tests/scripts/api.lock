@@ -4167,3 +4167,9 @@ void InputMethod::sendKey(int, int)
 funcdef void BoolRectCallback(bool, const Rect&in)
 void InputMethod::onFieldChanged(BoolRectCallback@)
 void InputMethod::onKeyboardsChanged(IntCallback@)
+
+# 2026-11-25 (devplan/tablet.md §6, phase 5): fingers on a canvas as contacts.
+bool Canvas::get_touch() const
+void Canvas::set_touch(bool)
+funcdef void IntStringIntIntIntIntCallback(int, const string&in, int, int, int, int)
+void Canvas::onTouched(IntStringIntIntIntIntCallback@)

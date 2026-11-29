@@ -664,6 +664,7 @@ Made by `Create`; also has the entries of [Widget](#widget).
 | `height` | Int | read only |  |
 | `preferredWidth` | Int | read, written |  |
 | `preferredHeight` | Int | read, written |  |
+| `touch` | Bool | read, written |  |
 
 | Event | Values | Sent |
 |---|---|---|
@@ -673,6 +674,7 @@ Made by `Create`; also has the entries of [Widget](#widget).
 | `moved` | Int, Int, Int | off |
 | `wheel` | Int | on |
 | `key` | Int, Int, Bool, String | on |
+| `touched` | Int, Atom, Int, Int, Int, Int | on |
 
 ## Clipboard
 

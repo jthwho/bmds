@@ -1540,6 +1540,13 @@ static inline int bmds_input_method_send_key(bmds_gui_t *gui, uint32_t id, int32
 }
 #define BMDS_GUI_INPUT_METHOD_FIELD_CHANGED "fieldChanged" /**< InputMethod's event (Bool, Rect). */
 #define BMDS_GUI_INPUT_METHOD_KEYBOARDS_CHANGED "keyboardsChanged" /**< InputMethod's event (Int). */
+static inline int bmds_canvas_set_touch(bmds_gui_t *gui, uint32_t id, int value) {
+        return bmds_gui_set_named(gui, id, "touch", bmds_gui_bool(value));
+}
+static inline int bmds_canvas_get_touch(bmds_gui_t *gui, uint32_t id, bmds_gui_value_t *out) {
+        return bmds_gui_get_named(gui, id, "touch", out);
+}
+#define BMDS_GUI_CANVAS_TOUCHED "touched" /**< Canvas's event (Int, Atom, Int, Int, Int, Int). */
 
 #ifdef __cplusplus
 }

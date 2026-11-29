@@ -103,7 +103,7 @@ Error ProgramSurface::start(const Config &requested) {
         }
         if (config.width == 0 || config.width % 4 != 0 || config.height == 0 || config.width > MaxSide ||
             config.height > MaxSide || config.buffers < 2 || config.buffers > MaxBuffers ||
-            (config.flags & ~(FullScreen | Whole | Fast | Maximized)) != 0 ||
+            (config.flags & ~(FullScreen | Whole | Fast | Maximized | Touch)) != 0 ||
             (config.aspectX == 0) != (config.aspectY == 0) ||
             (config.format != Format::L8 && config.format != Format::Rgb565 && config.format != Format::Bgr24))
                 return Error::Invalid;
@@ -159,6 +159,7 @@ Error ProgramSurface::start(const Config &requested) {
         wc.heightStep = config.height;
         wc.wheel = wheelEntry;
         wc.screenChanged = screenEntry;
+        if ((config.flags & Touch) != 0) wc.touch = touchEntry;
         wc.client = client;
         wc.kind = "surface";
         wc.mouse = mouseEntry;
@@ -174,6 +175,11 @@ Error ProgramSurface::start(const Config &requested) {
         if (oerr.isError()) return oerr;
         _window = id;
         pushPresented();
+        // Asked: fingers anywhere on it are contacts (devplan/tablet.md §6; cut to the client area).
+        if ((config.flags & Touch) != 0) {
+                const Rect all{0, 0, 0xffff, 0xffff};
+                (void)wm->setTouchAreas(id, Span<const Rect>(&all, 1));
+        }
         // The program's suggestion (the user's setting per application comes with apps.md).
         if ((config.flags & FullScreen) != 0)
                 ask(Enter);
@@ -1320,28 +1326,16 @@ void ProgramSurface::mouseEntry(void *arg, const WindowManager::MouseEvent &even
         {
                 Mutex::Locker locker(self->_lock, WaitForever);
                 if (self->_fullScreen) {
-                        // The desktop's coordinates into the mode's, then the line's row (the scan's
-                        // mapping), less the black ones.
+                        // The arrow where the pointer is, in the mode's coordinates.
                         const Layout  l = self->_layout;
                         const int32_t mx = int32_t(event.x) * l.screenWidth / ScreenWidth;
                         const int32_t my = int32_t(event.y) * l.screenHeight / ScreenHeight;
-                        const int32_t dx = mx - l.x;
                         if (self->_arrowAt.exchange(mx | my << 16, std::memory_order_acq_rel) != (mx | my << 16)) {
                                 self->_arrowMoved.store(true, std::memory_order_release);
                                 self->_work.release(); // the presenter moves the arrow
                         }
-                        y = my * l.rows / l.screenHeight - l.top;
-                        // The column's input pixel (Pixels::stretch()'s mapping), rounded down.
-                        const int32_t w = self->_config.width, across = l.width;
-                        x = dx >= 0 ? dx * w / across : -((-dx * w + across - 1) / across);
-                } else {
-                        uint16_t   scale = 1;
-                        const Rect pic = self->pictureRect(self->_clientWidth, self->_clientHeight, scale);
-                        // In the surface's own pixels (outside it while a button is held: negative or past it).
-                        const int32_t dx = int32_t(event.x) - pic.x, dy = int32_t(event.y) - pic.y;
-                        x = dx >= 0 ? dx / scale : -((-dx + scale - 1) / scale);
-                        y = dy >= 0 ? dy / scale : -((-dy + scale - 1) / scale);
                 }
+                self->toPicture(event.x, event.y, x, y);
         }
         Event e;
         e.type = uint32_t(EventType::Pointer);
@@ -1355,6 +1349,51 @@ void ProgramSurface::mouseEntry(void *arg, const WindowManager::MouseEvent &even
 }
 
 // The screen turned (devplan/tablet.md §2, phase 3): told as BMDS_EVENT_SCREEN.
+// A client-area point (@p cx, @p cy) in the surface's own pixels (outside it: negative or past it).
+// With _lock held.
+void ProgramSurface::toPicture(int32_t cx, int32_t cy, int32_t &x, int32_t &y) const {
+        if (_fullScreen) {
+                // The desktop's coordinates into the mode's, then the line's row (the scan's
+                // mapping), less the black ones.
+                const Layout  l = _layout;
+                const int32_t mx = cx * l.screenWidth / ScreenWidth;
+                const int32_t my = cy * l.screenHeight / ScreenHeight;
+                const int32_t dx = mx - l.x;
+                y = my * l.rows / l.screenHeight - l.top;
+                // The column's input pixel (Pixels::stretch()'s mapping), rounded down.
+                const int32_t w = _config.width, across = l.width;
+                x = dx >= 0 ? dx * w / across : -((-dx * w + across - 1) / across);
+                return;
+        }
+        uint16_t      scale = 1;
+        const Rect    pic = pictureRect(_clientWidth, _clientHeight, scale);
+        const int32_t dx = cx - pic.x, dy = cy - pic.y;
+        x = dx >= 0 ? dx / scale : -((-dx + scale - 1) / scale);
+        y = dy >= 0 ? dy / scale : -((-dy + scale - 1) / scale);
+        return;
+}
+
+// A contact (BMDS_EVENT_TOUCH, devplan/tablet.md §6): flags its action, its place in the surface's
+// pixels, its number and the contacts down after it, its pressure and area.
+void ProgramSurface::touchEntry(void *arg, const WindowManager::TouchEvent &event) {
+        auto   *self = static_cast<ProgramSurface *>(arg);
+        int32_t x = 0, y = 0;
+        {
+                Mutex::Locker locker(self->_lock, WaitForever);
+                self->toPicture(event.x, event.y, x, y);
+        }
+        Event e;
+        e.type = uint32_t(EventType::Touch);
+        e.flags = uint32_t(event.action); // Down 1, Move 2, Up 3, Cancel 4 (BMDS_TOUCH_...)
+        e.timeNs = Clock::monotonicNs();
+        e.data[0] = uint32_t(x);
+        e.data[1] = uint32_t(y);
+        e.data[2] = uint32_t(event.id) | uint32_t(event.contacts) << 8;
+        e.data[3] = uint32_t(event.pressure) | uint32_t(event.area) << 8;
+        self->push(e);
+        return;
+}
+
 void ProgramSurface::screenEntry(void *arg, const Rect &screen, const Rect &workArea) {
         Event e;
         e.type = uint32_t(EventType::Screen);

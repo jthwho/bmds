@@ -68,6 +68,7 @@ class ProgramSurface final : public SwapChain {
                         Whole = 0x2,      ///< Whole multiples only.
                         Fast = 0x4,       ///< Buffers in internal RAM.
                         Maximized = 0x8,  ///< A maximized window; 0×0: its client area's size.
+                        Touch = 0x10,     ///< Fingers as contacts (`EventType::Touch`), not the pointer.
                 };
 
                 /** @brief Event types: the ABI's `BMDS_EVENT_...` values. */
@@ -81,6 +82,7 @@ class ProgramSurface final : public SwapChain {
                         Action = 7, ///< Reserved (`devplan/controls.md`).
                         Pad = 8,    ///< A gamepad's (`devplan/controls.md` §7b); flags: `PadEvent::Type`.
                         Screen = 9, ///< The screen turned (devplan/tablet.md §2, phase 3).
+                        Touch = 10, ///< A touch screen's contact (devplan/tablet.md §6).
                 };
 
                 /** @brief A key event's flags: the ABI's. */
@@ -257,6 +259,8 @@ class ProgramSurface final : public SwapChain {
                 static void mouseEntry(void *arg, const WindowManager::MouseEvent &event);
                 static void wheelEntry(void *arg, int notches);
                 static void screenEntry(void *arg, const Rect &screen, const Rect &workArea);
+                static void touchEntry(void *arg, const WindowManager::TouchEvent &event);
+                void        toPicture(int32_t cx, int32_t cy, int32_t &x, int32_t &y) const; // _lock held
                 static void activatedEntry(void *arg, bool active);
                 static void resizedEntry(void *arg, uint16_t width, uint16_t height);
                 static void closedEntry(void *arg);

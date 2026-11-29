@@ -1890,6 +1890,68 @@ static int screen(const char *arg) {
         return 0;
 }
 
+/*
+ * Touch (devplan/tablet.md §6): a 320x240 surface taking touch; with SECONDS, the contacts told
+ * while a finger (or `win touch`) touches it are printed and checked: each starts with a down,
+ * every gesture ends with an up that leaves none down, and no pointer button comes meanwhile.
+ * Without a touch screen nothing comes, which is fine.
+ */
+static int touch(const char *arg) {
+        bmds_surface_config_t c = {sizeof(c), 320, 240, BMDS_PIXEL_RGB565, 2, BMDS_SURFACE_TOUCH, 0, 0, "touch"};
+        const int32_t         fd = bmds_surface_open(&c);
+        if (fd == -BMDS_ENODEV || fd == -BMDS_ENOTSUP) {
+                printf("touch: no desktop here\n");
+                return 0;
+        }
+        CHECK(fd >= 0);
+        /* A flag past the known ones is refused still. */
+        bmds_surface_config_t bad = c;
+        bad.flags = 0x20;
+        CHECK(bmds_surface_open(&bad) == -BMDS_EINVAL);
+        const int seconds = atoi(arg);
+        int       downs = 0, ups = 0, moves = 0, buttons = 0, ended = 0;
+        uint32_t  down = 0; /* the contacts down, by number (bits) */
+        if (seconds > 0) {
+                printf("touch: touch it within %d s\n", seconds);
+                const int64_t end = screen_now_ns() + (int64_t)seconds * 1000000000;
+                while (screen_now_ns() < end) {
+                        bmds_surface_event_t ev;
+                        struct pollfd        pf = {fd, POLLIN, 0};
+                        if (poll(&pf, 1, 200) <= 0) continue;
+                        if (read(fd, &ev, sizeof(ev)) != (long)sizeof(ev)) continue;
+                        if (ev.type == BMDS_EVENT_POINTER && ev.data[2] != 0 && down != 0) ++buttons;
+                        if (ev.type != BMDS_EVENT_TOUCH) continue;
+                        const unsigned id = ev.data[2] & 0xff, left = (ev.data[2] >> 8) & 0xff;
+                        printf("touch: %s %u at %d,%d, %u down, pressure %u, area %u\n",
+                               ev.flags == BMDS_TOUCH_DOWN   ? "down"
+                               : ev.flags == BMDS_TOUCH_MOVE ? "move"
+                               : ev.flags == BMDS_TOUCH_UP   ? "up"
+                                                             : "cancel",
+                               id, (int)ev.data[0], (int)ev.data[1], left, (unsigned)(ev.data[3] & 0xff),
+                               (unsigned)((ev.data[3] >> 8) & 0xff));
+                        if (ev.flags == BMDS_TOUCH_DOWN) {
+                                ++downs;
+                                CHECK(id < 32 && (down & (1u << id)) == 0);
+                                down |= 1u << (id & 31);
+                        } else if (ev.flags == BMDS_TOUCH_MOVE) {
+                                ++moves;
+                                CHECK(id < 32 && (down & (1u << id)) != 0);
+                        } else {
+                                ++ups;
+                                CHECK(id < 32 && (down & (1u << id)) != 0);
+                                down &= ~(1u << (id & 31));
+                                if (left == 0) ++ended;
+                        }
+                        CHECK(left == (unsigned)__builtin_popcount(down));
+                }
+                printf("touch: %d down, %d moves, %d up, %d gestures\n", downs, moves, ups, ended);
+                CHECK(down == 0 && downs == ups && buttons == 0);
+        }
+        CHECK(close(fd) == 0);
+        printf("touch: ok\n");
+        return 0;
+}
+
 static int imu(void) {
         int fd = open("/dev/imu0", O_RDONLY);
         if (fd < 0 && (errno == ENOENT || errno == ENODEV)) {
@@ -6422,7 +6484,7 @@ int main(int argc, char **argv) {
                         "usage: progtest status|exit|leak|env|tty|float|files|time|sleep|term|lines|raw|mem|random|cwd|"
                         "spin|calls|posix|abort|spawn|scripts|signals|catch|ignore|fd|ppid|exec|orphan|tree|poll|"
                         "threads|"
-                        "threadspin|filetype|audio|screen|decode|rt|midi|synth|speech|mididecode|hog|stats|tasks|"
+                        "threadspin|filetype|audio|screen|touch|decode|rt|midi|synth|speech|mididecode|hog|stats|tasks|"
                         "procs|"
                         "system|notify|expand|image|fonts|net|netwatch|rtnet|tls|sched|ptp|netfs|faults|umode|rommap "
                         "[arg]\n");
@@ -6443,6 +6505,7 @@ int main(int argc, char **argv) {
         if (strcmp(what, "audio") == 0) return audio();
         if (strcmp(what, "imu") == 0) return imu();
         if (strcmp(what, "screen") == 0) return screen(arg);
+        if (strcmp(what, "touch") == 0) return touch(arg);
         if (strcmp(what, "decode") == 0) return decode(arg);
         if (strcmp(what, "rt") == 0) return rt();
         if (strcmp(what, "midi") == 0) return midi();

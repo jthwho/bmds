@@ -542,3 +542,13 @@ GUI_METHOD(InputMethod, commitText, None, String)
 GUI_METHOD(InputMethod, sendKey, None, Int, Int)
 GUI_EVENT(InputMethod, fieldChanged, On, Bool, Rect)
 GUI_EVENT(InputMethod, keyboardsChanged, On, Int)
+
+/* ---- 2026-11-25 (devplan/tablet.md §6, phase 5): touch for canvases. touch: fingers on the canvas
+ * are told as contacts rather than as the mouse: touched(id, action, x, y, pressure, contacts) for
+ * each finger of a gesture that starts on it, until every finger has lifted (that gesture makes no
+ * pressed, moved or released). id: the contact's number while it is down; action: down, move, up
+ * or cancel; x, y: its picture's point, as the mouse's; pressure: 1 to 255 on the panel's own
+ * scale, 0 when it doesn't say; contacts: the fingers down after it (0: the gesture ended). A
+ * window takes touch for four canvases at most (BadAccess past them) */
+GUI_PROP(Canvas, touch, Bool, RW)
+GUI_EVENT(Canvas, touched, On, Int, Atom, Int, Int, Int, Int)

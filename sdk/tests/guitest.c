@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <bmds/sys.h>
@@ -1367,6 +1368,31 @@ static void inputMethodTest(bmds_gui_t *gui, uint32_t window) {
         return;
 }
 
+// Touch for canvases (devplan/tablet.md §6): the property, and four a window at most. Contacts
+// themselves come from a finger (or `win touch`): guigallery's.
+static void canvasTouchTest(bmds_gui_t *gui) {
+        const uint32_t w = bmds_window_new(gui, 0);
+        uint32_t       c[5];
+        for (int i = 0; i < 5; ++i) c[i] = bmds_canvas_new(gui, w);
+        bmds_gui_value_t v;
+        CHECK(bmds_canvas_get_touch(gui, c[0], &v) == 0 && v.number == 0);
+        for (int i = 0; i < 4; ++i) bmds_canvas_set_touch(gui, c[i], 1);
+        EXPECT_NONE();
+        CHECK(bmds_canvas_get_touch(gui, c[0], &v) == 0 && v.number == 1);
+        bmds_canvas_set_touch(gui, c[4], 1);
+        EXPECT(BMDS_GUI_BAD_ACCESS);
+        bmds_canvas_set_touch(gui, c[0], 0); // one let go: room for another
+        bmds_canvas_set_touch(gui, c[4], 1);
+        EXPECT_NONE();
+        bmds_gui_destroy(gui, c[1]); // destroyed, it is let go too
+        const uint32_t sixth = bmds_canvas_new(gui, w);
+        bmds_canvas_set_touch(gui, sixth, 1);
+        EXPECT_NONE();
+        bmds_gui_destroy(gui, w);
+        EXPECT_NONE();
+        return;
+}
+
 // Many windows with children made and destroyed; the service answers throughout.
 static void many(bmds_gui_t *gui) {
         for (int i = 0; i < 100; ++i) {
@@ -1381,13 +1407,51 @@ static void many(bmds_gui_t *gui) {
         return;
 }
 
-int main(void) {
+// `guitest touch SECONDS`: a window with a canvas taking touch; its contacts printed as they come
+// (a finger's, or `win touch`'s).
+static int touchWatch(bmds_gui_t *gui, int seconds) {
+        const uint32_t w = bmds_window_new(gui, 0);
+        bmds_window_set_title(gui, w, "touch");
+        const uint32_t c = bmds_canvas_new(gui, w);
+        bmds_canvas_set_preferred_width(gui, c, 300);
+        bmds_canvas_set_preferred_height(gui, c, 200);
+        bmds_canvas_set_touch(gui, c, 1);
+        bmds_window_show(gui, w);
+        EXPECT_NONE();
+        printf("guitest: touch the canvas within %d s\n", seconds);
+        int              downs = 0, ups = 0;
+        bmds_gui_event_t e;
+        for (int ms = 0; ms < seconds * 1000; ms += 100) {
+                if (bmds_gui_next_event(gui, &e, 100) != 1 || e.source != c) continue;
+                if (bmds_gui_event_is(gui, &e, "touched") && e.count == 6) {
+                        const char *name = bmds_gui_atom_name(gui, (uint32_t)e.values[1].number);
+                        const char *action = name != NULL ? name : "?";
+                        printf("guitest: touched %d %s at %d,%d pressure %d, %d down\n", (int)e.values[0].number,
+                               action, (int)e.values[2].number, (int)e.values[3].number, (int)e.values[4].number,
+                               (int)e.values[5].number);
+                        downs += strcmp(action, "down") == 0;
+                        ups += strcmp(action, "up") == 0 || strcmp(action, "cancel") == 0;
+                } else if (bmds_gui_event_is(gui, &e, "pressed")) {
+                        printf("guitest: pressed (the mouse's)\n");
+                }
+        }
+        CHECK(downs == ups);
+        bmds_gui_destroy(gui, w);
+        return failures != 0;
+}
+
+int main(int argc, char **argv) {
         bmds_gui_t *gui = bmds_gui_connect(NULL);
         if (gui == NULL) {
                 printf("guitest: no GUI\n");
                 return 1;
         }
         bmds_gui_on_error(gui, onError, NULL);
+        if (argc == 3 && strcmp(argv[1], "touch") == 0) {
+                const int r = touchWatch(gui, atoi(argv[2]));
+                bmds_gui_close(gui);
+                return r;
+        }
         bmds_gui_value_t screen;
         CHECK(bmds_gui_display(gui, "screen", &screen) == 0 && screen.width > 0 && screen.height > 0);
         describeAll(gui);
@@ -1413,6 +1477,7 @@ int main(void) {
         servicesTest(gui);
         shellTest(gui);
         inputMethodTest(gui, window);
+        canvasTouchTest(gui);
         many(gui);
         bmds_gui_close(gui);
         if (failures != 0) {
