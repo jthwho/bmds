@@ -3139,7 +3139,8 @@ shared by two Everest chips on the system I²C bus:
   (portable, host-tested). An I²S slave taking 32-bit words, as the ES8311 does: the device's
   frames don't change. MCLK 256 × rate, single speed, 8-48 kHz (96 kHz would need double speed
   and an MCLK of 24.6 MHz: not now). Each start resets it and sets it up in M5Unified's order;
-  stopping mutes it and leaves the outputs biased, as the ES8311 learned. The ADC side is off.
+  stopping mutes it and powers it down while MCLK still runs (below, 2026-11-29). The ADC side
+  is off.
 - **Found on the board (2026-11-24):** set up in Espressif's order (esp_codec_dev: CONTROL1 = 0x12,
   EnRef off, written after the power registers) the chip answered, read back every register and
   stayed silent; writing M5Unified's values while it ran changed nothing (the chip takes CONTROL1's
@@ -3147,6 +3148,21 @@ shared by two Everest chips on the system I²C bus:
   and all. So `start()` follows that order. The user: the tone plays from the speaker, no pop as
   it starts or stops. Not yet tried (no headphones to hand): switching to headphones and back, and
   whether the reset at each start clicks in them.
+- **Silent after a stop (found 2026-11-29, games' audio "stopped working"):** stopped by muting
+  alone, the outputs left biased, MCLK then stopping, the chip played silence from the next start
+  on: every register read back as written, the loopback (MIC3) and the mics heard nothing, and
+  neither the reset at each start nor a reboot (the chip keeps its power) brought it back. Two
+  causes, each fixed and measured on the loopback with `audio levels`:
+  - Powered down in M5Unified's order with MCLK still running (DACCONTROL3 muted, DACPOWER 0xc0,
+    CHIPPOWER 0xff: its Tab5 speaker callback's disable) and started again, it played. So
+    `stop()` does that, and `start()` does it first too, for a chip left playing by a restart.
+  - With that alone, starts alternated: one played, the next was silent, the registers the same
+    in both. Re-running the whole setup by hand while I²S ran (the reset included) silenced a
+    playing chip. Pulsing the state machines' resets (CHIPPOWER bits 4-7, then clear, as
+    esp_codec_dev's `es8388_start` does with 0xf0 then 0x00) after the setup fixed it: 14 starts
+    of 14 played (`levels` back to back, a tone beside them, short sounds), and Doom's music.
+  Not yet tried with headphones: whether powering the outputs down at each stop clicks in them
+  (why the first version only muted; DACCONTROL6's click-free power-down is on).
 - Controls (`audio ctl`, an interface once shipped): `dac-volume` (−96 to 0 dB, 0.5 dB; the
   device volume drives it), `dac-mute`, `dac-ramp` (`off|4|32|64|128` frames a 0.5 dB step; 32 by
   default: 60 dB in 80 ms, the ES8311's), `out-volume` (LOUT1/ROUT1, −45 to +4.5 dB, 1.5 dB).

@@ -244,6 +244,7 @@ class ProgramSurface final : public SwapChain {
                 Error  enterFullScreen();
                 Error  enterFullScreen(const VideoTiming &mode, bool own);
                 void   leaveFullScreen();
+                void            releaseLandscape();
                 void            freeFullScreen(Display *d); // _fs freed once the scanout lets go of it
                 void            convert(); // the newest present into the scan surface
                 bool            convertWithPpa(int8_t index, const Rect *changed, const Rect *on, size_t count);
@@ -312,6 +313,7 @@ class ProgramSurface final : public SwapChain {
                 Surface             *_fs = nullptr; // the scan's surface, while full screen (the task's)
                 Layout               _layout;
                 bool                 _fullScreen = false; // under _lock
+                bool                 _landscapeHeld = false; // a hold on the window manager's landscape (the task's)
                 bool                 _dirty = false;      // a present to convert (full screen; under _lock)
                 Damage               _pending;            // what to convert of it (under _lock)
 

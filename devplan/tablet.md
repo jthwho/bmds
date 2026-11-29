@@ -138,7 +138,12 @@ The questions as they were asked:
   with the picture off it lets the sensor go.
 - **A program's full screen is landscape:** `WindowManager::holdLandscape()` turns a portrait
   screen to the landscape turn (the setting's, else the board's) while it lasts, and turns asked
-  meanwhile wait until it ends.
+  meanwhile wait until it ends. It is a count, each program surface giving back the one it took:
+  with a single flag, a full screen leaving as another took the screen let go of the other's hold
+  and turned the screen portrait under it (2026-11-29). The turn is made on the window manager's task, the caller waiting
+  for it (at most 2 s): made on the caller's, a program surface's task (4 KB), laying every window
+  out again overflowed its stack and restarted the board as Doom went full screen with the Tab5
+  held portrait (2026-11-29).
 - **The ABI** (2026-11-25): `BMDS_SURFACE_MAX_SIDE` (2048: a surface's width and height each at most
   that, room for larger screens than these; the width was at most 1280, the height 720),
   `BMDS_EVENT_SCREEN` (9: the screen's size, its turn, the work area's size) to every open surface,

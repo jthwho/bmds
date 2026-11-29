@@ -130,6 +130,8 @@ Error Es8388::start(uint32_t mclkHz, uint32_t rateHz) {
         // and the power-up sequence only as it powers up: Espressif's order (CONTROL1 = 0x12,
         // EnRef off, written after the power registers) left it silent, and so did writing
         // M5Unified's values while it ran (devplan/audio.md §28, 2026-11-24).
+        // A chip left playing (a restart, a crash) goes down the same way first, MCLK running.
+        if (Error err = powerDown("power down"); err.isError()) return err;
         if (Error err = raw(R::Control1, 0x80, "reset"); err.isError()) return err;
         if (Error err = raw(R::Control1, 0x00, "reset"); err.isError()) return err;
         for (uint8_t &b : _written) b = 0;
@@ -161,18 +163,34 @@ Error Es8388::start(uint32_t mclkHz, uint32_t rateHz) {
         };
         for (const Write &w : setup)
                 if (Error err = put(w.reg, w.value, "start"); err.isError()) return err;
+        // The state machines reset and let go, set up (esp_codec_dev's es8388_start: CHIPPOWER 0xf0,
+        // then 0x00). Without it the DAC's came up silent on every other start, the registers the
+        // same either way: the reset in CONTROL1 doesn't reach it (devplan/audio.md §28).
+        if (Error err = raw(R::ChipPower, 0xfa, "state machines"); err.isError()) return err;
+        if (Error err = put(R::ChipPower, 0x0a, "state machines"); err.isError()) return err;
         for (size_t i = 0; i < ControlCount; ++i)
                 if (Error err = apply(i); err.isError()) return err;
         _running = true;
         return Error::Ok;
 }
 
+Error Es8388::powerDown(const char *what) {
+        // M5Unified's order (its Tab5 speaker callback): muted, the DACs and outputs down, then the
+        // chip, with MCLK still running. Left powered as MCLK stops (only muted, as this driver
+        // first did), the chip played silence from its next start on: the reset in start() didn't
+        // bring it back, a reboot neither, this sequence did (devplan/audio.md §28, 2026-11-29).
+        if (Error err = put(R::DacControl3, static_cast<uint8_t>(_shadow[R::DacControl3] | DacMuteBit), what);
+            err.isError())
+                return err;
+        if (Error err = put(R::DacPower, 0xc0, what); err.isError()) return err;
+        return put(R::ChipPower, 0xff, what);
+}
+
 Error Es8388::stop() {
         if (_device == nullptr) return Error::Ok;
         _running = false;
-        // Muted, the outputs kept biased (powering them down clicks in the headphones, as the
-        // ES8311's did): MCLK stopping after this leaves the chip idle and silent.
-        return put(R::DacControl3, static_cast<uint8_t>(_shadow[R::DacControl3] | DacMuteBit), "stop");
+        // The engine has faded the streams out and the amplifier is off, MCLK still runs.
+        return powerDown("stop");
 }
 
 Span<const AudioControl> Es8388::controls() const {

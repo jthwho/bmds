@@ -60,6 +60,8 @@ class Es8388 final : public AudioCodec {
                 Error put(uint8_t reg, uint8_t value, const char *what);
                 // Writes without reading back (the reset bit, registers the datasheet doesn't name).
                 Error raw(uint8_t reg, uint8_t value, const char *what);
+                // Mutes and powers the chip down while MCLK runs (stop(), and start() first).
+                Error powerDown(const char *what);
                 // Applies control @p index to the chip.
                 Error apply(size_t index);
 

@@ -628,6 +628,7 @@ void ProgramSurface::run() {
         }
         // Ending: the desktop back on the scan before the surface goes.
         if (_fs != nullptr) leaveFullScreen();
+        releaseLandscape();
         _taskDone.release();
         return;
 }
@@ -637,7 +638,10 @@ Error ProgramSurface::enterFullScreen() {
         if (d == nullptr || _wm == nullptr || _window == 0) return Error::InvalidState;
         // Landscape while it lasts (devplan/tablet.md, phase 3): a turned panel shows a program's
         // full screen as the desktop it was made for.
-        (void)_wm->holdLandscape(true);
+        if (!_landscapeHeld) {
+                const Error held = _wm->holdLandscape(true); // Timeout: held, the turn still to come
+                _landscapeHeld = held != Error::InvalidState && held != Error::Busy;
+        }
         // A mode of the monitor's the picture fills exactly, if allowed and there is one; else, and
         // if that fails, scaled on the desktop's.
         VideoTiming mode = d->timing();
@@ -659,7 +663,7 @@ Error ProgramSurface::enterFullScreen() {
                          unsigned(mode.vActive), err.desc());
                 err = enterFullScreen(d->timing(), false);
         }
-        if (err.isError()) (void)_wm->holdLandscape(false);
+        if (err.isError()) releaseLandscape();
         return err;
 }
 
@@ -805,6 +809,13 @@ void ProgramSurface::freeFullScreen(Display *d) {
         return;
 }
 
+// The hold enterFullScreen() took, given back once.
+void ProgramSurface::releaseLandscape() {
+        if (_landscapeHeld && _wm != nullptr) (void)_wm->holdLandscape(false);
+        _landscapeHeld = false;
+        return;
+}
+
 void ProgramSurface::leaveFullScreen() {
         bmdsInfo("ProgramSurface: leaving full screen");
         Display *d = display0();
@@ -818,7 +829,7 @@ void ProgramSurface::leaveFullScreen() {
                 (void)_fs->wait(DrawTimeoutMs);
                 freeFullScreen(d);
         }
-        if (_wm != nullptr) (void)_wm->holdLandscape(false); // the turn asked meanwhile
+        releaseLandscape(); // the turn asked meanwhile
         _underRect = Rect();
         _arrowAt.store(-1, std::memory_order_release);
         stopPpa();

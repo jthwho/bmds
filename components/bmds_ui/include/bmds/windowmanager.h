@@ -370,6 +370,8 @@ class WindowManager {
 
                 /** @brief How long drawing waits for the 2D-DMA or a swap. */
                 static constexpr unsigned int DrawTimeoutMs = 100;
+                /** @brief How long holdLandscape() waits for the turn. */
+                static constexpr unsigned int TurnWaitMs = 2000;
 
                 /** @brief Two presses on a title bar this close together are a double click. */
                 static constexpr uint32_t DoubleClickMs = 400;
@@ -932,10 +934,16 @@ class WindowManager {
                 Error setFullScreen(uint8_t id, bool on);
 
                 /**
-                 * @brief While @p hold, the screen is landscape (a program's full screen,
-                 *        devplan/tablet.md §2 phase 3: turned there now if it is portrait), and
-                 *        turns asked meanwhile wait; released, the turn last asked is applied.
-                 * @return `Ok`, `InvalidState` (not running), or the turn's error.
+                 * @brief Takes (@p hold) or gives back a hold on landscape: while any is held, the
+                 *        screen is landscape (programs' full screens, devplan/tablet.md §2 phase 3:
+                 *        turned there now if it is portrait) and turns asked meanwhile wait; the
+                 *        last given back, the turn last asked is applied. Each hold taken is given
+                 *        back once (a give-back with none held does nothing).
+                 *        The turn is made on the window manager's task (it lays every window out
+                 *        again, more stack than a caller may have); held, this waits for it.
+                 * @return `Ok`, `InvalidState` (not running), `Busy` (255 holds: not taken), or
+                 *         `Timeout` (held, but not turned within `TurnWaitMs`).
+                 * Thread-safe; not on the window manager's own task.
                  * @blocking
                  */
                 Error holdLandscape(bool hold);
@@ -1067,7 +1075,7 @@ class WindowManager {
                 void fontsChanged();
                 void rescaleLocked(); // the UI scale's frames (devplan/uiscale.md)
                 static void turnEntry(void *arg);     // the display's turn handler
-                void        applyTurn();              // its wanted turn, from run() (lock free)
+                void        applyTurn();              // landscape held, else its wanted turn; from run() (lock free)
                 Error       turnLocked(uint8_t turn); // a Surface::Turn
                 void        screenChangedLocked();    // a turn's new screen: the windows fitted
                 bool        textFocusLocked();        // the input method told; true: start one
@@ -1374,13 +1382,18 @@ class WindowManager {
                 Rect            placed(const Rect &rect) const;
                 void            count(const Painter &painter);
                 void            drawError(Error err, const char *what); // counted, and logged (the first few)
+                bool            isPortraitLocked() const;               // the surface turned and standing up
 
                 Mutex         _lock;
                 Display      *_display = nullptr;
                 bool _swallowPointer = false; // pointerEntry()'s: what woke the output, until its buttons are up
                 bool          _screenTold = false;     // a turn: each window's screenChanged called by run()
                 std::atomic<bool>   _turnAsked{false}; // the display's turn handler: run() applies it
-                bool                _turnHeld = false; // holdLandscape()
+                uint8_t               _turnHolds = 0;    // holdLandscape()'s holds taken, not given back
+                std::atomic<uint32_t> _turnAskedCount{0}; // holdLandscape()'s asks for a turn
+                std::atomic<uint32_t> _turnDoneCount{0};  // the last of them run() has applied
+                Semaphore             _turnDone{1, 0};    // released as run() applies a turn
+                Mutex                 _turnWaiter;        // one holdLandscape() waits at a time
                 uint8_t             _touchId = 0;      // the window a gesture's contacts go to (§6)
                 bool                _touchPassing = false; // a gesture no window takes: the pointer's
                 std::atomic<int8_t> _touchWanted{-1};  // applyPointer()'s touch mode for run() (-1: none)

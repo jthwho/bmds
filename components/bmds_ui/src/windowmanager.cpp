@@ -241,7 +241,7 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         for (uint32_t &word : _updates) word = 0;
         _display = &display;
         _surface = &surface;
-        _turnHeld = false;
+        _turnHolds = 0;
         _turnAsked.store(false, std::memory_order_release);
         display.setTurnHandler(turnEntry, this);
         _palette = palette;
@@ -405,7 +405,13 @@ void WindowManager::run() {
                 // free: its listeners lay everything out again, the window manager too.
                 if (const int8_t want = _touchWanted.exchange(-1, std::memory_order_acq_rel); want >= 0)
                         UiScale::setTouch(want != 0);
-                if (_turnAsked.exchange(false, std::memory_order_acq_rel)) applyTurn();
+                if (_turnAsked.exchange(false, std::memory_order_acq_rel)) {
+                        // The asks up to here are answered by this turn (holdLandscape() waits).
+                        const uint32_t asked = _turnAskedCount.load(std::memory_order_acquire);
+                        applyTurn();
+                        _turnDoneCount.store(asked, std::memory_order_release);
+                        _turnDone.release();
+                }
                 {
                         Mutex::Locker lock(_lock, WaitForever);
                         surface = _surface;
@@ -4255,26 +4261,54 @@ void WindowManager::turnEntry(void *arg) {
         return;
 }
 
-// The display's wanted turn (the setting, auto-rotate), unless a full screen holds it landscape.
+// On this manager's task: landscape while a full screen holds it, else the display's wanted turn
+// (the setting, auto-rotate) unless a full screen is up.
 void WindowManager::applyTurn() {
         Mutex::Locker lock(_lock, WaitForever);
-        if (_surface == nullptr || _display == nullptr || _turnHeld || _fullScreenId != 0) return;
+        if (_surface == nullptr || _display == nullptr) return;
+        if (_turnHolds != 0) {
+                if (isPortraitLocked()) (void)turnLocked(uint8_t(Display::landscapeTurn()));
+                return;
+        }
+        if (_fullScreenId != 0) return;
         (void)turnLocked(uint8_t(_display->wantedTurn()));
         return;
 }
 
+bool WindowManager::isPortraitLocked() const {
+        const Surface::Turn t = _display->turn();
+        return _surface->isTurned() && t != Surface::Turn::Cw90 && t != Surface::Turn::Ccw90;
+}
+
+// The turn itself is run()'s: laying every window out again took more than the caller's stack (a
+// program surface's task, 4 KB: overflowed as Doom went full screen held portrait, 2026-11-29).
 Error WindowManager::holdLandscape(bool hold) {
-        Mutex::Locker lock(_lock, WaitForever);
-        if (_surface == nullptr || _display == nullptr) return Error::InvalidState;
-        _turnHeld = hold;
+        {
+                Mutex::Locker lock(_lock, WaitForever);
+                if (_surface == nullptr || _display == nullptr) return Error::InvalidState;
+                if (hold) {
+                        if (_turnHolds == UINT8_MAX) return Error::Busy;
+                        ++_turnHolds;
+                        if (!isPortraitLocked()) return Error::Ok;
+                } else {
+                        if (_turnHolds == 0) return Error::Ok;
+                        if (--_turnHolds != 0) return Error::Ok; // another full screen still holds it
+                }
+        }
         if (!hold) {
                 _turnAsked.store(true, std::memory_order_release); // the wanted turn again
                 _wake.release();
                 return Error::Ok;
         }
-        const Surface::Turn t = _display->turn();
-        if (!_surface->isTurned() || t == Surface::Turn::Cw90 || t == Surface::Turn::Ccw90) return Error::Ok;
-        return turnLocked(uint8_t(Display::landscapeTurn()));
+        // Counted after the hold is: a turn run() starts from here on is landscape.
+        Mutex::Locker  waiter(_turnWaiter, WaitForever);
+        const uint32_t mine = _turnAskedCount.fetch_add(1, std::memory_order_acq_rel) + 1;
+        _turnAsked.store(true, std::memory_order_release);
+        _wake.release();
+        const Deadline deadline(TurnWaitMs);
+        while (static_cast<int32_t>(_turnDoneCount.load(std::memory_order_acquire) - mine) < 0)
+                if (_turnDone.acquire(deadline).isError()) return Error::Timeout;
+        return Error::Ok;
 }
 
 Error WindowManager::turnLocked(uint8_t turnValue) {
