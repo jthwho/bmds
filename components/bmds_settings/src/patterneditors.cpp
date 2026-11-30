@@ -278,7 +278,7 @@ uint16_t PatternChooser::heightForWidth(uint16_t width) const {
 
 void PatternChooser::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         (void)painter.fill(g, p.color(Role::Face));
         if (_entries.isEmpty()) {
                 (void)painter.text((g.x + 3) & ~3, g.y + UiScale::px(4), "No patterns in the folders below", font(),
@@ -330,7 +330,7 @@ void PatternChooser::choose(size_t index) {
 void PatternChooser::mousePressed(const WindowManager::MouseEvent &event) {
         if (event.button != PointerEvent::Left) return;
         // Which one, before anything may move it.
-        const Rect &g = geometry();
+        const Rect  &g = rect();
         const bool   inside = event.x >= g.x && event.y >= g.y;
         const size_t col = inside ? size_t(event.x - g.x) / CellWidth : 0;
         const size_t index = inside ? size_t(event.y - g.y) / CellHeight * columns(g.width) + col : SIZE_MAX;
@@ -342,7 +342,7 @@ void PatternChooser::mousePressed(const WindowManager::MouseEvent &event) {
 bool PatternChooser::keyPressed(const KeyEvent &event) {
         if (event.action == KeyEvent::Action::Release || event.hasCtrl() || event.hasAlt() || _entries.isEmpty())
                 return false;
-        const int cols = columns(geometry().width), last = int(_entries.size()) - 1;
+        const int cols = columns(rect().width), last = int(_entries.size()) - 1;
         int       to = _focus;
         switch (event.usage) {
                 case HidKey::Left: to = _focus - 1; break;

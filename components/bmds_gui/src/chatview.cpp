@@ -163,7 +163,7 @@ void ChatView::styleChanged() {
 // the vertical bar, whose room is always kept (its coming and going would wrap everything again).
 uint32_t ChatView::wrapWidth() const {
         if (!_wrap) return Unwrapped;
-        const Rect r = geometry();
+        const Rect r = rect();
         const int  left = int((r.x + Margin + Column - 1) & ~(Column - 1));
         const int  right = int(r.right()) - ScrollBar::Breadth - Margin;
         return right - left > int(Column) ? uint32_t(right - left) : Unwrapped; // not laid out yet

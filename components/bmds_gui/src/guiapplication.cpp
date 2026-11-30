@@ -403,7 +403,17 @@ void GuiApplication::queue(const Event &event) {
                         Event &last = _events[(_head + _count - 1) % QueueSize];
                         if (last.type == Event::Type::Mouse && last.slot == event.slot &&
                             last.mouse.type == WindowManager::MouseEvent::Type::Motion) {
+                                // The latest place, and the motion of both (a finger's scroll and
+                                // a captured mouse go by it: a busy loop mustn't lose any).
+                                const auto sum = [](int16_t a, int16_t b) {
+                                        const int32_t v = int32_t(a) + b;
+                                        return int16_t(v < INT16_MIN ? INT16_MIN : v > INT16_MAX ? INT16_MAX : v);
+                                };
+                                const int16_t dx = sum(last.mouse.dx, event.mouse.dx);
+                                const int16_t dy = sum(last.mouse.dy, event.mouse.dy);
                                 last = event;
+                                last.mouse.dx = dx;
+                                last.mouse.dy = dy;
                                 return; // the loop is awake already
                         }
                 }

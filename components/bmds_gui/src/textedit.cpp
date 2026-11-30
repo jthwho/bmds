@@ -206,11 +206,11 @@ void TextEdit::updateLine(uint32_t line) {
         GuiWindow *w = window();
         if (w == nullptr) return;
         const Rect v = viewport();
-        const int  y = windowY(line * uint32_t(scaledLineHeight()));
+        const int  y = viewY(line * uint32_t(scaledLineHeight()));
         if (y + scaledLineHeight() <= v.y || y >= v.bottom()) return;
         const int top = y < v.y ? v.y : y;
         const int bottom = y + scaledLineHeight() > v.bottom() ? v.bottom() : y + scaledLineHeight();
-        w->invalidate(Rect{v.x, uint16_t(top), v.width, uint16_t(bottom - top)});
+        update(Rect{v.x, uint16_t(top), v.width, uint16_t(bottom - top)});
         return;
 }
 
@@ -235,7 +235,7 @@ uint16_t TextEdit::lineHeight() {
 void TextEdit::updateGutter() {
         GuiWindow *w = window();
         const Rect v = viewport();
-        if (w != nullptr && gutterWidth() != 0) w->invalidate(Rect{v.x, v.y, gutterWidth(), v.height});
+        if (w != nullptr && gutterWidth() != 0) update(Rect{v.x, v.y, gutterWidth(), v.height});
         return;
 }
 
@@ -288,7 +288,7 @@ void TextEdit::revealCursor() {
 Rect TextEdit::cursorRect() const {
         const TextPosition p = _cursor.position();
         const int          x = columnX(_document->columnOf(p.line, p.byte, tabWidth()));
-        const int          y = windowY(p.line * uint32_t(scaledLineHeight()));
+        const int          y = viewY(p.line * uint32_t(scaledLineHeight()));
         return Rect{uint16_t(x < 0 ? 0 : x), uint16_t(y < 0 ? 0 : y), scaledCellWidth(), scaledLineHeight()};
 }
 
@@ -927,7 +927,7 @@ void TextEdit::paintContent(Painter &painter, const Rect &viewport) {
         const uint32_t first = scrollY() / scaledLineHeight();
         const uint32_t last = (scrollY() + viewport.height + scaledLineHeight() - 1) / scaledLineHeight();
         for (uint32_t line = first; line <= last; ++line) {
-                const int y = windowY(line * uint32_t(scaledLineHeight()));
+                const int y = viewY(line * uint32_t(scaledLineHeight()));
                 if (y >= int(viewport.bottom())) break;
                 if (line >= _document->lineCount()) {
                         // Below the text: the background.
@@ -941,12 +941,12 @@ void TextEdit::paintContent(Painter &painter, const Rect &viewport) {
         // The gutter over what scrolled under it.
         if (gutterWidth() != 0) {
                 for (uint32_t line = first; line <= last && line < _document->lineCount(); ++line) {
-                        const int y = windowY(line * uint32_t(scaledLineHeight()));
+                        const int y = viewY(line * uint32_t(scaledLineHeight()));
                         if (y >= int(viewport.bottom())) break;
                         paintGutter(painter, line, Rect{viewport.x, uint16_t(y), gutterWidth(), scaledLineHeight()});
                 }
                 const uint32_t below = _document->lineCount() * uint32_t(scaledLineHeight());
-                const int      y = windowY(below);
+                const int      y = viewY(below);
                 if (y < int(viewport.bottom()))
                         paintGutter(painter, UINT32_MAX,
                                     Rect{viewport.x, uint16_t(y < int(viewport.y) ? viewport.y : y), gutterWidth(),

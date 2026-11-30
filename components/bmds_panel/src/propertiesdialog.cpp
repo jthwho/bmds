@@ -54,7 +54,7 @@ namespace {
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
-                                const Rect          &r = geometry();
+                                const Rect          &r = rect();
                                 (void)painter.fill(r, p.color(WindowPalette::Role::Face));
                                 const uint16_t y = uint16_t(r.y + r.height / 2 - 1);
                                 (void)painter.fill(Rect{r.x, y, r.width, uint16_t(UiScale::textWhole())},
@@ -73,7 +73,7 @@ namespace {
                         GuiSize sizeHint() const override { return GuiSize{IconSide, IconSide}; }
 
                         void paint(Painter &painter) override {
-                                const Rect    &r = geometry();
+                                const Rect    &r = rect();
                                 const uint32_t face = painter.palette().color(WindowPalette::Role::Face);
                                 (void)painter.fill(r, face);
                                 if (_icon.isValid()) (void)painter.image(r.x, r.y, _icon, face);

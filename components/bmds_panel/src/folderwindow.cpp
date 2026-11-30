@@ -701,9 +701,8 @@ bool FolderWindow::viewDropped(void *arg, ItemView &view, int row, GuiDropEvent 
         auto  *self = static_cast<FolderWindow *>(arg);
         String target(MemSpace::Psram);
         if (!self->dropTarget(view, row, event, target)) return false;
-        const Rect s = self->screenRect();
-        return self->_host.folderActions().drop(target.view(), event, uint16_t(s.x + event.x()),
-                                                uint16_t(s.y + event.y()));
+        const Point at = view.mapToGlobal(Point{event.x(), event.y()}); // the view's point
+        return self->_host.folderActions().drop(target.view(), event, uint16_t(at.x), uint16_t(at.y));
 }
 
 // The tree: a folder row takes the drop; between rows, nothing.
@@ -719,9 +718,8 @@ bool FolderWindow::treeDropped(void *arg, ItemView &view, int row, GuiDropEvent 
         auto  *self = static_cast<FolderWindow *>(arg);
         String target(MemSpace::Psram);
         if (row < 0 || static_cast<TreeView &>(view).rows().pathOf(size_t(row), target).isError()) return false;
-        const Rect s = self->screenRect();
-        return self->_host.folderActions().drop(target.view(), event, uint16_t(s.x + event.x()),
-                                                uint16_t(s.y + event.y()));
+        const Point at = view.mapToGlobal(Point{event.x(), event.y()}); // the view's point
+        return self->_host.folderActions().drop(target.view(), event, uint16_t(at.x), uint16_t(at.y));
 }
 
 bool FolderWindow::folderSelected() const {

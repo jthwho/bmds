@@ -13,6 +13,7 @@
 #include <bmds/error.h>
 #include <bmds/io.h>
 #include <bmds/semaphore.h>
+#include <bmds/stats.h>
 #include <bmds/task.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -49,7 +50,7 @@ class PanelTouch {
                 /** @brief Boot stage: starts the board's touch screen driver, if it has one. */
                 static Error init();
 
-                PanelTouch() = default;
+                PanelTouch();
                 PanelTouch(const PanelTouch &) = delete;
                 PanelTouch &operator=(const PanelTouch &) = delete;
 
@@ -88,6 +89,7 @@ class PanelTouch {
 
                 static void entry(void *arg);
                 static void lineIsr(void *arg);
+                static void readStats(void *arg, Span<int64_t> values);
 
                 void  run();
                 Error attach();
@@ -115,6 +117,10 @@ class PanelTouch {
                 uint32_t   _order = 0;
                 uint8_t    _nextId = 0;
                 uint8_t    _down = 0; // contacts down
+                uint32_t     _reports = 0; // reads with fingers in them (touch0.reports)
+                uint64_t     _readUs = 0;  // reading every report, the empty ones too (touch0.read_us)
+                uint32_t     _reads = 0;
+                Stats::Group _stats;
 };
 
 BMDS_NAMESPACE_END

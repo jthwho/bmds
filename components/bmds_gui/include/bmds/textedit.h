@@ -105,7 +105,7 @@ class TextEdit : public ScrollArea {
                 Error selectedText(String &out) const;
                 /** @brief Scrolls as little as shows the cursor. */
                 void revealCursor();
-                /** @brief Returns the cursor's character cell (window coordinates): where a popup opens. */
+                /** @brief Returns the cursor's character cell (its own coordinates): where a popup opens. */
                 Rect cursorRect() const;
 
                 // ---- Settings
@@ -200,7 +200,7 @@ class TextEdit : public ScrollArea {
                 }
                 /** @brief Returns the gutter's width (0: none). */
                 virtual uint16_t gutterWidth() const { return 0; }
-                /** @brief Draws the gutter's part for line @p line in @p row (window coordinates). */
+                /** @brief Draws the gutter's part for line @p line in @p row (its own coordinates). */
                 virtual void paintGutter(Painter &painter, uint32_t line, const Rect &row) {
                         (void)painter;
                         (void)line;
@@ -225,7 +225,7 @@ class TextEdit : public ScrollArea {
                 void updateGutter();
                 /** @brief The gutter's width or the text's changed: the content measured again, all redrawn. */
                 void relayoutContent();
-                /** @brief Draws over line @p line once its text is drawn at @p y (window coordinates) in @p area. */
+                /** @brief Draws over line @p line once its text is drawn at @p y (its own coordinates) in @p area. */
                 virtual void paintOver(Painter &painter, uint32_t line, int y, const Rect &area) {
                         (void)painter;
                         (void)line;
@@ -262,7 +262,7 @@ class TextEdit : public ScrollArea {
                 static Error providePrimary(void *arg, StringView type, String &out);
                 static void  edgeTick(void *arg);
 
-                Rect         textArea() const; // the viewport less the gutter (window coordinates)
+                Rect         textArea() const; // the viewport less the gutter (its own coordinates)
                 int          textLeft() const; // the window x of column 0
                 TextPosition positionAt(int x, int y) const;
                 void         measureAll(); // the widest line

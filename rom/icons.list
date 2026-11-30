@@ -206,3 +206,6 @@ folder-remote                   glyphs      cloud
 audio-midi                      glyphs      music
 # --- Settings: the Software page (devplan/thirdparty.md §5)
 system-software-install         flat-color  package
+# --- The launcher's categories (devplan/tablet-shell.md step 1)
+applications-education          flat-color  graduation_cap
+applications-science            flat-color  biotech

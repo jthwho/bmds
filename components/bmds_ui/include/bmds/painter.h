@@ -99,6 +99,22 @@ class Painter {
                 Painter(const Painter &) = delete;
                 Painter &operator=(const Painter &) = delete;
 
+                /**
+                 * @brief Moves its origin by (@p dx, @p dy): what is drawn after at (0, 0) lands where
+                 *        (@p dx, @p dy) was (a widget drawn in its own coordinates,
+                 *        `devplan/widget-coordinates.md`). Its clip and damage stay where they are on
+                 *        the surface. The origin may go left of or above the surface; what is drawn
+                 *        there is cut off. A clipped painter's limit stays where it was put.
+                 */
+                void translate(int32_t dx, int32_t dy) {
+                        _originX += dx;
+                        _originY += dy;
+                        return;
+                }
+
+                /** @brief Returns its origin on the surface (`translate()` moves it). */
+                Point origin() const { return Point{_originX, _originY}; }
+
                 /** @brief Returns the storage a clipped painter of this one needs at most, in rectangles. */
                 size_t clippedStorage() const { return _clip.size() + _damage.size(); }
 
@@ -306,6 +322,18 @@ class Painter {
                 /** @brief Returns true if `defer()` was called. */
                 bool isDeferred() const { return _deferred; }
 
+                /**
+                 * @brief Marks it a window's update (the window manager's): its clip all of the
+                 *        window that shows, not only the damage, so `scroll()` can move any of it.
+                 */
+                void setUpdate(bool update) {
+                        _update = update;
+                        return;
+                }
+
+                /** @brief Returns true if its clip is all of the window that shows (`setUpdate()`). */
+                bool isUpdate() const { return _update; }
+
         private:
                 static constexpr size_t BatchRects = 32;
 
@@ -313,6 +341,9 @@ class Painter {
                         if (_error.isOk()) _error = err;
                         return;
                 }
+                // Fills @p rects (surface coordinates): cut to a clipped painter's limit and given to
+                // its outer painter, or cut to the clip and batched.
+                void  fillSurface(Span<const Rect> rects, uint32_t rgb);
                 Error copyPixels(int x, int y, const uint8_t *data, size_t stride, uint16_t width, uint16_t height,
                                  bool rgb565);
                 // Writes @p edge (surface coordinates, any x and width) of the picture at (@p sx,
@@ -321,6 +352,13 @@ class Painter {
                                  bool rgb565);
                 static Rect                    bounds(Span<const Rect> rects);
                 Rect                           local(const Rect &r) const;
+                // @p rect (the painter's coordinates) on the surface: its part at or past 0, 0
+                // (empty if none).
+                Rect surfaceRect(const Rect &rect) const {
+                        return SignedRect(int32_t(rect.x) + _originX, int32_t(rect.y) + _originY, rect.width,
+                                          rect.height)
+                                .clipped();
+                }
                 void                           flush(uint32_t rgb);
                 template <typename Draw>
                 Error run(int x, int y, uint16_t maxWidth, uint16_t height, Draw draw, bool rgb565 = false,
@@ -331,15 +369,16 @@ class Painter {
                 Span<const Rect> _damage;
                 Tools           &_tools;
                 unsigned int     _timeoutMs;
-                uint16_t         _originX;
-                uint16_t         _originY;
+                int32_t          _originX; // signed: a widget may start left of or above the surface
+                int32_t          _originY;
                 Rect             _batch[BatchRects];
                 size_t           _batched = 0;
                 uint32_t         _calls = 0;
                 bool             _deferred = false;
+                bool             _update = false; // the clip all of the window that shows
                 Error            _error;
                 Painter         *_outer = nullptr; // a clipped painter's
-                Rect             _limit;           // a clipped painter's limit, exact (fills)
+                Rect             _limit;           // a clipped painter's limit, exact (fills), on the surface
 };
 
 BMDS_NAMESPACE_END

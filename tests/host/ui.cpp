@@ -105,6 +105,26 @@ TEST_CASE("Rect: intersection, union, containment, alignment") {
         CHECK(Rect{5, 0, 1, 1}.alignedX(8) == Rect{0, 0, 8, 1});
 }
 
+TEST_CASE("SignedRect and Point: a corner left of or above the origin, cut back to a Rect") {
+        using bmds::Point;
+        using bmds::SignedRect;
+        CHECK(Point{3, -4} + Point{-5, 6} == Point{-2, 2});
+        CHECK(Point{3, -4} - Point{-5, 6} == Point{8, -10});
+        const SignedRect r(-10, -5, 30, 20); // 20 by 15 of it right of and below 0, 0
+        CHECK(r.right() == 20);
+        CHECK(r.bottom() == 15);
+        CHECK(r.contains(-10, -5));
+        CHECK(!r.contains(20, 0)); // the right edge is past it
+        CHECK(r.clipped() == Rect{0, 0, 20, 15});
+        CHECK(r.translated(Point{12, 6}) == SignedRect(2, 1, 30, 20));
+        CHECK(r.translated(Point{12, 6}).clipped() == Rect{2, 1, 30, 20});
+        CHECK(SignedRect(-40, 0, 30, 5).clipped().isEmpty()); // all of it left of 0
+        CHECK(r.intersected(SignedRect(Rect{5, 5, 100, 100})) == SignedRect(5, 5, 15, 10));
+        CHECK(!r.intersects(SignedRect(20, 0, 5, 5))); // touching is not sharing
+        CHECK(SignedRect(Rect{7, 8, 9, 10}) == SignedRect(7, 8, 9, 10));
+        CHECK(SignedRect(65530, 0, 20, 1).clipped() == Rect{65530, 0, 5, 1}); // Rect's range
+}
+
 TEST_CASE("subtract: the pieces cover exactly a minus b") {
         Random rnd{7};
         for (int t = 0; t < 2000; ++t) {

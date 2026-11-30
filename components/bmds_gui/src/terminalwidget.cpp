@@ -318,7 +318,7 @@ void TerminalWidget::show(StringView text) {
 // ---- Size
 
 void TerminalWidget::fit() {
-        const Rect     g = geometry();
+        const Rect     g = rect();
         const uint16_t edge = uint16_t(UiScale::pxColumn(4));
         const uint16_t usable = g.width > edge ? uint16_t(g.width - edge) : 0;
         uint16_t       columns = uint16_t(usable / cellWidthNow());
@@ -350,7 +350,7 @@ void TerminalWidget::resized() {
 // ---- Drawing
 
 void TerminalWidget::paint(Painter &painter) {
-        const Rect     g = geometry();
+        const Rect     g = rect();
         const uint16_t x = uint16_t((g.x + 3) & ~3u); // cells start on a 4-pixel column
         (void)painter.fill(g, _colors.background);
         if (_cells == nullptr) return;
@@ -473,7 +473,7 @@ void TerminalWidget::pasted(void *arg, Error err, StringView type, StringView da
 // ---- Selection
 
 TerminalSelection::Point TerminalWidget::pointAt(int x, int y, bool cell) {
-        const Rect g = geometry();
+        const Rect g = rect();
         const int  rows = _screen.rows(), columns = _screen.columns();
         int        r = y < int(g.y) ? 0 : (y - int(g.y)) / cellHeightNow();
         if (r >= rows) r = rows - 1;

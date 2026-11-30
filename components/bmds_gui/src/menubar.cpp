@@ -46,7 +46,7 @@ class MenuTitle final : public Widget {
 
                 void paint(Painter &painter) override {
                         const WindowPalette &p = painter.palette();
-                        const Rect          &r = geometry();
+                        const Rect          &r = rect();
                         const bool           open = _bar.openIndex() == int(_index);
                         const uint32_t       face = p.color(Role::Face);
                         (void)painter.fill(r, face);
@@ -149,7 +149,7 @@ void MenuBar::resized() {
         uint16_t widths[MaxMenus];
         Rect     places[MaxMenus];
         for (size_t i = 0; i < _count; ++i) widths[i] = _titles[i]->textWidth();
-        const Rect &r = geometry();
+        const Rect &r = rect();
         MenuBarLayout::place(Span<const uint16_t>(widths, _count), r.x, r.y, r.height, Span<Rect>(places, _count));
         for (size_t i = 0; i < _count; ++i) {
                 // Past the bar's right edge: not shown.
@@ -162,7 +162,7 @@ void MenuBar::resized() {
 }
 
 void MenuBar::paint(Painter &painter) {
-        (void)painter.fill(geometry(), painter.palette().color(Role::Face));
+        (void)painter.fill(rect(), painter.palette().color(Role::Face));
         return;
 }
 
@@ -182,7 +182,7 @@ bool MenuBar::open(size_t index, bool keyboard) {
         _menus[index]->setMoved(moved, this);
         if (_aboutToShow != nullptr) _aboutToShow(_aboutToShowArg, *this, index, *_menus[index]);
         const Rect  t = _titles[index]->geometry();
-        const Rect  s = w->screenRect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         const Error err = _menus[index]->popup(Rect{uint16_t(s.x + t.x), uint16_t(s.y + t.y), t.width, t.height});
         if (err.isError()) {
                 _open = -1;

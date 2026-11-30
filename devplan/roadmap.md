@@ -775,6 +775,9 @@ Plan: [`input.md`](input.md).
 
 - [x] UI scale (`uiscale.md`, planned 2026-11-23, done 2026-11-24, Tab5 step 8b): one scale from the display's
   density for everything the system draws; sharp at any scale, programs' numbers kept.
+- [ ] Tablet shell (`tablet-shell.md`, planned 2026-11-29): a tablet layout (`wm/tablet-mode`: auto, on,
+  off): frameless windows filling the screen, a thin status bar that pulls down into a shade, Home's
+  grid of applications, an overview of icons and titles; smooth scrolling and layouts that fit.
 
 ## Phase 8 — Self-Hosting
 

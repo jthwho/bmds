@@ -616,9 +616,9 @@ bool PlayerWindow::keyUnused(const KeyEvent &event) {
 
 void PlayerWindow::resized() {
         GuiWindow::resized();
-        if (geometry().width != 0 && geometry().height != 0) {
-                _keptWidth = geometry().width;
-                _keptHeight = geometry().height;
+        if (rect().width != 0 && rect().height != 0) {
+                _keptWidth = rect().width;
+                _keptHeight = rect().height;
         }
         return;
 }

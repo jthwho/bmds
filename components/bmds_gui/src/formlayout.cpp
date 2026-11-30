@@ -78,7 +78,7 @@ uint16_t TextBlock::heightForWidth(uint16_t width) const {
 }
 
 void TextBlock::paint(Painter &painter) {
-        const Rect    &r = geometry();
+        const Rect    &r = rect();
         const uint32_t bg = painter.palette().color(Role::Face);
         const uint32_t fg = painter.palette().color(isEnabled() ? _role : Role::DisabledText);
         (void)painter.fill(r, bg);
@@ -113,7 +113,7 @@ GuiSize FormSection::sizeHint() const {
 
 void FormSection::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &r = geometry();
+        const Rect          &r = rect();
         const uint32_t       bg = p.color(Role::Face);
         (void)painter.fill(r, bg);
         const uint16_t x = columnUp(r.x);
@@ -199,7 +199,7 @@ uint16_t FormRow::heightForWidth(uint16_t width) const {
 }
 
 void FormRow::layout() {
-        const Rect    &r = geometry();
+        const Rect    &r = rect();
         const uint16_t fx = fieldX(r.width);
         const uint16_t fh = fieldHeight();
         const uint16_t fw = static_cast<uint16_t>(r.width - fx);
@@ -221,7 +221,7 @@ void FormRow::resized() {
 }
 
 void FormRow::paint(Painter &painter) {
-        fillOutsideChildren(painter, geometry(), painter.palette().color(Role::Face));
+        fillOutsideChildren(painter, rect(), painter.palette().color(Role::Face));
         return;
 }
 

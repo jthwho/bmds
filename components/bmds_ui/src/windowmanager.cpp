@@ -2204,6 +2204,7 @@ void WindowManager::drawLayer(size_t z, Span<const Rect> pieces) {
         }
         if (clip.isEmpty()) return;
         Painter painter(*_surface, clip, Span<const Rect>(damage, nd), client.x, client.y, _tools, DrawTimeoutMs);
+        painter.setUpdate(update && clip.data() != damage);
         if (w.redraw != nullptr) {
                 ++_stats.redraws;
                 w.redraw(w.arg, painter);

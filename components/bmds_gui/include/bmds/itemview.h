@@ -193,7 +193,7 @@ class ItemView : public ScrollArea {
                         return;
                 }
 
-                /** @brief Returns where the press that started this view's last drag was (window coordinates). */
+                /** @brief Returns where the press that started this view's last drag was (its own coordinates). */
                 void dragOrigin(int &x, int &y) const {
                         x = _pressX;
                         y = _pressY;
@@ -248,7 +248,7 @@ class ItemView : public ScrollArea {
                 virtual void relayout() = 0;
 
                 /**
-                 * @brief Draws row @p row into a drag's image (window coordinates): its small
+                 * @brief Draws row @p row into a drag's image (its own coordinates): its small
                  *        icon and its name on the highlight, by default.
                  */
                 virtual void drawDragRow(DragPicture &picture, size_t row, const WindowPalette &palette) const;
@@ -256,7 +256,7 @@ class ItemView : public ScrollArea {
                 /** @brief A drag was held over row @p row `DropHoldMs` (a tree opens a folder). */
                 virtual void dropHeld(size_t row) { (void)row; }
 
-                /** @brief Returns row @p row's rectangle in window coordinates (not cut to the viewport). */
+                /** @brief Returns row @p row's rectangle in its own coordinates (not cut to the viewport). */
                 DragImage::Box rowBox(size_t row) const;
 
                 /**
@@ -278,7 +278,7 @@ class ItemView : public ScrollArea {
                 void resetSelecting(int row, bool tell);
 
                 /**
-                 * @brief Draws a row's label background (window coordinates, an 18-pixel row from
+                 * @brief Draws a row's label background (its own coordinates, an 18-pixel row from
                  *        @p y, the label @p x to @p x + @p width): the highlight while selected
                  *        and focused, the face while selected only (an inactive selection).
                  * @return The colour the text goes on.
@@ -312,7 +312,7 @@ class ItemView : public ScrollArea {
                 void        changed(); // the selection or current row: told, redrawn
                 void        moveTo(size_t row, bool shift, bool ctrl);
                 void        selectRangeTo(size_t row, bool add);
-                void        menuAt(int row, int x, int y); // window coordinates
+                void        menuAt(int row, int x, int y); // its own coordinates
                 void        band(int x, int y);            // the rubber band to window point (x, y)
                 void        showBand(bool shown);          // the window manager's band at _band, or none
                 void        stopBandScroll();
@@ -345,7 +345,7 @@ class ItemView : public ScrollArea {
                 int           _pressRow = -1; // its row (a double click is on the same one)
                 uint8_t        _activation = 0; // the modifiers of the activation being told
                 int           _pressed = -1;  // the row a left press is on, until its release
-                int           _pressX = 0;    // where (window coordinates)
+                int            _pressX = 0;    // where (its own coordinates)
                 int           _pressY = 0;
                 bool          _dragging = false;
                 bool          _onlyOnRelease = false; // a press on a selected row: select only it if not dragged
@@ -355,7 +355,7 @@ class ItemView : public ScrollArea {
                 uint32_t      _bandX = 0;        // its first corner (content coordinates)
                 uint32_t      _bandY = 0;
                 ContentRect   _band;
-                int            _bandPointerX = 0; // where the pointer is (window coordinates)
+                int            _bandPointerX = 0; // where the pointer is (its own coordinates)
                 int            _bandPointerY = 0;
                 int            _bandTimer = -1; // scrolling while the pointer is past the edge
                 int           _renameTimer = -1;
@@ -368,7 +368,7 @@ class ItemView : public ScrollArea {
                 Dropped        _dropped = nullptr;
                 void          *_dropArg = nullptr;
                 int            _dropRow = -1; // framed
-                int            _dropX = 0;    // a drag's place over the view (window coordinates)
+                int            _dropX = 0;    // a drag's place over the view (its own coordinates)
                 int            _dropY = 0;
                 int            _dropScrollTimer = -1;
                 int            _dropHoldTimer = -1;

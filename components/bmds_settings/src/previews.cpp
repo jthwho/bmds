@@ -241,7 +241,7 @@ uint16_t PalettePreview::heightForWidth(uint16_t) const {
 // title in the title font, its ink in the bar's middle), in the colors set now.
 void PalettePreview::window(Painter &p, const Rect &r, bool active, const char *title) {
         using Part = Frame::Part;
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const Frame    f(r, Frame::Standard);
         const uint32_t frame = _c[active ? P::ActiveFrame : P::InactiveFrame];
         Rect           edges[4];
@@ -320,7 +320,7 @@ void PalettePreview::window(Painter &p, const Rect &r, bool active, const char *
 }
 
 void PalettePreview::paint(Painter &p) {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         desktop(p, g);
         const Font     ui = font();
         const uint16_t line = uint16_t(ui.metrics().lineHeight);
@@ -375,7 +375,7 @@ uint16_t TerminalPreview::heightForWidth(uint16_t) const {
 }
 
 void TerminalPreview::paint(Painter &p) {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint32_t bg = _c[1], fg = _c[0];
         const auto     ansi = [this](int i) {
                 return _c[3 + i];

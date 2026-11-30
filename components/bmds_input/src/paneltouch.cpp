@@ -50,7 +50,40 @@ namespace {
                 return static_cast<uint32_t>(System::uptimeUs() / 1000);
         }
 
+        // Its counters (devplan/sysmon.md §6), `touch0.*`: how often a finger is reported, and the
+        // bus's share of it (devplan/tablet-shell.md step 2).
+        using Stat::Kind;
+        using Stat::Unit;
+        enum : size_t {
+                StatReads,
+                StatReports,
+                StatReadUs,
+                StatCount
+        };
+        constexpr Stat::Desc TouchStats[] = {
+                {"reads",
+                 Unit::Count,
+                 Kind::Total,
+                 0,
+                 {},
+                 "",
+                 "Reports read (the line's edges, and checks while held)"},
+                {"reports", Unit::Count, Kind::Total, 0, {}, "", "Reports read with a finger in them"},
+                {"read_us", Unit::Micros, Kind::Total, 0, {}, "", "Time reading them over I2C"},
+        };
+        static_assert(sizeof(TouchStats) / sizeof(TouchStats[0]) == StatCount);
+
 } // namespace
+
+PanelTouch::PanelTouch() : _stats(TouchStats, StatCount, readStats, this) {}
+
+void PanelTouch::readStats(void *arg, Span<int64_t> v) {
+        const auto &t = *static_cast<const PanelTouch *>(arg);
+        v[StatReads] = t._reads;
+        v[StatReports] = t._reports;
+        v[StatReadUs] = int64_t(t._readUs);
+        return;
+}
 
 Error PanelTouch::init() {
         const BoardTouch &b = board().touch;
@@ -66,6 +99,8 @@ Error PanelTouch::init() {
                 return cerr;
         }
         t._claim = std::move(claim);
+        t._stats.setName("touch", 0);
+        (void)Stats::add(t._stats); // without them, it still works
         // Pulsed as each report is ready: its leading edge wakes the task (the board's pull-up).
         const auto    pin = static_cast<gpio_num_t>(b.interrupt.gpio);
         gpio_config_t io = {};
@@ -117,7 +152,12 @@ void PanelTouch::run() {
                 while (_wake.tryAcquire().isOk()) {} // one read sees them all
                 Point  points[MaxContacts];
                 size_t count = 0;
-                if (read(points, count).isError()) continue; // the next edge, or check, reads again
+                const uint64_t start = System::uptimeUs();
+                const Error    rerr = read(points, count);
+                _readUs += System::uptimeUs() - start;
+                ++_reads;
+                if (rerr.isError()) continue; // the next edge, or check, reads again
+                if (count != 0) ++_reports;
                 // The contacts that went down or moved, then the pointer's gesture, then those that
                 // lifted: a window taking touch knows of a gesture before its pointer events and
                 // until after them (devplan/tablet.md §6).

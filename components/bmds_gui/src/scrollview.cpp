@@ -5,10 +5,9 @@
  * SPDX-License-Identifier: MIT
  * See LICENSE file in the project root folder for license information.
  *
- * A column of widgets scrolled by whole rows (devplan/gui.md §4u).
+ * A column of widgets scrolled by pixels (devplan/gui.md §4u, devplan/widget-coordinates.md).
  */
 
-#include <bmds/formmodels.h>
 #include <bmds/scrollview.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -59,43 +58,40 @@ void ScrollView::relayout() {
                 const Rect     v = viewport();
                 const uint32_t side = uint32_t(_margins[0]) + _margins[2];
                 measure(static_cast<uint16_t>(v.width > side ? v.width - side : 0));
-                _last = RowScroll::lastTop(Span<const uint32_t>(_stops, _count), _total, v.height);
-                const uint32_t most = _count > 0 ? stop(_last) + v.height : 0;
-                setContentSize(1, _total > most ? _total : most);
+                setContentSize(1, _total);
                 if (viewport().width == v.width) break;
         }
-        if (_top > _last) _top = _last;
         place();
-        scrollTo(scrollX(), _count > 0 ? stop(_top) : 0);
         update();
         return;
 }
 
+// Each row at its top in the content, as wide as the viewport less the margins: placed once, as
+// the layout changes; a scroll moves the content (childOffset()), not the rows.
 void ScrollView::place() {
         Widget        *list[MaxRows];
         const size_t   n = rows(list);
         const Rect     v = viewport();
         const uint32_t side = uint32_t(_margins[0]) + _margins[2];
-        const auto     x = static_cast<uint16_t>(v.x + _margins[0]);
         const auto     width = static_cast<uint16_t>(v.width > side ? v.width - side : 0);
-        const uint32_t offset = _count > 0 ? stop(_top) : 0;
         for (size_t i = 0; i < n && i < _count; ++i) {
-                // Above the top row: whole, out of sight below the viewport (a rectangle can't start
-                // above the window).
-                uint32_t       y = i < _top ? v.bottom() : v.y + _tops[i] - offset;
                 const uint16_t h = _heights[i];
-                if (y + h > UINT16_MAX) y = UINT16_MAX - h;
-                list[i]->setGeometry(Rect{x, uint16_t(y), width, h});
+                const uint32_t y = _tops[i] + h > UINT16_MAX ? uint32_t(UINT16_MAX - h) : _tops[i];
+                list[i]->setGeometry(Rect{_margins[0], uint16_t(y), width, h});
         }
         return;
 }
 
+size_t ScrollView::topRow() const {
+        size_t row = 0;
+        for (size_t i = 1; i < _count; ++i)
+                if (stop(i) <= scrollY()) row = i;
+        return row;
+}
+
 void ScrollView::scrollToRow(size_t row) {
-        if (row > _last) row = _last;
-        if (row == _top || _count == 0) return;
-        _top = row;
-        place();
-        scrollTo(scrollX(), stop(row));
+        if (_count == 0) return;
+        scrollTo(scrollX(), stop(row < _count ? row : _count - 1));
         return;
 }
 
@@ -107,8 +103,8 @@ void ScrollView::reveal(const Widget &widget) {
         const size_t n = rows(list);
         for (size_t i = 0; i < n && i < _count; ++i) {
                 if (list[i] != row) continue;
-                scrollToRow(RowScroll::reveal(Span<const uint32_t>(_stops, _count), _tops[i], _tops[i] + _heights[i], i,
-                                              _top, viewport().height));
+                // As little as shows it, its top if it is taller than the viewport.
+                ensureVisible(scrollX(), _tops[i], 1, _heights[i]);
                 return;
         }
         return;
@@ -120,8 +116,8 @@ GuiSize ScrollView::sizeHint() const {
         uint32_t       width = 0, height = 0;
         const uint32_t side = uint32_t(_margins[0]) + _margins[2];
         // Once it has a width, the rows' heights at it (wrapped help is shorter wide than at its hint).
-        const uint16_t at = geometry().width > side + ScrollBar::Breadth
-                                    ? static_cast<uint16_t>(geometry().width - side - ScrollBar::Breadth)
+        const uint16_t at = rect().width > side + ScrollBar::Breadth
+                                    ? static_cast<uint16_t>(rect().width - side - ScrollBar::Breadth)
                                     : 0;
         for (size_t i = 0; i < n; ++i) {
                 const GuiSize h = list[i]->sizeHint();
@@ -148,15 +144,12 @@ uint16_t ScrollView::contentHeight(uint16_t width) const {
         return static_cast<uint16_t>(height > UINT16_MAX ? UINT16_MAX : height);
 }
 
-bool ScrollView::childClip(const Widget &child, Rect &clip) const {
-        if (isBar(&child)) return false;
-        clip = viewport();
-        return true;
-}
-
+// A row a notch: up from a row cut at the top goes to its own top first.
 bool ScrollView::wheelTurned(int notches) {
-        if (_last == 0) return false; // all shows: the wheel is for whatever holds it
-        const int64_t row = int64_t(_top) - notches;
+        if (_total <= viewport().height || _count == 0) return false; // all shows: the wheel is for whatever holds it
+        const size_t top = topRow();
+        int64_t      row = int64_t(top) - notches;
+        if (notches > 0 && scrollY() > stop(top)) ++row;
         scrollToRow(row < 0 ? 0 : size_t(row));
         return true;
 }
@@ -169,16 +162,6 @@ void ScrollView::childFocused(Widget &widget) {
 void ScrollView::resized() {
         ScrollArea::resized();
         relayout();
-        return;
-}
-
-void ScrollView::scrolled() {
-        // The bar moved it: to the nearest row, at least one the way it went.
-        if (_count == 0 || scrollY() == stop(_top)) return;
-        const size_t row = RowScroll::snap(Span<const uint32_t>(_stops, _count), scrollY(), _top, _last);
-        _top = row;
-        place();
-        scrollTo(scrollX(), stop(row));
         return;
 }
 

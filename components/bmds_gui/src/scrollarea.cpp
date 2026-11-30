@@ -38,15 +38,15 @@ GuiSize ScrollBar::sizeHint() const {
 }
 
 uint16_t ScrollBar::length() const {
-        return _orientation == Orientation::Vertical ? geometry().height : geometry().width;
+        return _orientation == Orientation::Vertical ? rect().height : rect().width;
 }
 
 int ScrollBar::along(int x, int y) const {
-        return _orientation == Orientation::Vertical ? y - geometry().y : x - geometry().x;
+        return _orientation == Orientation::Vertical ? y - rect().y : x - rect().x;
 }
 
 Rect ScrollBar::partRect(uint16_t start, uint16_t size) const {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         return _orientation == Orientation::Vertical ? Rect{r.x, uint16_t(r.y + start), r.width, size}
                                                      : Rect{uint16_t(r.x + start), r.y, size, r.height};
 }
@@ -228,7 +228,7 @@ void ScrollArea::setContentSize(uint32_t width, uint32_t height) {
 }
 
 Rect ScrollArea::viewport() const {
-        Rect r = geometry();
+        Rect           r = rect();
         const uint16_t top = _topMargin < r.height ? _topMargin : r.height;
         r.y = static_cast<uint16_t>(r.y + top);
         r.height = static_cast<uint16_t>(r.height - top);
@@ -244,6 +244,18 @@ void ScrollArea::resized() {
         return;
 }
 
+Point ScrollArea::childOffset(const Widget &child) const {
+        if (isBar(&child)) return Point{};
+        const Rect v = viewport();
+        return Point{int32_t(v.x) - int32_t(_scrollX), int32_t(v.y) - int32_t(_scrollY)};
+}
+
+bool ScrollArea::childClip(const Widget &child, Rect &clip) const {
+        if (isBar(&child)) return false;
+        clip = viewport();
+        return true;
+}
+
 void ScrollArea::setTopMargin(uint16_t height) {
         if (height == _topMargin) return;
         _topMargin = height;
@@ -254,7 +266,7 @@ void ScrollArea::setTopMargin(uint16_t height) {
 // The bars shown as the content needs (one's room may need the other), placed, and the offset
 // kept in range.
 void ScrollArea::layoutBars() {
-        const Rect     r = geometry();
+        const Rect     r = rect();
         const uint16_t b = ScrollBar::Breadth;
         const uint32_t high = r.height > _topMargin ? uint32_t(r.height - _topMargin) : 0; // the content's room
         bool           needV = _contentHeight > high;
@@ -291,10 +303,14 @@ void ScrollArea::scrollTo(int64_t x, int64_t y) {
         if (_vertical != nullptr) _vertical->setValue(ny);
         if (_horizontal != nullptr) _horizontal->setValue(nx);
         if (nx == _scrollX && ny == _scrollY) return;
+        // Down only: the viewport's pixels moved at the next round, only what that uncovers
+        // drawn (devplan/tablet-shell.md §4.6 item 3); across, or with no room for it, all of it.
+        const int64_t dy = int64_t(_scrollY) - int64_t(ny);
+        const bool    across = nx != _scrollX;
         _scrollX = nx;
         _scrollY = ny;
         GuiWindow *w = window();
-        if (w != nullptr) w->invalidate(v);
+        if (w != nullptr && (across || !isVisible() || !w->scheduleScroll(*this, int32_t(dy)))) update(v);
         scrolled();
         return;
 }

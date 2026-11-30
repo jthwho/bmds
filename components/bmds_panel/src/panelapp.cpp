@@ -186,6 +186,14 @@ namespace {
         constexpr size_t MaxCategories = sizeof(Categories) / sizeof(Categories[0]) + 1; // and Other
         static_assert(MaxCategories <= 255);
 
+        // Each submenu's icon (freedesktop.org's names, the theme's), Categories' order, then Other's.
+        constexpr const char *CategoryIcons[MaxCategories] = {
+                "applications-system",      "preferences-desktop",   "applications-utilities",
+                "applications-development", "applications-internet", "applications-office",
+                "applications-education",   "applications-science",  "applications-graphics",
+                "applications-multimedia",  "applications-games",    "applications-other",
+        };
+
         // Its submenu in Categories, or MaxCategories - 1 (Other) for @p categories (a `;` list).
         // Audio or Video alone count as AudioVideo, as the specification means them to come with it.
         uint8_t menuCategory(StringView categories) {
@@ -242,7 +250,8 @@ namespace {
 
                         void mousePressed(const WindowManager::MouseEvent &event) override {
                                 if (event.button == PointerEvent::Right && _menuAsked != nullptr) {
-                                        _menuAsked(_menuArg, event.x, event.y);
+                                        const Point p = this->mapToWindow(Point{event.x, event.y});
+                                        _menuAsked(_menuArg, p.x, p.y);
                                         return;
                                 }
                                 Base::mousePressed(event);
@@ -387,8 +396,10 @@ namespace {
                         }
 
                         void mousePressed(const WindowManager::MouseEvent &event) override {
-                                if (event.button == PointerEvent::Right && _menuAsked != nullptr)
-                                        _menuAsked(_menuArg, event.x, event.y);
+                                if (event.button == PointerEvent::Right && _menuAsked != nullptr) {
+                                        const Point p = mapToWindow(Point{event.x, event.y});
+                                        _menuAsked(_menuArg, p.x, p.y);
+                                }
                                 return;
                         }
 
@@ -844,7 +855,9 @@ namespace {
                                                 if (m == nullptr) break;
                                                 sub = ::new (m) Menu(_app);
                                                 _submenus[c] = sub;
-                                                (void)_menu->addSubmenu(category, *sub);
+                                                (void)_menu->addSubmenu(category, *sub,
+                                                                        _app.icons().find(StringView(CategoryIcons[c]),
+                                                                                          GuiStyle::IconSize));
                                         }
                                         char name[2 * DesktopEntry::MaxName + 1];
                                         (void)sub->addItem(literal(StringView(_entries[i].entry.name), name), int(i), 0,
@@ -872,9 +885,9 @@ namespace {
         void PanelApp::launcherPressed(void *arg, Button &button, uint8_t which, uint16_t, uint16_t) {
                 auto *self = static_cast<PanelApp *>(arg);
                 if (which != PointerEvent::Left && which != 0) return;
-                const Rect b = button.geometry();
-                const Rect s = self->_panel->screenRect();
-                self->showLauncher(Rect{uint16_t(s.x + b.x), uint16_t(s.y + b.y), b.width, b.height});
+                const Point at = button.mapToGlobal(Point{}); // its corner on the screen
+                self->showLauncher(
+                        Rect{uint16_t(at.x), uint16_t(at.y), button.geometry().width, button.geometry().height});
                 // Pressed in until the menu closes, as the classic Start buttons.
                 if (self->_menu != nullptr && self->_menu->isShown()) {
                         self->_launcher = &button;
@@ -900,9 +913,9 @@ namespace {
                 }
                 Rect anchor{self->_screen.x, self->_screen.y, 0, 0};
                 if (self->_launcherButton != nullptr && self->_panel != nullptr) {
-                        const Rect b = self->_launcherButton->geometry();
-                        const Rect s = self->_panel->screenRect();
-                        anchor = Rect{uint16_t(s.x + b.x), uint16_t(s.y + b.y), b.width, b.height};
+                        const Button &b = *self->_launcherButton;
+                        const Point   at = b.mapToGlobal(Point{}); // its corner on the screen
+                        anchor = Rect{uint16_t(at.x), uint16_t(at.y), b.geometry().width, b.geometry().height};
                 }
                 self->showLauncher(anchor);
                 if (self->_menu != nullptr && self->_menu->isShown()) {
@@ -1418,9 +1431,9 @@ namespace {
                 auto  *self = static_cast<PanelApp *>(arg);
                 String target(MemSpace::Psram);
                 if (!self->desktopDropTarget(item, event, target)) return false;
-                const Rect s = self->_desktop->screenRect();
-                self->_dropX = uint16_t(s.x + event.x());
-                self->_dropY = uint16_t(s.y + event.y());
+                const Point at = self->_desktop->viewToGlobal(event.x(), event.y()); // the view's point
+                self->_dropX = uint16_t(at.x);
+                self->_dropY = uint16_t(at.y);
                 return self->_actions.drop(target.view(), event, self->_dropX, self->_dropY);
         }
 

@@ -260,7 +260,7 @@ GuiSize ListEditor::sizeHint() const {
 }
 
 void ListEditor::resized() {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         uint16_t    bw = 0;
         for (const Button *b : _buttons)
                 if (b != nullptr && b->sizeHint().width > bw) bw = b->sizeHint().width;
@@ -285,7 +285,7 @@ void ListEditor::resized() {
 }
 
 void ListEditor::paint(Painter &painter) {
-        fillOutsideChildren(painter, geometry(), painter.palette().color(WindowPalette::Role::Face));
+        fillOutsideChildren(painter, rect(), painter.palette().color(WindowPalette::Role::Face));
         return;
 }
 

@@ -100,9 +100,9 @@ namespace {
                                 const uint32_t bg = painter.palette().color(WindowPalette::Role::Face);
                                 const uint32_t fg = painter.palette().color(WindowPalette::Role::FaceText);
                                 (void)painter.fill(viewport, bg);
-                                const int x = (windowX(NotesPad) + 3) & ~3;
+                                const int x = (viewX(NotesPad) + 3) & ~3;
                                 for (size_t i = 0; i < _lines.size(); ++i) {
-                                        const int y = windowY(NotesPad + uint32_t(i) * CellHeight);
+                                        const int y = viewY(NotesPad + uint32_t(i) * CellHeight);
                                         if (y + CellHeight <= viewport.y) continue;
                                         if (y >= viewport.bottom()) break;
                                         if (x >= viewport.right()) break;
@@ -215,7 +215,7 @@ namespace {
                         }
 
                         void paint(Painter &painter) override {
-                                const Rect    &r = geometry();
+                                const Rect    &r = rect();
                                 const uint32_t bg = painter.palette().color(WindowPalette::Role::Face);
                                 const uint32_t fg =
                                         painter.palette().color(isEnabled() ? WindowPalette::Role::FaceText
@@ -236,7 +236,7 @@ namespace {
                 private:
                         // Where a Label starts its text: past the pad, on a text column.
                         uint16_t textX() const {
-                                return uint16_t((geometry().x + GuiStyle::ButtonPad) & ~uint32_t(GuiStyle::Column - 1));
+                                return uint16_t((rect().x + GuiStyle::ButtonPad) & ~uint32_t(GuiStyle::Column - 1));
                         }
 
                         // The lines at the column's width (inside its margins), less the pad.
@@ -245,7 +245,7 @@ namespace {
                                 const Widget  *column = parent();
                                 const uint32_t outer = column != nullptr && column->geometry().width > 2 * ColumnMargin
                                                                ? column->geometry().width - 2 * ColumnMargin
-                                                               : geometry().width;
+                                                               : rect().width;
                                 const uint32_t room =
                                         outer > 2 * GuiStyle::ButtonPad ? outer - 2 * GuiStyle::ButtonPad : 0;
                                 if (room == 0) {

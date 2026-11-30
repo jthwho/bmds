@@ -309,7 +309,7 @@ size_t IconView::typingOrder(size_t k) const {
 }
 
 void IconView::relayout() {
-        const Rect   g = geometry();
+        const Rect   g = rect();
         const size_t n = count();
         if (_arrangement == Arrangement::Flow) {
                 // As many columns as fit; fewer if the rows then need the bar.
@@ -368,7 +368,7 @@ Error IconView::setCells(Span<const IconGrid::Cell> wanted) {
 bool IconView::placeRow(size_t row, uint16_t screenX, uint16_t screenY) {
         GuiWindow *w = window();
         if (row >= _cells.size() || w == nullptr) return false;
-        const Rect s = w->screenRect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         const int  x = int(contentX(screenX - s.x)) - Pad, y = int(contentY(screenY - s.y)) - Pad;
         if (x < 0 || y < 0 || x >= _columns * W || y >= _gridRows * H) return false;
         const IconGrid::Cell at = IconGrid::cellAt(x, y, W, H, _columns, _gridRows);
@@ -384,7 +384,7 @@ bool IconView::placeRow(size_t row, uint16_t screenX, uint16_t screenY) {
 Rect IconView::nameRect(size_t row) const {
         GuiWindow *w = window();
         if (row >= count() || w == nullptr) return Rect();
-        const Rect        s = w->screenRect();
+        const Point       s = mapToGlobal(Point{}); // its corner on the screen
         const ContentRect c = rowRect(row);
         const Rect        v = viewport();
         const int         x = int(v.x) + int(c.x) - int(scrollX()), y = int(v.y) + int(c.y) - int(scrollY());
@@ -479,7 +479,7 @@ void IconView::invalidateRow(size_t row, int dx, int dy) {
         const int         l = x > v.x ? x : v.x, t = y > v.y ? y : v.y;
         const int         r = x + W < int(v.right()) ? x + W : int(v.right());
         const int         b = y + H < int(v.bottom()) ? y + H : int(v.bottom());
-        if (r > l && b > t) w->invalidate(Rect{uint16_t(l), uint16_t(t), uint16_t(r - l), uint16_t(b - t)});
+        if (r > l && b > t) update(Rect{uint16_t(l), uint16_t(t), uint16_t(r - l), uint16_t(b - t)});
         return;
 }
 

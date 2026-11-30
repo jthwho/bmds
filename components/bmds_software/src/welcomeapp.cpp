@@ -82,7 +82,7 @@ namespace {
                         explicit WrapText(Widget *parent, StringView text = StringView()) : TextBlock(parent, text) {}
 
                         GuiSize sizeHint() const override {
-                                const uint16_t width = geometry().width > 0 ? geometry().width : GuessedWidth;
+                                const uint16_t width = rect().width > 0 ? rect().width : GuessedWidth;
                                 return GuiSize{16, heightForWidth(width)};
                         }
 

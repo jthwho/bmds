@@ -201,12 +201,12 @@ uint16_t NotificationBalloon::setNotification(const Notification &n) {
 }
 
 Rect NotificationBalloon::closeRect() const {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         return Rect{uint16_t(g.right() - Pad - CloseSide), uint16_t(g.y + Pad), CloseSide, CloseSide};
 }
 
 void NotificationBalloon::resized() {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         // The buttons at the bottom right, each as wide as its label.
         uint16_t right = uint16_t(g.right() - Pad);
         for (size_t i = Notification::MaxActions; i-- > 0;) {
@@ -224,7 +224,7 @@ void NotificationBalloon::resized() {
 
 void NotificationBalloon::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         const uint32_t       face = p.color(Role::Face);
         drawBevel(painter, g, Bevel::Style::Window);
         Rect in = Bevel::inside(g, Bevel::Style::Window);
@@ -304,11 +304,11 @@ NotificationCentre::NotificationCentre(GuiApplication &app, NotificationServer &
 }
 
 uint16_t NotificationCentre::rowsTop() const {
-        return uint16_t(geometry().y + Bevel::width(Bevel::Style::Window) + Pad / 2);
+        return uint16_t(rect().y + Bevel::width(Bevel::Style::Window) + Pad / 2);
 }
 
 size_t NotificationCentre::visibleRows() const {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint16_t bottom = uint16_t(g.bottom() - Bevel::width(Bevel::Style::Window) - Pad - buttonHeight() - Pad);
         return bottom > rowsTop() ? size_t(bottom - rowsTop()) / rowHeight() : 0;
 }
@@ -335,7 +335,7 @@ void NotificationCentre::refresh() {
 }
 
 void NotificationCentre::resized() {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint16_t inner = uint16_t(Bevel::width(Bevel::Style::Window) + Pad);
         if (_clear != nullptr)
                 _clear->setGeometry(Rect{uint16_t(g.right() - inner - ClearWidth),
@@ -345,7 +345,7 @@ void NotificationCentre::resized() {
 
 void NotificationCentre::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         const uint32_t       face = p.color(Role::Face);
         drawBevel(painter, g, Bevel::Style::Window);
         (void)painter.fill(Bevel::inside(g, Bevel::Style::Window), face);
@@ -396,7 +396,7 @@ void NotificationCentre::mousePressed(const WindowManager::MouseEvent &event) {
         const size_t r = size_t(event.y - rowsTop()) / rowHeight();
         if (r >= visibleRows() || _first + r >= _count) return;
         const uint32_t id = _ids[_first + r];
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint16_t right = uint16_t(g.right() - Bevel::width(Bevel::Style::Window) - Pad / 2);
         const uint16_t closeX = uint16_t((right - CloseSide) & ~uint32_t(Align - 1));
         if (event.x >= closeX) {

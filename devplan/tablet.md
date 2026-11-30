@@ -51,6 +51,9 @@ pretending.
    the window list).
 7. Selection handles and copy/paste by touch.
 
+The shell's tablet layout (frameless windows, the status bar and its shade, Home, the overview)
+and the toolkit's layouts and scrolling for small screens: `devplan/tablet-shell.md`.
+
 ## 3. Decisions (the user, 2026-11-25)
 
 - **Portrait is allowed:** the surface limits widen to the screen's size and programs get a

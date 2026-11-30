@@ -43,6 +43,7 @@ class BlitChain {
                 enum class Conversion : uint8_t {
                         None,           ///< Copied as they are (the same size of pixel both sides).
                         Rgb565ToRgb888, ///< 2 bytes a pixel in, 3 out.
+                        Rgb888ToRgb565, ///< 3 bytes a pixel (B, G, R) in, 2 out: a 16-bit scan's (tablet-shell.md §4.6).
                 };
 
                 /** @brief A picture: @p width pixels a line (its stride), @p height lines. */
@@ -206,6 +207,7 @@ class BlitChain {
                 Conversion _conversion = Conversion::None;
 
                 Error recover();
+                bool  converts(const Picture &from, const Picture &to) const; // its pixels' sizes, in and out
 
                 friend struct BlitChainIsr;
 };

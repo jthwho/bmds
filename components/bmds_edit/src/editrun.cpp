@@ -577,9 +577,9 @@ void EditWindow::complete() {
                         StringView(text, n > 0 ? size_t(n) < sizeof(text) ? size_t(n) : sizeof(text) - 1 : 0),
                         ChooseCompletion + int(i));
         }
-        const Rect c = doc->edit->cursorRect();
-        const Rect s = screenRect();
-        if (_completionMenu.popup(Rect{uint16_t(s.x + c.x), uint16_t(s.y + c.y), c.width, c.height}).isOk())
+        const Rect  c = doc->edit->cursorRect();                  // the edit's own coordinates
+        const Point at = doc->edit->mapToGlobal(Point{c.x, c.y}); // on the screen
+        if (_completionMenu.popup(Rect{uint16_t(at.x), uint16_t(at.y), c.width, c.height}).isOk())
                 _completionMenu.highlightFirst();
         return;
 }

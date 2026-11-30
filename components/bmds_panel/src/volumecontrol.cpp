@@ -116,7 +116,7 @@ void VolumePopup::changed(void *arg, Slider &, int32_t value) {
 }
 
 void VolumePopup::resized() {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint16_t inner = innerInset();
         if (_level != nullptr)
                 _level->setGeometry(
@@ -135,7 +135,7 @@ void VolumePopup::resized() {
 }
 
 void VolumePopup::paint(Painter &painter) {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         drawBevel(painter, g, Bevel::Style::Window);
         (void)painter.fill(Bevel::inside(g, Bevel::Style::Window), painter.palette().color(Role::Face));
         return;

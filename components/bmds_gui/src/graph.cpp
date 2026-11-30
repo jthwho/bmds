@@ -136,7 +136,7 @@ int64_t Graph::scale() const {
 }
 
 void Graph::paint(Painter &painter) {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         drawBevel(painter, r, Bevel::Style::Status);
         Rect in = Bevel::inside(r, Bevel::Style::Status);
         if (in.width <= 2 * Border || in.height <= 2 * Border) return;

@@ -32,6 +32,7 @@
 #include <bmds/stopwatch.h>
 #include <bmds/system.h>
 #include <bmds/task.h>
+#include <bmds/uiscale.h>
 #include <bmds/utf8.h>
 #include <bmds/vfs.h>
 #include <bmds/windowmanager.h>
@@ -881,6 +882,178 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // What the screen did during a part of `win swipe`.
+        struct SwipePart {
+                        uint32_t             frames = 0; // presents shown
+                        uint64_t             gapUs = 0;  // between them (from the part's start for the first)
+                        uint32_t             gapUsMax = 0;
+                        uint32_t             late = 0;    // gaps over two frames of the scan's (33 ms)
+                        uint64_t             startUs = 0; // the part's
+                        uint64_t             lastUs = 0;  // its last present, or its start
+                        WindowManager::Stats wm;
+                        Surface::Stats       surface;
+        };
+
+        void printSwipePart(CommandContext &ctx, const char *name, const SwipePart &p, uint64_t endUs,
+                            const WindowManager::Stats &wm, const Surface::Stats &surface) {
+                const uint32_t ms = uint32_t((endUs - p.startUs) / 1000);
+                const uint32_t rounds = wm.rounds - p.wm.rounds;
+                const uint64_t drawUs = wm.roundUs - p.wm.roundUs;
+                const uint32_t presents = surface.presents - p.surface.presents;
+                const uint64_t turnUs = surface.turnUs - p.surface.turnUs;
+                const uint64_t turnPixels = surface.turnPixels - p.surface.turnPixels;
+                ctx.printf("%s %lu frames in %lu ms (%lu a second), gaps %lu ms on average, %lu at most, %lu over "
+                           "33 ms\n",
+                           name, static_cast<unsigned long>(p.frames), static_cast<unsigned long>(ms),
+                           static_cast<unsigned long>(ms > 0 ? p.frames * 1000u / ms : 0),
+                           static_cast<unsigned long>(p.frames > 0 ? p.gapUs / p.frames / 1000 : 0),
+                           static_cast<unsigned long>(p.gapUsMax / 1000), static_cast<unsigned long>(p.late));
+                ctx.printf("          %lu rounds drawn, %llu us each; %lu presents turned, %llu pixels and %llu us "
+                           "each\n",
+                           static_cast<unsigned long>(rounds),
+                           static_cast<unsigned long long>(rounds > 0 ? drawUs / rounds : 0),
+                           static_cast<unsigned long>(presents),
+                           static_cast<unsigned long long>(presents > 0 ? turnPixels / presents : 0),
+                           static_cast<unsigned long long>(presents > 0 ? turnUs / presents : 0));
+                return;
+        }
+
+        // One present seen by `win swipe frames`: since the one before.
+        struct SwipeFrame {
+                        uint32_t atUs;       // from the swipe's start
+                        uint32_t drawUs;     // the rounds' drawing
+                        uint32_t turnPixels; // turned onto the scan
+                        uint32_t turnUs;
+                        uint16_t rounds;
+                        uint16_t deferred; // redraws put off (their owners busy)
+        };
+
+        constexpr size_t MaxSwipeFrames = 256;
+
+        // win swipe X0 Y0 X1 Y1 MS [EVERY] [frames]: a finger's drag as the touch screen's driver
+        // makes it (PanelTouch: the pointer where it goes down, then, moved past the slop, a press
+        // marked a drag from there, moves, the lift), a move every EVERY ms (10); then the frames
+        // shown while it went on and while what it dragged coasted after it, and with `frames` each
+        // of them (devplan/tablet-shell.md step 2; a test aid). The shell's task watches the presents
+        // each millisecond meanwhile.
+        int runSwipe(CommandContext &ctx, WindowManager &wm, Args args) {
+                long         v[6] = {0, 0, 0, 0, 0, 10};
+                const bool   listed = std::strcmp(args[args.size() - 1], "frames") == 0;
+                const size_t given = args.size() - (listed ? 1 : 0);
+                if (given < 7 || given > 8) return ctx.usage();
+                for (size_t i = 2; i < given; ++i)
+                        if (!parseNumber(args[i], i == 6 ? 10'000 : i == 7 ? 1000 : 4095, v[i - 2])) return ctx.usage();
+                if (v[4] == 0 || v[5] == 0) return ctx.usage();
+                auto [d, derr] = Display::display(0);
+                if (derr.isError()) return report(ctx, derr);
+                SwipeFrame *log = nullptr;
+                size_t      logged = 0;
+                if (listed) {
+                        log = static_cast<SwipeFrame *>(
+                                Memory::alloc(MemSpace::Psram, MaxSwipeFrames * sizeof(SwipeFrame)));
+                        if (log == nullptr) return report(ctx, Error::NoMem);
+                }
+                WindowManager::Stats lastWm = wm.stats();
+                Surface             &surface = d->surface();
+                const long           x0 = v[0], y0 = v[1], x1 = v[2], y1 = v[3], ms = v[4], every = v[5];
+                auto                 send = [&wm](long x, long y, uint8_t buttons, bool drag) {
+                        PointerEvent e;
+                        e.absolute = true;
+                        e.touch = true;
+                        e.touchDrag = drag;
+                        e.x = uint16_t(x);
+                        e.y = uint16_t(y);
+                        e.buttons = buttons;
+                        wm.pointer(e);
+                };
+                const long slop = UiScale::px(8); // PanelTouch's
+                SwipePart  parts[2];
+                SwipePart *part = &parts[0];
+                auto       begin = [&](SwipePart &p, uint64_t now) {
+                        p.startUs = p.lastUs = now;
+                        p.wm = wm.stats();
+                        p.surface = surface.stats();
+                };
+                uint64_t       now = System::uptimeUs();
+                const uint64_t start = now;
+                begin(parts[0], now);
+                Surface::Stats lastSurface = surface.stats();
+                uint32_t       presents = lastSurface.presents;
+                send(x0, y0, 0, false);
+                bool     dragging = false, lifted = false;
+                long     moves = 0;
+                uint64_t nextMove = start + uint64_t(every) * 1000, quietSince = 0;
+                for (;;) {
+                        Task::sleep(1);
+                        now = System::uptimeUs();
+                        const uint32_t shown = surface.stats().presents;
+                        if (shown != presents) {
+                                presents = shown;
+                                const uint32_t gap = uint32_t(now - part->lastUs);
+                                ++part->frames;
+                                part->gapUs += gap;
+                                if (gap > part->gapUsMax) part->gapUsMax = gap;
+                                if (gap > 33'000) ++part->late;
+                                part->lastUs = now;
+                                quietSince = now;
+                                if (log != nullptr && logged < MaxSwipeFrames) {
+                                        const WindowManager::Stats w = wm.stats();
+                                        const Surface::Stats       f = surface.stats();
+                                        log[logged++] = SwipeFrame{uint32_t(now - start),
+                                                                   uint32_t(w.roundUs - lastWm.roundUs),
+                                                                   uint32_t(f.turnPixels - lastSurface.turnPixels),
+                                                                   uint32_t(f.turnUs - lastSurface.turnUs),
+                                                                   uint16_t(w.rounds - lastWm.rounds),
+                                                                   uint16_t(w.deferred - lastWm.deferred)};
+                                        lastWm = w;
+                                        lastSurface = f;
+                                }
+                        }
+                        if (!lifted && now >= nextMove) {
+                                nextMove += uint64_t(every) * 1000;
+                                const long t = long((now - start) / 1000) < ms ? long((now - start) / 1000) : ms;
+                                const long x = x0 + (x1 - x0) * t / ms, y = y0 + (y1 - y0) * t / ms;
+                                if (!dragging && (x - x0) * (x - x0) + (y - y0) * (y - y0) > slop * slop) {
+                                        send(x0, y0, PointerEvent::Left, true);
+                                        dragging = true;
+                                }
+                                if (dragging) send(x, y, PointerEvent::Left, false);
+                                ++moves;
+                                if (t >= ms) {
+                                        send(x1, y1, 0, false);
+                                        lifted = true;
+                                        printSwipePart(ctx, "Drag:    ", parts[0], now, wm.stats(), surface.stats());
+                                        part = &parts[1];
+                                        begin(parts[1], now);
+                                        quietSince = now;
+                                }
+                        }
+                        // Coasting ends when nothing is shown for 300 ms (or after 5 s).
+                        if (lifted && (now - quietSince > 300'000 || now - parts[1].startUs > 5'000'000)) break;
+                        if (ctx.isInterrupted()) {
+                                if (!lifted) send(x1, y1, 0, false);
+                                Memory::free(log);
+                                return report(ctx, Error::Interrupted);
+                        }
+                }
+                printSwipePart(ctx, "Coast:   ", parts[1], parts[1].lastUs, wm.stats(), surface.stats());
+                ctx.printf("Swipe:    %ld moves %ld ms apart, (%ld,%ld) to (%ld,%ld) in %ld ms\n", moves, every, x0, y0,
+                           x1, y1, ms);
+                if (log != nullptr) {
+                        ctx.printf("Frame  At ms  Rounds  Draw us  Deferred  Turned px  Turn us\n");
+                        for (size_t i = 0; i < logged; ++i) {
+                                const SwipeFrame &f = log[i];
+                                ctx.printf("%-6u %-6lu %-7u %-8lu %-9u %-10lu %lu\n", unsigned(i),
+                                           static_cast<unsigned long>(f.atUs / 1000), unsigned(f.rounds),
+                                           static_cast<unsigned long>(f.drawUs), unsigned(f.deferred),
+                                           static_cast<unsigned long>(f.turnPixels),
+                                           static_cast<unsigned long>(f.turnUs));
+                        }
+                        Memory::free(log);
+                }
+                return Shell::ExitSuccess;
+        }
+
         // The drag and drop under way (devplan/clipboard.md §5c; a test aid).
         int runDnd(CommandContext &ctx, WindowManager &wm) {
                 const WindowManager::DragInfo d = wm.dragInfo();
@@ -917,6 +1090,8 @@ namespace {
                 if (args.size() == 2 && std::strcmp(what, "check") == 0) return runCheck(ctx, *wm);
                 if (args.size() == 2 && std::strcmp(what, "stats") == 0) return runStats(ctx, *wm);
                 if (args.size() == 2 && std::strcmp(what, "dnd") == 0) return runDnd(ctx, *wm);
+                if (args.size() >= 7 && args.size() <= 9 && std::strcmp(what, "swipe") == 0)
+                        return runSwipe(ctx, *wm, args);
                 uint8_t id = 0;
                 if (args.size() <= 3 && std::strcmp(what, "term") == 0) return runTerm(ctx, *wm, args);
                 if (args.size() >= 4 && std::strcmp(what, "type") == 0) return runType(ctx, *wm, args);
@@ -1368,7 +1543,7 @@ BMDS_SHELL_COMMAND(
         "term [N]|type N TEXT|dump N|scroll N DY|check|stats|dnd|"
         "pointer DX DY [BUTTONS [WHEEL]]|decorate N [all|none|+NAME|-NAME...]|minimize N|maximize N|restore N|"
         "resize N W H|pointer on/off|key TEXT|title N [TEXT]|above N on/off|shade N on/off|hid press/release/repeat "
-        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]]",
+        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]|swipe X0 Y0 X1 Y1 MS [EVERY] [frames]]",
         "The desktop and its windows on display 0: 'new' opens a test window, 'drag' moves one "
         "as an outline (the palette is sysconf's wm/palette), 'dnd' shows a drag and drop under way, 'check' compares "
         "every pixel with the stack, "
@@ -1377,6 +1552,8 @@ BMDS_SHELL_COMMAND(
         "'key' types TEXT as a keyboard would (escapes as 'type'), "
         "'decorate' sets a window's frame (border, title, menu, minimize, maximize, close, resize), "
         "'touch' tells a touch screen's contact ID at the screen's X, Y as its driver would (CONTACTS: down "
-        "after it; 1, or 0 for up), with no pointer gesture")
+        "after it; 1, or 0 for up), with no pointer gesture, 'swipe' drags a finger from X0, Y0 to X1, Y1 in "
+        "MS ms as a touch screen's driver would, a move every EVERY ms (10), and shows the frames during the drag "
+        "and while what it dragged coasted after ('frames': each of them)")
 
 BMDS_NAMESPACE_END

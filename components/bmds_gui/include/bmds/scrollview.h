@@ -17,8 +17,8 @@
 BMDS_NAMESPACE_BEGIN
 
 /**
- * @brief A column of widgets taller than its room, scrolled by whole rows
- *        (`devplan/gui.md` §4u): a settings page.
+ * @brief A column of widgets taller than its room, scrolled by pixels
+ *        (`devplan/gui.md` §4u, `devplan/widget-coordinates.md`): a settings page.
  *
  * Its children (but its scroll bars) are its rows, top to bottom in the
  * order they were made, each as wide as the viewport and as tall as it asks
@@ -26,13 +26,12 @@ BMDS_NAMESPACE_BEGIN
  * `setMargins()`. A row is drawn and takes the mouse only inside the
  * viewport (`childClip()`).
  *
- * It scrolls a row at a time: some row is always at the top, never cut, so
- * a widget's rectangle (window coordinates, unsigned) never starts above the
- * viewport. Rows above the top one are kept, whole, out of sight below it.
- * The last row worth scrolling to is the first that shows the rest. The
- * wheel moves a row a notch; the bar's arrows, track and thumb move to the
- * nearest row, at least one row the way they went. A widget inside a row
- * that takes the focus (Tab) is scrolled to.
+ * The rows are laid out once in the content (when its width or its rows
+ * change); a scroll moves the content under the viewport, not the rows, so
+ * a row may be cut at the top as at the bottom. The bar and a finger scroll
+ * to any pixel; the wheel moves a row a notch (to the top of the row cut at
+ * the top first). A widget inside a row that takes the focus (Tab) is
+ * scrolled to.
  *
  * Call `relayout()` after adding, hiding or showing rows, or when one's
  * height changes. Its hint's height is its rows' at its width once it has
@@ -57,14 +56,13 @@ class ScrollView : public ScrollArea {
                 /** @brief Lays the rows out again (after adding, hiding or showing some). */
                 void relayout();
 
-                /** @brief Returns the row at the top (its index among the shown rows). */
-                size_t topRow() const { return _top; }
+                /** @brief Returns the row at the top, whole or cut (its index among the shown rows). */
+                size_t topRow() const;
 
                 /** @brief Scrolls as little as shows the row holding @p widget (a row or inside one). */
                 void reveal(const Widget &widget);
 
                 GuiSize sizeHint() const override;
-                bool    childClip(const Widget &child, Rect &clip) const override;
                 bool    wheelTurned(int notches) override;
                 void    childFocused(Widget &widget) override;
 
@@ -88,21 +86,18 @@ class ScrollView : public ScrollArea {
                 uint16_t contentHeight(uint16_t width) const;
 
                 void resized() override;
-                void scrolled() override;
                 void paintContent(Painter &painter, const Rect &viewport) override;
 
         private:
                 void     measure(uint16_t width); // the rows' heights and stops at @p width
-                void     place();                 // the rows where the top row puts them
+                void     place();                 // the rows at their places in the content
                 void     scrollToRow(size_t row);
                 uint32_t stop(size_t row) const { return _stops[row]; }
 
                 uint32_t _tops[MaxRows] = {};    // each row's top in the content
-                uint32_t _stops[MaxRows] = {};   // the offset that puts it at the top
+                uint32_t _stops[MaxRows] = {};   // the offset that puts it at the top (the wheel's steps)
                 uint16_t _heights[MaxRows] = {}; // and its height
                 size_t   _count = 0;
-                size_t   _top = 0;  // the row at the top
-                size_t   _last = 0; // the last row worth scrolling to
                 uint32_t _total = 0;
                 uint16_t _spacing = 4;
                 uint16_t _margins[4] = {8, 8, 8, 8}; // left, top, right, bottom

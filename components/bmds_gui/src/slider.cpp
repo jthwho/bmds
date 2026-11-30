@@ -62,15 +62,15 @@ GuiSize Slider::sizeHint() const {
 }
 
 uint16_t Slider::length() const {
-        return _orientation == Orientation::Vertical ? geometry().height : geometry().width;
+        return _orientation == Orientation::Vertical ? rect().height : rect().width;
 }
 
 int Slider::along(const WindowManager::MouseEvent &e) const {
-        return _orientation == Orientation::Vertical ? e.y - geometry().y : e.x - geometry().x;
+        return _orientation == Orientation::Vertical ? e.y - rect().y : e.x - rect().x;
 }
 
 Rect Slider::handleRect() const {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint16_t at = _model.handleStart(length(), HandleLength);
         if (_orientation == Orientation::Vertical) return Rect{g.x, uint16_t(g.y + at), g.width, HandleLength};
         return Rect{uint16_t(g.x + at), g.y, HandleLength, g.height};
@@ -78,7 +78,7 @@ Rect Slider::handleRect() const {
 
 void Slider::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         (void)painter.fill(g, p.color(Role::Face));
         // The groove: a sunken line down the middle, the handle's half-length in from each end.
         const uint16_t inset = HandleLength / 2;
@@ -103,7 +103,7 @@ void Slider::mousePressed(const WindowManager::MouseEvent &event) {
         if (event.button != PointerEvent::Left) return;
         const int  at = along(event);
         const Rect h = handleRect();
-        const int  start = _orientation == Orientation::Vertical ? h.y - geometry().y : h.x - geometry().x;
+        const int  start = _orientation == Orientation::Vertical ? h.y - rect().y : h.x - rect().x;
         _dragging = true; // a press on the groove too: told to `Released` when let go
         if (at >= start && at < start + HandleLength) {
                 _grab = at - start; // taken where it was pressed

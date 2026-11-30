@@ -87,7 +87,7 @@ class DetailsView : public ItemView {
                 void        paintRows(Painter &painter, const Rect &viewport) override;
 
         private:
-                Rect     header() const; // the header's strip (window coordinates)
+                Rect     header() const; // the header's strip (its own coordinates)
                 bool     inHeader(int x, int y) const;
                 void     paintHeader(Painter &painter);
                 uint32_t total() const;

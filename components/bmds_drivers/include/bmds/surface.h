@@ -425,6 +425,24 @@ class Surface {
                 /** @brief Returns the counts. */
                 Stats stats() const { return _stats; }
 
+                /** @brief What `compareScan()` found. */
+                struct ScanComparison {
+                                uint32_t pixels = 0; ///< Compared.
+                                uint32_t differ = 0; ///< Off by more than a step of RGB565's in a channel.
+                                uint16_t firstX = 0; ///< The first that differs (the picture's coordinates).
+                                uint16_t firstY = 0;
+                                uint32_t drawn = 0;   ///< Its colour drawn, 0xRRGGBB.
+                                uint16_t scanned = 0; ///< And on the scan, RGB565.
+                };
+
+                /**
+                 * @brief Compares the picture shown with what is drawn, every pixel, through the turn
+                 *        and the narrowing to RGB565 (a turned surface not scaled: devplan/tablet-shell.md
+                 *        §4.6 item 3; a test aid). Meaningful while nothing is drawn.
+                 * @return `Ok`, or `NotSupported` (not turned, or scaled).
+                 */
+                Error compareScan(ScanComparison &out) const;
+
                 /** @brief Returns the buffer being shown (turned: the picture as drawn). */
                 const uint8_t *shown() const {
                         return _turned ? _buffers[0] : _buffers[_front.load(std::memory_order_acquire)];
@@ -563,6 +581,7 @@ class Surface {
                 WaitListOf<4>         _waiters; // woken by each swap and each frame
                 BlitChain             _chain;
                 BlitChain             _widen; // RGB565 sources (started on first use)
+                BlitChain               _narrow; // an upright turned surface's changes into its RGB565 scan (first use)
                 Stats                 _stats;
                 // Batching (enableBatching()): fills' colour lines, kept until the job runs.
                 struct FillLine {

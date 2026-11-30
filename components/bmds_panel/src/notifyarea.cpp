@@ -215,7 +215,7 @@ NotifyArea::~NotifyArea() {
 Rect NotifyArea::trayRect() const {
         const size_t n = icons();
         if (n == 0) return Rect();
-        const Rect     in = Bevel::inside(geometry(), Bevel::Style::Status);
+        const Rect     in = Bevel::inside(rect(), Bevel::Style::Status);
         const uint16_t w = uint16_t(n * TrayRow::CellWidth);
         const int      x = _parts == Parts::ClockTray ? int(in.right()) - inset() - (w - gap()) : in.x + inset();
         return Rect{uint16_t(column(x)), in.y, w, in.height};
@@ -223,7 +223,7 @@ Rect NotifyArea::trayRect() const {
 
 Rect NotifyArea::clockRect() const {
         if (!hasClock()) return Rect();
-        const Rect in = Bevel::inside(geometry(), Bevel::Style::Status);
+        const Rect in = Bevel::inside(rect(), Bevel::Style::Status);
         const Rect t = trayRect();
         if (t.isEmpty()) return in;
         if (_parts == Parts::TrayClock)
@@ -234,7 +234,7 @@ Rect NotifyArea::clockRect() const {
 }
 
 int NotifyArea::clockX() const {
-        const Rect in = Bevel::inside(geometry(), Bevel::Style::Status);
+        const Rect in = Bevel::inside(rect(), Bevel::Style::Status);
         const int  tw = int(font().textWidth(_time.view()));
         if (icons() == 0) return in.x + (int(in.width) - tw) / 2;
         return _parts == Parts::TrayClock ? int(in.right()) - inset() - tw : in.x + inset();
@@ -278,12 +278,10 @@ uint16_t NotifyArea::timeWidth() const {
 
 Rect NotifyArea::cellOnScreen(size_t position) const {
         GuiWindow *w = window();
-        if (w == nullptr) return Rect();
-        const Rect s = w->screenRect();
-        if (s.width == 0) return Rect();
-        const Rect t = trayRect();
-        return Rect{uint16_t(s.x + t.x + position * TrayRow::CellWidth), uint16_t(s.y + t.y), TrayRow::CellWidth,
-                    t.height};
+        if (w == nullptr || w->screenRect().width == 0) return Rect();
+        const Rect  t = trayRect();
+        const Point at = mapToGlobal(Point{int32_t(t.x + position * TrayRow::CellWidth), t.y});
+        return Rect{uint16_t(at.x), uint16_t(at.y), TrayRow::CellWidth, t.height};
 }
 
 // ---- The clock
@@ -324,7 +322,7 @@ void NotifyArea::tick() {
                 (void)_time.assign(text.view());
                 // Wider or narrower (9:59 to 10:00, %l's space giving way to a digit; the first time
                 // read): laid out again, or the clock doesn't fit its room and isn't drawn.
-                if (sizeHint().width != geometry().width) _row.relayout();
+                if (sizeHint().width != rect().width) _row.relayout();
                 update();
         }
         text.clear();
@@ -348,15 +346,14 @@ void NotifyArea::iconChanged(int position) {
         if (position < 0) return;
         // Its cell alone (the CPU meter's, several a second): what a VNC viewer is sent.
         const Rect t = trayRect();
-        GuiWindow *w = window();
-        if (w != nullptr && !t.isEmpty())
-                w->invalidate(Rect{uint16_t(t.x + position * TrayRow::CellWidth), t.y, TrayRow::CellWidth, t.height});
+        if (!t.isEmpty())
+                update(Rect{uint16_t(t.x + position * TrayRow::CellWidth), t.y, TrayRow::CellWidth, t.height});
         if (position == _hovered) _app.toolTipChanged(this); // its new text, if showing
         return;
 }
 
 void NotifyArea::refresh() {
-        if (sizeHint().width != geometry().width) {
+        if (sizeHint().width != rect().width) {
                 _row.relayout(); // resized() tells the programs where
         } else {
                 _toldAt = Rect(); // painting tells them
@@ -381,7 +378,7 @@ void NotifyArea::movedDue(void *arg) {
 }
 
 void NotifyArea::paint(Painter &painter) {
-        const Rect    &g = geometry();
+        const Rect    &g = rect();
         const uint32_t face = painter.palette().color(Role::Face);
         drawBevel(painter, g, Bevel::Style::Status); // sunk into the bar
         (void)painter.fill(Bevel::inside(g, Bevel::Style::Status), face);
@@ -432,8 +429,10 @@ void NotifyArea::mousePressed(const WindowManager::MouseEvent &event) {
         const int p = iconAt(event.x);
         if (p < 0) {
                 // Outside the icons (the clock, the edges): the panel's.
-                if (event.button == PointerEvent::Right && _menuAsked != nullptr)
-                        _menuAsked(_menuArg, event.x, event.y);
+                if (event.button == PointerEvent::Right && _menuAsked != nullptr) {
+                        const Point at = mapToWindow(Point{event.x, event.y}); // the panel's window's
+                        _menuAsked(_menuArg, at.x, at.y);
+                }
                 return;
         }
         if (event.button == PointerEvent::Middle) {

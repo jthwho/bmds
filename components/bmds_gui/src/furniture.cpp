@@ -31,7 +31,7 @@ namespace {
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
-                                const Rect          &r = geometry();
+                                const Rect          &r = rect();
                                 (void)painter.fill(r, p.color(Role::Face));
                                 const uint16_t u = GuiStyle::unit(); // each line's thickness
                                 const uint16_t in = uint16_t(UiScale::px(2));
@@ -154,11 +154,11 @@ void Splitter::setPosition(uint16_t firstSize) {
 }
 
 uint16_t Splitter::length() const {
-        return _orientation == Orientation::Horizontal ? geometry().width : geometry().height;
+        return _orientation == Orientation::Horizontal ? rect().width : rect().height;
 }
 
 Rect Splitter::handle() const {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         if (alone() != nullptr) return Rect();
         return _orientation == Orientation::Horizontal
                        ? Rect{uint16_t(r.x + _position), r.y, SplitterLayout::Handle, r.height}
@@ -179,7 +179,7 @@ Widget *Splitter::alone() const {
 }
 
 void Splitter::place() {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         if (Widget *only = alone(); only != nullptr) {
                 only->setGeometry(r);
                 update();
@@ -204,7 +204,7 @@ void Splitter::paint(Painter &painter) {
         // The handle, and where no side is (none set, or no room).
         (void)painter.fill(handle(), painter.palette().color(Role::Face));
         if (_first == nullptr || _second == nullptr) {
-                const Rect &r = geometry();
+                const Rect &r = rect();
                 Region      rest;
                 rest.add(r);
                 for (Widget *side : {_first, _second}) {
@@ -232,7 +232,7 @@ void Splitter::mousePressed(const WindowManager::MouseEvent &event) {
 
 void Splitter::mouseMoved(const WindowManager::MouseEvent &event) {
         if (_grab < 0) return;
-        const Rect &r = geometry();
+        const Rect &r = rect();
         const int   to = (_orientation == Orientation::Horizontal ? event.x - r.x : event.y - r.y) - _grab;
         const auto  wanted = static_cast<uint16_t>(to < 0 ? 0 : to > UINT16_MAX ? UINT16_MAX : to);
         if (SplitterLayout::firstSize(wanted, length(), _leastFirst, _leastSecond,
@@ -260,7 +260,7 @@ WindowManager::Pointer Splitter::pointerAt(int x, int y) const {
 ProgressBar::ProgressBar(Widget *parent) : Widget(parent) {}
 
 uint16_t ProgressBar::inner() const {
-        const uint16_t w = geometry().width;
+        const uint16_t w = rect().width;
         // The bevel and 3 pixels each side (devplan/uiscale.md: both at the scale).
         const uint16_t side = uint16_t(Bevel::width(Bevel::Style::Status) + UiScale::px(3));
         return static_cast<uint16_t>(w > 2 * side ? w - 2 * side : 0);
@@ -286,7 +286,7 @@ GuiSize ProgressBar::sizeHint() const {
 
 void ProgressBar::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &r = geometry();
+        const Rect          &r = rect();
         drawBevel(painter, r, Bevel::Style::Status);
         const Rect in = Bevel::inside(r, Bevel::Style::Status);
         (void)painter.fill(in, p.color(Role::Face));

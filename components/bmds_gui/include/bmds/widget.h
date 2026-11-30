@@ -194,12 +194,17 @@ struct GuiSize {
  * @brief Something drawn in a window that may take the mouse and keys
  *        (`devplan/gui.md` §4b).
  *
- * A widget has a rectangle in its window's client area (window coordinates),
- * a parent, and children in the order they were made. A widget made with
- * `create()` belongs to its parent, which destroys it (Qt's model); the
- * rest are the caller's. `update()` asks for its rectangle to be redrawn;
- * `paint()` draws it (on the window manager's task, the application's lock
- * held), and must keep inside its rectangle.
+ * A widget has a rectangle in its parent (`geometry()`: in the parent's
+ * content, `childOffset()`), a parent, and children in the order they were
+ * made (`devplan/widget-coordinates.md`). It paints and takes events in its
+ * own coordinates (`rect()`: from 0, 0); the translation functions map points
+ * between widgets, the window's client area and the screen, as Qt's do. A
+ * widget's x in its parent is on a 4-pixel column (layouts place them so), so
+ * its own columns are the surface's, as text needs. A widget made with
+ * `create()` belongs to its parent, which destroys it (Qt's model); the rest
+ * are the caller's. `update()` asks for its rectangle to be redrawn; `paint()`
+ * draws it (on the window manager's task, the application's lock held), and
+ * must keep inside `rect()`.
  *
  * @par Thread Safety
  * The application's lock (handlers and drawing hold it).
@@ -240,11 +245,92 @@ class Widget {
                 /** @brief Returns its next sibling, or null. */
                 Widget *next() const { return _next; }
 
-                /** @brief Returns its rectangle in the window. */
+                /**
+                 * @brief Returns its rectangle in its parent's content (the parent's own
+                 *        coordinates less its `childOffset()` for it); for the root, in the window.
+                 */
                 const Rect &geometry() const { return _rect; }
 
-                /** @brief Moves and sizes it; `resized()` follows a change of size. */
+                /**
+                 * @brief Moves and sizes it in its parent's content; `resized()` follows a change
+                 *        of size. Its children move with it (they are its own).
+                 */
                 void setGeometry(const Rect &rect);
+
+                /** @brief Moves it in its parent's content (`setGeometry()` keeping its size). */
+                void move(uint16_t x, uint16_t y) { setGeometry(Rect{x, y, _rect.width, _rect.height}); }
+
+                /** @brief Sizes it, its corner kept. */
+                void resize(uint16_t width, uint16_t height) { setGeometry(Rect{_rect.x, _rect.y, width, height}); }
+
+                /** @brief Returns its rectangle in its own coordinates: from 0, 0, its size. */
+                Rect rect() const { return Rect{0, 0, _rect.width, _rect.height}; }
+
+                /** @brief Returns its size. */
+                GuiSize size() const { return GuiSize{_rect.width, _rect.height}; }
+
+                /**
+                 * @brief Returns its corner in its parent's own coordinates: its geometry's, plus
+                 *        the parent's offset for it (left of or above the parent while it scrolls
+                 *        out of sight).
+                 */
+                Point pos() const;
+
+                /**
+                 * @brief Returns where @p child's coordinates (its geometry's) start in its own:
+                 *        0, 0 by default; for a scroll area's content, its viewport's corner less
+                 *        its scroll (so a scroll moves no child), and 0, 0 for its bars.
+                 */
+                virtual Point childOffset(const Widget &child) const {
+                        (void)child;
+                        return Point{};
+                }
+
+                /** @brief Returns @p p (its coordinates) in its parent's own (a root's: the window's). */
+                Point mapToParent(Point p) const { return p + pos(); }
+
+                /** @brief Returns @p p (its parent's own coordinates) in its own. */
+                Point mapFromParent(Point p) const { return p - pos(); }
+
+                /**
+                 * @brief Returns @p p (its coordinates) in @p ancestor's own (one of its parents,
+                 *        or itself; not one: the window's).
+                 */
+                Point mapTo(const Widget *ancestor, Point p) const;
+
+                /** @brief Returns @p p (@p ancestor's own coordinates) in its own. */
+                Point mapFrom(const Widget *ancestor, Point p) const;
+
+                /** @brief Returns @p p (its coordinates) in its window's client area. */
+                Point mapToWindow(Point p) const { return mapTo(nullptr, p); }
+
+                /** @brief Returns @p p (its window's client area) in its own coordinates. */
+                Point mapFromWindow(Point p) const { return mapFrom(nullptr, p); }
+
+                /** @brief Returns @p p (its coordinates) on the screen (its window's place, as last known). */
+                Point mapToGlobal(Point p) const;
+
+                /** @brief Returns @p p (on the screen) in its own coordinates. */
+                Point mapFromGlobal(Point p) const;
+
+                /** @brief Returns its rectangle in its window's client area (signed: it may be partly out). */
+                SignedRect windowRect() const {
+                        const Point at = mapToWindow(Point{});
+                        return SignedRect(at.x, at.y, _rect.width, _rect.height);
+                }
+
+                /**
+                 * @brief Returns what of it shows in its window's client area: its rectangle cut by
+                 *        each parent's `childClip()` and the window; empty if none (or hidden, or
+                 *        in no window). What `update()` redraws.
+                 */
+                Rect visibleRect() const;
+
+                /** @brief Returns what of @p area (its own coordinates) shows in its window, as `visibleRect()`. */
+                Rect visibleRect(const Rect &area) const;
+
+                /** @brief Asks for @p area (its own coordinates) to be redrawn, as much as shows. */
+                void update(const Rect &area);
 
                 /** @brief Returns true unless hidden. */
                 bool isVisible() const { return _visible; }
@@ -323,14 +409,14 @@ class Widget {
                 void setMaximumWidth(GuiLength width) { _maxWidth = width; }
 
                 /**
-                 * @brief Returns the deepest visible child at (@p x, @p y) (window
+                 * @brief Returns the deepest visible child at (@p x, @p y) (its own
                  *        coordinates), or itself; a child is found only inside its
                  *        clip (`childClip()`).
                  */
                 Widget *widgetAt(int x, int y);
 
                 /**
-                 * @brief Returns true, and in @p clip (window coordinates) where
+                 * @brief Returns true, and in @p clip (its own coordinates) where
                  *        @p child and what is in it are drawn and take the mouse, if
                  *        @p child is kept inside a rectangle (a `ScrollView`'s rows, in
                  *        its viewport); false (the default): drawn whole.
@@ -381,7 +467,7 @@ class Widget {
                                         Wheel,   ///< The wheel turned over it (`notches`, away positive).
                                 };
                                 Type type = Type::Context;
-                                int  x = 0; ///< `Context`: in its window's client area.
+                                int  x = 0; ///< `Context`: in the coordinates of the widget asked.
                                 int  y = 0;
                                 int  notches = 0;
                 };
@@ -428,7 +514,7 @@ class Widget {
                         return false;
                 }
 
-                /** @brief A button went down over it. */
+                /** @brief A button went down over it (the event in its own coordinates, as are all its events). */
                 virtual void mousePressed(const WindowManager::MouseEvent &event) { (void)event; }
 
                 /** @brief The button pressed over it came up (anywhere). */
@@ -467,12 +553,14 @@ class Widget {
                 }
 
                 /**
-                 * @brief Returns the pointer's shape over (@p x, @p y) (window
+                 * @brief Returns the pointer's shape over (@p x, @p y) (its own
                  *        coordinates) of it: its parent's by default (the window's
                  *        own, from its config).
                  */
                 virtual WindowManager::Pointer pointerAt(int x, int y) const {
-                        return _parent != nullptr ? _parent->pointerAt(x, y) : WindowManager::Pointer::Arrow;
+                        if (_parent == nullptr) return WindowManager::Pointer::Arrow;
+                        const Point p = mapToParent(Point{x, y});
+                        return _parent->pointerAt(p.x, p.y);
                 }
 
                 /** @brief A key typed while it has the window's focus. @return True if used. */
@@ -506,7 +594,7 @@ class Widget {
                 virtual bool acceptsText() const { return false; }
 
                 /**
-                 * @brief A touch screen's contact (window coordinates), for a widget its window
+                 * @brief A touch screen's contact (its own coordinates), for a widget its window
                  *        takes touch for (`GuiWindow::setTouchWidget()`): every contact of a
                  *        gesture whose first finger went down on it, until all have lifted
                  *        (devplan/tablet.md §6). Such a gesture makes no mouse events.
@@ -563,8 +651,8 @@ class Widget {
                 void setWindow(GuiWindow *window) { _window = window; }
 
                 /**
-                 * @brief Fills what of @p area its visible children don't cover with
-                 *        @p rgb: a container's gaps, without drawing under them.
+                 * @brief Fills what of @p area (its own coordinates) its visible children
+                 *        don't cover with @p rgb: a container's gaps, without drawing under them.
                  */
                 void fillOutsideChildren(Painter &painter, const Rect &area, uint32_t rgb) const;
 
@@ -579,6 +667,9 @@ class Widget {
                 void add(Widget *child);
                 void remove(Widget *child);
                 void restyleTree();
+                // @p area (its coordinates) in the window, cut by its parents' clips and the window;
+                // empty if a parent is hidden (or it is, unless @p evenHidden).
+                Rect shownInWindow(const Rect &area, bool evenHidden) const;
 
                 OwnFont   *_ownFont = nullptr;
                 Widget    *_parent = nullptr;

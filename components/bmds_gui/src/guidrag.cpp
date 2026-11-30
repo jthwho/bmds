@@ -24,6 +24,11 @@ BMDS_NAMESPACE_BEGIN
 
 // ---- GuiDropEvent
 
+void GuiDropEvent::setTarget(const Widget &widget) {
+        _origin = widget.mapToWindow(Point{});
+        return;
+}
+
 Widget *GuiDropEvent::source() const {
         return _e.own ? _window.application().dragSource(_e.drag) : nullptr;
 }

@@ -106,7 +106,7 @@ Error Dialog::open() {
 }
 
 void Dialog::resized() {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         if (g.width < 2 * Margin || g.height < 2 * Margin) return;
         const uint16_t buttonsTop =
                 static_cast<uint16_t>(g.height > Margin + buttonHeight() ? g.height - Margin - buttonHeight() : 0);
@@ -163,7 +163,7 @@ bool Dialog::keyPressed(const KeyEvent &event) {
 }
 
 void Dialog::paint(Painter &painter) {
-        (void)painter.fill(geometry(), painter.palette().color(Role::Face));
+        (void)painter.fill(rect(), painter.palette().color(Role::Face));
         return;
 }
 

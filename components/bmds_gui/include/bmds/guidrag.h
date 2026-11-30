@@ -51,7 +51,7 @@ struct GuiDrag {
 /**
  * @brief A drag over a widget, as it is told (`Widget::dragMoved()`,
  *        `Widget::dropped()`, `devplan/clipboard.md` §5d). Positions are the
- *        window's. The widget answers with `accept()` (or `ignore()`); a drop
+ *        widget's own (`devplan/widget-coordinates.md`). The widget answers with `accept()` (or `ignore()`); a drop
  *        is read with `read()`, then `finish()`ed once.
  *
  * @par Thread Safety
@@ -64,8 +64,11 @@ class GuiDropEvent {
                 GuiDropEvent(GuiWindow &window, const WindowManager::DropEvent &event) : _window(window), _e(event) {}
 
                 Type     type() const { return _e.type; }
-                int      x() const { return _e.x; }
-                int      y() const { return _e.y; }
+                int      x() const { return _e.x - _origin.x; }
+                int      y() const { return _e.y - _origin.y; }
+
+                /** @brief Makes the positions @p widget's own (the window does, before it is told). */
+                void     setTarget(const Widget &widget);
                 uint8_t  actions() const { return _e.actions; }
                 uint8_t  modifiers() const { return _e.modifiers; }
                 uint32_t drag() const { return _e.drag; }
@@ -106,6 +109,7 @@ class GuiDropEvent {
         private:
                 GuiWindow               &_window;
                 WindowManager::DropEvent _e;
+                Point                    _origin; // the target's corner in the window
                 DropAction               _answer = DropAction::None;
 };
 
@@ -128,10 +132,10 @@ class DragPicture {
                 /** @brief Returns true if its memory came. */
                 bool isValid() const { return !_pixels.isEmpty(); }
 
-                /** @brief Returns its box (window coordinates). */
+                /** @brief Returns its box (the source widget's coordinates). */
                 const DragImage::Box &box() const { return _box; }
 
-                /** @brief Draws @p icon with its top-left corner at window (@p x, @p y), ghosted. */
+                /** @brief Draws @p icon with its top-left corner at (@p x, @p y) (the source widget's coordinates), ghosted. */
                 void icon(int x, int y, const Icon &icon);
 
                 /** @brief Fills a rectangle with @p rgb, ghosted. */
@@ -144,7 +148,7 @@ class DragPicture {
                 void badge(int right, int top, size_t count);
 
                 /**
-                 * @brief Trims it to what was drawn, with the pointer at window (@p x, @p y)
+                 * @brief Trims it to what was drawn, with the pointer at (@p x, @p y) (the source widget's)
                  *        kept inside.
                  * @return False if nothing was drawn.
                  */
@@ -157,7 +161,7 @@ class DragPicture {
                 uint8_t         hotY() const { return _hotY; }
 
         private:
-                void put(int x, int y, uint32_t argb); // window coordinates, over what is there
+                void put(int x, int y, uint32_t argb); // the source widget's coordinates, over what is there
 
                 DragImage::Box _box;
                 List<uint32_t> _pixels{MemSpace::Psram};

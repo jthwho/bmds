@@ -96,7 +96,7 @@ GuiSize ComboBox::sizeHint() const {
 
 void ComboBox::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         (void)painter.fill(g, p.color(Role::Face));
         if (g.width < 2 * ArrowWidth || g.height < UiScale::px(8)) return;
         drawBevel(painter, g, Bevel::Style::Field);
@@ -147,8 +147,8 @@ void ComboBox::open() {
                 }
                 (void)_menu->addItem(StringView(text, n), int(i), int(i) == _current ? MenuLayout::Checked : 0);
         }
-        const Rect &g = geometry();
-        const Rect  s = w->screenRect();
+        const Rect &g = rect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         if (_menu->popup(Rect{uint16_t(s.x + g.x), uint16_t(s.y + g.y), g.width, g.height}).isOk())
                 _menu->highlightFirst();
         return;

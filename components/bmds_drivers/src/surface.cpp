@@ -176,6 +176,7 @@ Error Surface::start(uint16_t width, uint16_t height, Buffering buffering, Memor
 void Surface::stop() {
         _chain.stop();
         _widen.stop();
+        _narrow.stop();
         if (_ppa != nullptr) {
                 _ppa->~Ppa(); // waits for a job under way
                 Memory::free(_ppa);
@@ -258,6 +259,54 @@ Error Surface::setTurn(Turn turn) {
 uint8_t *Surface::back() const {
         if (_buffering == Buffering::Single || _turned) return _buffers[0];
         return _buffers[_front.load(std::memory_order_acquire) ^ 1];
+}
+
+Error Surface::compareScan(ScanComparison &out) const {
+        out = ScanComparison{};
+        if (!_turned || _shownHeight != _height || _buffers[0] == nullptr) return Error::NotSupported;
+        const uint8_t *scan = scanned();
+        const uint16_t sw = scanWidth();
+        // What the scan's DMA and the PPA wrote, not what the cache kept of it.
+        (void)esp_cache_msync(const_cast<uint8_t *>(scan), size_t(sw) * scanHeight() * 2,
+                              ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        const auto close = [](int a, int b, int step) {
+                return a - b <= step && b - a <= step;
+        };
+        for (uint16_t y = 0; y < _height; ++y) {
+                const uint8_t *row = _buffers[0] + size_t(y) * _width * BytesPerPixel;
+                for (uint16_t x = 0; x < _width; ++x) {
+                        // Where it lands: clockwise, (x, y) goes to (height - 1 - y, x).
+                        uint16_t sx = x, sy = y;
+                        switch (_turn) {
+                                case Turn::Cw90:
+                                        sx = uint16_t(_height - 1 - y);
+                                        sy = x;
+                                        break;
+                                case Turn::Half:
+                                        sx = uint16_t(_width - 1 - x);
+                                        sy = uint16_t(_height - 1 - y);
+                                        break;
+                                case Turn::Ccw90:
+                                        sx = y;
+                                        sy = uint16_t(_width - 1 - x);
+                                        break;
+                                case Turn::None: break;
+                        }
+                        const uint8_t *p = row + size_t(x) * BytesPerPixel; // B, G, R
+                        const uint16_t v =
+                                uint16_t(scan[(size_t(sy) * sw + sx) * 2] | scan[(size_t(sy) * sw + sx) * 2 + 1] << 8);
+                        const int r = (v >> 11) << 3, g = ((v >> 5) & 0x3f) << 2, b = (v & 0x1f) << 3;
+                        ++out.pixels;
+                        if (close(r, p[2] & 0xf8, 8) && close(g, p[1] & 0xfc, 4) && close(b, p[0] & 0xf8, 8)) continue;
+                        if (out.differ++ == 0) {
+                                out.firstX = x;
+                                out.firstY = y;
+                                out.drawn = uint32_t(p[2]) << 16 | uint32_t(p[1]) << 8 | p[0];
+                                out.scanned = v;
+                        }
+                }
+        }
+        return Error::Ok;
 }
 
 BlitChain::Picture Surface::picture(const uint8_t *buffer) const {
@@ -1347,6 +1396,32 @@ Error Surface::turnTiles(const uint32_t *tiles, uint8_t *to, const Deadline &dea
                 _stats.turnPixels += uint32_t(_width) * rows;
                 tiles = nullptr; // done
         }
+        if (tiles != nullptr && _turn == Turn::None) {
+                // Upright: its changes copied by the 2D-DMA, narrowed to RGB565 on the way, ~8 times
+                // the PPA's 14.8 Mpixel/s (devplan/tablet-shell.md §4.6 item 3); the PPA if the
+                // chain can't start.
+                Error ready = _narrow.isStarted() ? Error::Ok
+                                                  : _narrow.start(BlitChain::Conversion::Rgb888ToRgb565, MaxPieces);
+                if (ready.isOk()) {
+                        const BlitChain::Picture source = picture(_buffers[0]);
+                        const BlitChain::Picture target{to, scanWidth(), scanHeight(), 2};
+                        forEachTileRect(tiles, [&](const Rect &r) {
+                                if (err.isError()) return;
+                                err = _narrow.add(source, r.x, r.y, target, r.x, r.y, r.width, r.height);
+                                if (err == Error::Full) {
+                                        err = _narrow.run(remainingMs(deadline));
+                                        if (err.isOk())
+                                                err = _narrow.add(source, r.x, r.y, target, r.x, r.y, r.width,
+                                                                  r.height);
+                                }
+                                ++_stats.turnJobs;
+                                _stats.turnPixels += r.area();
+                                return;
+                        });
+                        if (err.isOk()) err = _narrow.run(remainingMs(deadline));
+                        tiles = nullptr; // done
+                }
+        }
         if (tiles != nullptr)
                 forEachTileRect(tiles, [&](const Rect &r) {
                         if (err.isError()) return;
@@ -1372,7 +1447,7 @@ Error Surface::turnTiles(const uint32_t *tiles, uint8_t *to, const Deadline &dea
                         _stats.turnPixels += r.area();
                         return;
                 });
-        if (err.isOk()) err = _ppa->wait(remainingMs(deadline));
+        if (err.isOk() && _ppa != nullptr) err = _ppa->wait(remainingMs(deadline));
         const auto us = static_cast<uint32_t>(esp_timer_get_time() - started);
         _stats.turnUs += us;
         if (us > _stats.turnUsMax) _stats.turnUsMax = us;

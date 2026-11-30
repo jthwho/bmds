@@ -247,13 +247,13 @@ void TabWidget::userSet(size_t index) {
 }
 
 Rect TabWidget::rowRect() const {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         if (g.width < 2 * Start) return Rect{g.x, g.y, 0, rowHeight()};
         return Rect{uint16_t(g.x + Start), g.y, uint16_t(g.width - 2 * Start), rowHeight()};
 }
 
 Rect TabWidget::pageRect() const {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         if (!_barVisible) return g;
         if (g.width < 2 * Inset || g.height < rowHeight() + 2 * Inset) return Rect{g.x, g.y, 0, 0};
         return Rect{uint16_t(g.x + Inset), uint16_t(g.y + rowHeight() + Inset), uint16_t(g.width - 2 * Inset),
@@ -298,8 +298,8 @@ void TabWidget::scrollTo(uint32_t scroll) {
         _scroll = scroll;
         syncFirst();
         GuiWindow  *w = window();
-        const Rect &g = geometry();
-        if (w != nullptr && _barVisible) w->invalidate(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
+        const Rect &g = rect();
+        if (w != nullptr && _barVisible) update(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
         return;
 }
 
@@ -323,7 +323,7 @@ GuiSize TabWidget::sizeHint() const {
 }
 
 TabRow::Hit TabWidget::hitAt(int x, int y) const {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         if (!_barVisible || y < int(g.y) || y >= int(g.y) + rowHeight()) return TabRow::Hit{};
         return TabRow::hit(Span<const uint32_t>(_lefts, _count), Span<const uint16_t>(_widths, _count),
                            Span<const uint16_t>(_closes, _count), _scroll, _bar, x - int(rowRect().x));
@@ -331,7 +331,7 @@ TabRow::Hit TabWidget::hitAt(int x, int y) const {
 
 void TabWidget::paintTab(Painter &painter, size_t i, int x0, bool on) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         const Tab           &t = _tabs[i];
         const uint32_t       face = p.color(Role::Face);
         const uint32_t       light = p.color(Role::FaceHighlight), shadow = p.color(Role::FaceShadow),
@@ -415,7 +415,7 @@ void TabWidget::paintTab(Painter &painter, size_t i, int x0, bool on) {
 void TabWidget::paintButtons(Painter &painter, const Rect &row) {
         if (!_bar.buttons) return;
         const WindowPalette  &p = painter.palette();
-        const Rect           &g = geometry();
+        const Rect           &g = rect();
         const uint32_t        most = TabRow::maxScroll(Span<const uint32_t>(_lefts, _count), _content, _bar);
         const GuiStyle::Arrow ways[] = {GuiStyle::Arrow::Left, GuiStyle::Arrow::Right, GuiStyle::Arrow::Down};
         const bool            usable[] = {_scroll > 0, _scroll < most, true};
@@ -433,7 +433,7 @@ void TabWidget::paintButtons(Painter &painter, const Rect &row) {
 
 void TabWidget::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         (void)painter.fill(g, p.color(Role::Face));
         if (!_barVisible || g.height <= rowHeight()) return;
         // The pages' frame, under the row.
@@ -489,8 +489,10 @@ void TabWidget::mousePressed(const WindowManager::MouseEvent &event) {
                 if (_tabs[hit.tab].closable && _closeRequested != nullptr)
                         _closeRequested(_closeRequestedArg, *this, size_t(hit.tab));
         } else if (event.button == PointerEvent::Right && onTab) {
-                if (_menuRequested != nullptr)
-                        _menuRequested(_menuRequestedArg, *this, size_t(hit.tab), event.x, event.y);
+                if (_menuRequested != nullptr) {
+                        const Point at = mapToWindow(Point{event.x, event.y}); // the callback's: the window's
+                        _menuRequested(_menuRequestedArg, *this, size_t(hit.tab), at.x, at.y);
+                }
         }
         return;
 }
@@ -507,7 +509,7 @@ void TabWidget::mouseReleased(const WindowManager::MouseEvent &event) {
 }
 
 void TabWidget::mouseMoved(const WindowManager::MouseEvent &event) {
-        const Rect &g = geometry();
+        const Rect &g = rect();
         _hoverRow = _barVisible && event.y >= int(g.y) && event.y < int(g.y) + rowHeight();
         const TabRow::Hit hit = hitAt(event.x, event.y);
         // The close button shows on the tab under the pointer, lit on itself: redrawn as either changes.
@@ -516,7 +518,7 @@ void TabWidget::mouseMoved(const WindowManager::MouseEvent &event) {
         _hoverTab = hit.tab;
         _hoverKind = hit.kind;
         GuiWindow *w = window();
-        if (redraw && w != nullptr) w->invalidate(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
+        if (redraw && w != nullptr) update(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
         return;
 }
 
@@ -525,8 +527,8 @@ void TabWidget::mouseLeft() {
         if (_hoverTab < 0) return;
         _hoverTab = -1;
         _hoverKind = Kind::None;
-        const Rect &g = geometry();
-        if (GuiWindow *w = window(); w != nullptr) w->invalidate(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
+        const Rect &g = rect();
+        if (GuiWindow *w = window(); w != nullptr) update(Rect{g.x, g.y, g.width, uint16_t(rowHeight() + 2)});
         return;
 }
 
@@ -573,8 +575,8 @@ void TabWidget::openList() {
                 }
                 (void)_list->addItem(StringView(text, n), int(i), i == _current ? MenuLayout::Checked : 0);
         }
-        const Rect &g = geometry();
-        const Rect  s = w->screenRect();
+        const Rect &g = rect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         const Rect  row = rowRect();
         const Rect  button{uint16_t(s.x + row.x + _bar.view + 2 * TabRow::ButtonWidth), uint16_t(s.y + g.y),
                           TabRow::ButtonWidth, rowHeight()};

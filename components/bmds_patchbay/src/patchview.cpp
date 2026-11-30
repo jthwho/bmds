@@ -136,7 +136,7 @@ GuiSize PatchView::sizeHint() const {
 }
 
 PatchView::Layout PatchView::layout() const {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         Layout      l;
         int         w = (int(r.width) - 2 * Margin) * 3 / 8;
         if (w > 320) w = 320;
@@ -239,7 +239,7 @@ void PatchView::drawSide(Painter &painter, const Layout &l, Side side) const {
 
 void PatchView::paint(Painter &painter) {
         const WindowPalette &pal = painter.palette();
-        const Rect          &r = geometry();
+        const Rect          &r = rect();
         const uint32_t       face = pal.color(Role::Face);
         (void)painter.fill(r, face);
         const Layout  l = layout();
@@ -400,10 +400,9 @@ void PatchView::openMenu(Side side, int index, int x, int y) {
                 (void)_menu.addSeparator();
                 (void)_menu.addItem("Disconnect All", DisconnectAll);
         }
-        const GuiWindow *w = window();
-        if (w == nullptr) return;
-        const Rect s = w->screenRect();
-        (void)_menu.popup(Rect{uint16_t(s.x + x), uint16_t(s.y + y), 0, 0});
+        if (window() == nullptr) return;
+        const Point at = mapToGlobal(Point{x, y}); // the press, its own point, on the screen
+        (void)_menu.popup(Rect{uint16_t(at.x), uint16_t(at.y), 0, 0});
         return;
 }
 

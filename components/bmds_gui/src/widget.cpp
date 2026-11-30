@@ -184,25 +184,70 @@ GuiWindow *Widget::window() const {
         return w->_window;
 }
 
+// devplan/widget-coordinates.md: its children are in its own coordinates, so a move takes them
+// along without touching them.
 void Widget::setGeometry(const Rect &rect) {
         if (rect == _rect) return;
         update(); // where it was
-        const bool    sized = rect.width != _rect.width || rect.height != _rect.height;
-        const int32_t dx = int32_t(rect.x) - _rect.x, dy = int32_t(rect.y) - _rect.y;
+        const bool sized = rect.width != _rect.width || rect.height != _rect.height;
         _rect = rect;
         update();
-        if (sized) {
-                resized(); // laid out again, children and all
-        } else {
-                // Moved only: the children (in the window's coordinates, as it is) go with it, or a
-                // layout moved down a window's resize would leave its contents behind.
-                for (Widget *c = _first; c != nullptr; c = c->_next) {
-                        const Rect   &g = c->_rect;
-                        const int32_t x = int32_t(g.x) + dx, y = int32_t(g.y) + dy;
-                        c->setGeometry(Rect{uint16_t(x < 0 ? 0 : x), uint16_t(y < 0 ? 0 : y), g.width, g.height});
-                }
-        }
+        if (sized) resized(); // laid out again, children and all
         return;
+}
+
+Point Widget::pos() const {
+        const Point at{_rect.x, _rect.y};
+        return _parent != nullptr ? at + _parent->childOffset(*this) : at;
+}
+
+Point Widget::mapTo(const Widget *ancestor, Point p) const {
+        for (const Widget *w = this; w != nullptr && w != ancestor; w = w->_parent) p = w->mapToParent(p);
+        return p;
+}
+
+Point Widget::mapFrom(const Widget *ancestor, Point p) const {
+        // Down from the ancestor: its own coordinates less each widget's place on the way.
+        for (const Widget *w = this; w != nullptr && w != ancestor; w = w->_parent) p = p - w->pos();
+        return p;
+}
+
+Point Widget::mapToGlobal(Point p) const {
+        const GuiWindow *w = window();
+        const Rect       s = w != nullptr ? w->screenRect() : Rect{};
+        return mapToWindow(p) + Point{s.x, s.y};
+}
+
+Point Widget::mapFromGlobal(Point p) const {
+        const GuiWindow *w = window();
+        const Rect       s = w != nullptr ? w->screenRect() : Rect{};
+        return mapFromWindow(p - Point{s.x, s.y});
+}
+
+Rect Widget::shownInWindow(const Rect &area, bool evenHidden) const {
+        if (area.isEmpty() || (!evenHidden && !_visible)) return Rect{};
+        SignedRect r(area);
+        for (const Widget *w = this; w->_parent != nullptr; w = w->_parent) {
+                const Widget *p = w->_parent;
+                if (!p->_visible) return Rect{};
+                r = r.translated(w->pos());
+                Rect clip;
+                if (p->childClip(*w, clip)) r = r.intersected(SignedRect(clip));
+                if (r.isEmpty()) return Rect{};
+        }
+        // The root's geometry is in the window: cut to it.
+        const Widget *root = this;
+        while (root->_parent != nullptr) root = root->_parent;
+        r = r.translated(Point{root->_rect.x, root->_rect.y});
+        return r.intersected(SignedRect(root->_rect)).clipped();
+}
+
+Rect Widget::visibleRect() const {
+        return visibleRect(rect());
+}
+
+Rect Widget::visibleRect(const Rect &area) const {
+        return window() != nullptr ? shownInWindow(area, false) : Rect{};
 }
 
 void Widget::setVisible(bool visible) {
@@ -231,8 +276,16 @@ void Widget::setFocus() {
 }
 
 void Widget::update() {
+        update(rect());
+        return;
+}
+
+// What it covers, hidden or not (a hidden widget asks for what was under it).
+void Widget::update(const Rect &area) {
         GuiWindow *w = window();
-        if (w != nullptr && !_rect.isEmpty()) w->invalidate(_rect);
+        if (w == nullptr) return;
+        const Rect shown = shownInWindow(area, true);
+        if (!shown.isEmpty()) w->invalidate(shown);
         return;
 }
 
@@ -246,10 +299,12 @@ namespace {
 
 Widget *Widget::widgetAt(int x, int y) {
         for (Widget *c = _first; c != nullptr; c = c->_next) {
-                if (!c->_visible || !hits(c->_rect, x, y)) continue;
+                if (!c->_visible) continue;
+                const Point p = c->mapFromParent(Point{x, y});
+                if (!hits(c->rect(), p.x, p.y)) continue;
                 Rect clip;
                 if (childClip(*c, clip) && !hits(clip, x, y)) continue;
-                return c->widgetAt(x, y);
+                return c->widgetAt(p.x, p.y);
         }
         return this;
 }
@@ -258,11 +313,18 @@ void Widget::fillOutsideChildren(Painter &painter, const Rect &area, uint32_t rg
         Region gaps;
         gaps.add(area);
         for (Widget *c = _first; c != nullptr; c = c->_next) {
-                if (!c->_visible || !c->_rect.intersects(area)) continue;
+                if (!c->_visible) continue;
+                // What it covers here: its place, inside its clip.
+                const Point at = c->pos();
+                SignedRect  covered = SignedRect(at.x, at.y, c->_rect.width, c->_rect.height);
+                Rect        clip;
+                if (childClip(*c, clip)) covered = covered.intersected(SignedRect(clip));
+                const Rect cover = covered.intersected(SignedRect(area)).clipped();
+                if (cover.isEmpty()) continue;
                 Region rest;
                 for (const Rect &g : gaps.rects()) {
                         Rect   out[4];
-                        size_t k = subtract(g, c->_rect, out);
+                        size_t k = subtract(g, cover, out);
                         for (size_t i = 0; i < k; ++i) rest.add(out[i]);
                 }
                 gaps = rest;
@@ -366,7 +428,7 @@ GuiSize Label::sizeHint() const {
 }
 
 void Label::paint(Painter &painter) {
-        const Rect    &outer = geometry();
+        const Rect              &outer = rect();
         const Rect     r = _framed ? Bevel::inside(outer, _frame) : outer;
         const uint32_t           face = painter.palette().color(Role::Face);
         const uint32_t           bg = _highlighted ? painter.palette().color(Role::Highlight) : face;
@@ -434,10 +496,8 @@ void Button::click() {
 
 void Button::press(uint8_t which) {
         if (_pressed == nullptr) return;
-        GuiWindow *w = window();
-        const Rect s = w != nullptr ? w->screenRect() : Rect();
-        const Rect r = geometry();
-        _pressed(_pressedArg, *this, which, static_cast<uint16_t>(s.x + r.x), static_cast<uint16_t>(s.y + r.bottom()));
+        const Point at = mapToGlobal(Point{0, int32_t(rect().bottom())}); // its bottom-left corner on the screen
+        _pressed(_pressedArg, *this, which, static_cast<uint16_t>(at.x), static_cast<uint16_t>(at.y));
         return;
 }
 
@@ -490,7 +550,7 @@ GuiSize Button::sizeHint() const {
 }
 
 bool Button::inside(int x, int y) const {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         return x >= r.x && y >= r.y && uint32_t(x) < r.right() && uint32_t(y) < r.bottom();
 }
 
@@ -505,9 +565,9 @@ void Button::paint(Painter &painter) {
         GuiWindow           *window = this->window();
         const bool           isDefault = window != nullptr && window->defaultButton() == this;
         const uint16_t       u = GuiStyle::unit(); // the outline's and the focus ring's lines
-        const Rect           r = isDefault ? Rect{uint16_t(geometry().x + u), uint16_t(geometry().y + u),
-                                        uint16_t(geometry().width - 2 * u), uint16_t(geometry().height - 2 * u)}
-                                           : geometry();
+        const Rect r = isDefault ? Rect{uint16_t(rect().x + u), uint16_t(rect().y + u), uint16_t(rect().width - 2 * u),
+                                        uint16_t(rect().height - 2 * u)}
+                                 : rect();
         const bool           pressed = _down && _over;
         const bool           in = pressed || _checked; // drawn pressed in
         // The edge: raised, or sunk while pressed or checked; a flat button's only under the pointer.
@@ -523,7 +583,7 @@ void Button::paint(Painter &painter) {
         if (isDefault) {
                 // The default button's dark outline, around its bevel.
                 Rect outline[4];
-                GuiStyle::ring(geometry(), u, outline);
+                GuiStyle::ring(rect(), u, outline);
                 (void)painter.fill(Span<const Rect>(outline), p.color(Role::FaceDark));
         }
         if (edged) drawBevel(painter, r, style);
@@ -540,7 +600,7 @@ void Button::paint(Painter &painter) {
         }
         // From the button's own edge, as sizeHint() counts: a default button's outline takes a pixel,
         // which rounded up to the next column clipped its text's end.
-        uint16_t       x = columnUp(geometry().x + GuiStyle::ButtonPad);
+        uint16_t       x = columnUp(rect().x + GuiStyle::ButtonPad);
         const uint16_t ix = columnUp(r.x + GuiStyle::ButtonPad / 2); // the icon's column
         // Room for the icon where it goes (not where text would: a tool button on an odd column).
         if (_icon != nullptr && _icon->isValid() && _icon->width <= GuiStyle::IconSize &&
@@ -573,10 +633,8 @@ void Button::mousePressed(const WindowManager::MouseEvent &event) {
                 update();
         }
         if (_pressed != nullptr) {
-                GuiWindow *w = window();
-                const Rect s = w != nullptr ? w->screenRect() : Rect();
-                _pressed(_pressedArg, *this, event.button, static_cast<uint16_t>(s.x + event.x),
-                         static_cast<uint16_t>(s.y + event.y));
+                const Point at = mapToGlobal(Point{event.x, event.y});
+                _pressed(_pressedArg, *this, event.button, static_cast<uint16_t>(at.x), static_cast<uint16_t>(at.y));
         }
         return;
 }
@@ -662,7 +720,7 @@ GuiSize CheckBox::sizeHint() const {
 
 void CheckBox::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &r = geometry();
+        const Rect          &r = rect();
         const uint32_t       face = p.color(Role::Face);
         (void)painter.fill(r, face);
         // The box: a field's bevel around white (the face when disabled), the tick in the text's colour.
@@ -724,7 +782,7 @@ void CheckBox::mousePressed(const WindowManager::MouseEvent &event) {
 void CheckBox::mouseReleased(const WindowManager::MouseEvent &event) {
         if (event.button != PointerEvent::Left || !_down) return;
         _down = false;
-        const Rect &r = geometry();
+        const Rect &r = rect();
         if (event.x >= r.x && event.y >= r.y && uint32_t(event.x) < r.right() && uint32_t(event.y) < r.bottom())
                 toggle();
         return;
@@ -811,7 +869,7 @@ void BoxLayout::setDirection(Direction direction) {
 }
 
 void BoxLayout::relayout() {
-        const Rect      &g = geometry();
+        const Rect      &g = rect();
         const uint16_t   ml = margin(0), mt = margin(1), mr = margin(2), mb = margin(3);
         const Rect       r = g.width > ml + mr && g.height > mt + mb
                                      ? Rect{uint16_t(g.x + ml), uint16_t(g.y + mt), uint16_t(g.width - ml - mr),
@@ -849,8 +907,8 @@ void BoxLayout::resized() {
 
 void BoxLayout::paint(Painter &painter) {
         // Its frame, in the margins; the gaps: what's inside it less its visible children's.
-        if (_framed) drawBevel(painter, geometry(), _frame);
-        fillOutsideChildren(painter, _framed ? Bevel::inside(geometry(), _frame) : geometry(),
+        if (_framed) drawBevel(painter, rect(), _frame);
+        fillOutsideChildren(painter, _framed ? Bevel::inside(rect(), _frame) : rect(),
                             painter.palette().color(Role::Face));
         return;
 }

@@ -146,6 +146,11 @@ class DesktopWindow final : public GuiWindow {
                         return _view != nullptr && _view->placeRow(item, screenX, screenY);
                 }
 
+                /** @brief Returns (@p x, @p y) of its icon view (a drop's point there) on the screen. */
+                Point viewToGlobal(int x, int y) const {
+                        return _view != nullptr ? _view->mapToGlobal(Point{x, y}) : mapToGlobal(Point{x, y});
+                }
+
                 /** @brief Selects only item @p item (-1: none). */
                 void setSelected(int item);
 

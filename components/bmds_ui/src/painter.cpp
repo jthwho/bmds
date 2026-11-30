@@ -65,15 +65,13 @@ namespace {
 
 Painter::Painter(Painter &outer, const Rect &limit, Span<Rect> storage)
     : _surface(outer._surface), _tools(outer._tools), _timeoutMs(outer._timeoutMs), _originX(outer._originX),
-      _originY(outer._originY), _outer(&outer), _limit(limit) {
-        // The limit on the surface, its sides on columns (inward).
-        const uint32_t left = (uint32_t(limit.x) + _originX + AlignMask) & ~AlignMask;
-        const uint32_t right = (uint32_t(limit.right()) + _originX) & ~AlignMask;
-        const uint32_t bottom = uint32_t(limit.bottom()) + _originY;
+      _originY(outer._originY), _outer(&outer), _limit(outer.surfaceRect(limit)) {
+        // The limit on the surface (what of it is), its sides on columns (inward).
+        const uint32_t left = (uint32_t(_limit.x) + AlignMask) & ~AlignMask;
+        const uint32_t right = uint32_t(_limit.right()) & ~AlignMask;
         Rect           l;
-        if (!limit.isEmpty() && right > left && right <= UINT16_MAX && bottom <= UINT16_MAX)
-                l = Rect{static_cast<uint16_t>(left), static_cast<uint16_t>(limit.y + _originY),
-                         static_cast<uint16_t>(right - left), limit.height};
+        if (!_limit.isEmpty() && right > left)
+                l = Rect{static_cast<uint16_t>(left), _limit.y, static_cast<uint16_t>(right - left), _limit.height};
         size_t     n = 0;
         const auto cut = [&](Span<const Rect> from) {
                 const size_t start = n;
@@ -105,16 +103,16 @@ Rect Painter::bounds(Span<const Rect> rects) {
         return b;
 }
 
+// A surface rectangle in the painter's coordinates: its part at or past the origin (a widget's
+// painter sees none of the window left of or above the widget).
 Rect Painter::local(const Rect &r) const {
         if (r.isEmpty()) return r;
-        // A window's clip and damage are never left of or above its origin.
-        return Rect{static_cast<uint16_t>(r.x > _originX ? r.x - _originX : 0),
-                    static_cast<uint16_t>(r.y > _originY ? r.y - _originY : 0), r.width, r.height};
+        return SignedRect(int32_t(r.x) - _originX, int32_t(r.y) - _originY, r.width, r.height).clipped();
 }
 
 bool Painter::isVisible(const Rect &rect) const {
-        const Rect r{static_cast<uint16_t>(rect.x + _originX), static_cast<uint16_t>(rect.y + _originY), rect.width,
-                     rect.height};
+        const Rect r = surfaceRect(rect);
+        if (r.isEmpty()) return false;
         for (const Rect &piece : _clip)
                 if (piece.intersects(r)) return true;
         return false;
@@ -129,6 +127,22 @@ void Painter::flush(uint32_t rgb) {
 }
 
 Error Painter::fill(Span<const Rect> rects, uint32_t rgb) {
+        Rect   on[BatchRects];
+        size_t n = 0;
+        for (const Rect &rect : rects) {
+                const Rect r = surfaceRect(rect);
+                if (r.isEmpty()) continue;
+                if (n == BatchRects) {
+                        fillSurface(Span<const Rect>(on, n), rgb);
+                        n = 0;
+                }
+                on[n++] = r;
+        }
+        if (n > 0) fillSurface(Span<const Rect>(on, n), rgb);
+        return _error;
+}
+
+void Painter::fillSurface(Span<const Rect> rects, uint32_t rgb) {
         if (_outer != nullptr) {
                 // A clipped painter's clip is on columns (inward), which text and copies need; a fill
                 // takes any rectangle, so it goes through the outer painter cut to the exact limit: a
@@ -138,22 +152,15 @@ Error Painter::fill(Span<const Rect> rects, uint32_t rgb) {
                 for (const Rect &rect : rects) {
                         const Rect r = rect.intersected(_limit);
                         if (r.isEmpty()) continue;
-                        if (n == BatchRects) {
-                                note(_outer->fill(Span<const Rect>(cut, n), rgb));
-                                n = 0;
-                        }
-                        cut[n++] = r;
+                        cut[n++] = r; // as many as came: at most BatchRects
                 }
-                if (n > 0) note(_outer->fill(Span<const Rect>(cut, n), rgb));
-                return _error;
+                if (n > 0) {
+                        _outer->fillSurface(Span<const Rect>(cut, n), rgb);
+                        note(_outer->_error);
+                }
+                return;
         }
-        for (const Rect &rect : rects) {
-                if (rect.isEmpty()) continue;
-                const uint32_t right = uint32_t(rect.right()) + _originX;
-                const uint32_t bottom = uint32_t(rect.bottom()) + _originY;
-                if (right > UINT16_MAX || bottom > UINT16_MAX) continue; // past any surface
-                const Rect r{static_cast<uint16_t>(rect.x + _originX), static_cast<uint16_t>(rect.y + _originY),
-                             rect.width, rect.height};
+        for (const Rect &r : rects) {
                 for (const Rect &piece : _clip) {
                         const Rect cut = r.intersected(piece);
                         if (cut.isEmpty()) continue;
@@ -162,7 +169,7 @@ Error Painter::fill(Span<const Rect> rects, uint32_t rgb) {
                 }
         }
         flush(rgb);
-        return _error;
+        return;
 }
 
 // Text in chunks of a strip half: @p draw expands the next chunk into a half
@@ -436,8 +443,7 @@ Error Painter::tiled(const Rect &rect, const uint8_t *bgr, size_t stride, uint16
 }
 
 Error Painter::cover(const Rect &rect) {
-        const int32_t sx = int32_t(rect.x) + _originX, sy = int32_t(rect.y) + _originY;
-        const Rect    on{uint16_t(sx < 0 ? 0 : sx), uint16_t(sy < 0 ? 0 : sy), rect.width, rect.height};
+        const Rect    on = surfaceRect(rect);
         Rect          pieces[32];
         size_t        n = 0;
         for (const Rect &piece : _clip) {
@@ -629,8 +635,7 @@ Error Painter::cells(int x, int y, Span<const TextCell> cells, const BitmapFont 
 Region Painter::scroll(const Rect &area, int dy) {
         Region exposed;
         if (area.isEmpty()) return exposed;
-        const Rect a{static_cast<uint16_t>(area.x + _originX), static_cast<uint16_t>(area.y + _originY), area.width,
-                     area.height};
+        const Rect a = surfaceRect(area);
         // Where pixels go: what shows of the area. Where they may come from:
         // that, less the damage.
         Rect   dests[MaxList], valid[MaxList];

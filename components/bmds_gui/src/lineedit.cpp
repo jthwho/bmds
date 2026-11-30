@@ -111,7 +111,7 @@ GuiSize LineEdit::sizeHint() const {
 }
 
 Rect LineEdit::textArea() const {
-        const Rect     in = _framed ? Bevel::inside(geometry(), Bevel::Style::Field) : geometry();
+        const Rect     in = _framed ? Bevel::inside(rect(), Bevel::Style::Field) : rect();
         const uint16_t x = static_cast<uint16_t>((in.x + Pad + 3) & ~3u); // text on a 4-pixel column
         const uint16_t w = in.right() > x + Pad ? static_cast<uint16_t>(in.right() - x - Pad) : 0;
         return Rect{x, in.y, w, in.height};
@@ -374,7 +374,7 @@ void LineEdit::mouseReleased(const WindowManager::MouseEvent &event) {
 
 void LineEdit::paint(Painter &painter) {
         const WindowPalette &palette = painter.palette();
-        const Rect           outer = geometry();
+        const Rect           outer = rect();
         const Rect           in = _framed ? Bevel::inside(outer, Bevel::Style::Field) : outer;
         const uint32_t       bg = palette.color(_background);
         const uint32_t       fg = palette.color(isEnabled() ? _foreground : Role::DisabledText);

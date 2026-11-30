@@ -144,7 +144,7 @@ class FormRow : public Widget {
 };
 
 /**
- * @brief Labelled editors in sections, scrolled by rows (`devplan/gui.md`
+ * @brief Labelled editors in sections, scrolled by pixels (`devplan/gui.md`
  *        §4u): a settings page.
  *
  * `addSection()` and `addRow()` add rows in order; any other widget made in

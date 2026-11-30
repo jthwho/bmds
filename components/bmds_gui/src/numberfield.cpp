@@ -100,7 +100,7 @@ void NumberField::cancelled(void *arg, LineEdit &) {
 }
 
 Rect NumberField::arrows() const {
-        const Rect    &r = geometry();
+        const Rect    &r = rect();
         const uint16_t w = r.width < ArrowWidth ? r.width : ArrowWidth;
         return Rect{uint16_t(r.right() - w), r.y, w, r.height};
 }
@@ -126,7 +126,7 @@ GuiSize NumberField::sizeHint() const {
 }
 
 void NumberField::resized() {
-        const Rect &r = geometry();
+        const Rect &r = rect();
         if (_edit != nullptr)
                 _edit->setGeometry(Rect{r.x, r.y, uint16_t(r.width > ArrowWidth ? r.width - ArrowWidth : 0), r.height});
         return;

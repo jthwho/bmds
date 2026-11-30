@@ -110,7 +110,7 @@ void PictureView::resized() {
 }
 
 void PictureView::paint(Painter &painter) {
-        _window.paintPicture(painter, geometry());
+        _window.paintPicture(painter, rect());
         return;
 }
 

@@ -233,6 +233,11 @@ until silicon v3; then test again.
 - **2D-DMA:** 3 TX and 2 RX channels on this revision; TX 0-2 convert colours
   (`devplan/display.md`). Its colour conversions are RGB888 to and from RGB565 and YUV: nothing
   narrows 32-bit pixels to 24.
+- **The 2D-DMA narrows RGB888 to RGB565 as it copies** (2026-11-29, devplan/tablet-shell.md §4.6
+  item 3): `DMA2D_CSC_TX_RGB888_TO_RGB565` on a TX channel with `DMA2D_SCRAMBLE_ORDER_BYTE2_1_0`
+  for B, G, R pixels in memory (the surface's) gives little-endian RGB565 exactly (checked every
+  pixel with `display compare`). An unturned copy into a 16-bit scan by it: 435 k pixels in
+  ~8.5 ms, where the PPA's unturned copy (its SRM at 0°) took ~23 ms: use the PPA only to turn.
 - **The 2D-DMA's TX and RX descriptors needn't have the same shapes:** only the bytes must agree.
   A TX descriptor a row naming the same source row k times, under one RX block k times taller,
   repeats rows down without the CPU copying them (`BlitChain::addRepeated()`, as fills send one

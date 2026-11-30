@@ -854,16 +854,18 @@ and the panel a menu for its settings (the start of a taskbar's Properties):
 The control panel (`controlpanel.md`) needs pages taller than the window, of labelled editors,
 and editors the toolkit lacked. All are ordinary public widgets, tried in `widgets`' Form tab.
 
-- **`ScrollView`:** a column of child widgets scrolled **by whole rows**, on `ScrollArea`.
-  - **Why rows:** a widget's rectangle is unsigned window coordinates, so a row can't begin
-    above the viewport. Some row is always at the top, never cut. Rows above it are kept whole
-    and parked below the viewport, out of sight, so no widget is ever squeezed to nothing.
+- **`ScrollView`:** a column of child widgets on `ScrollArea`, scrolled **by pixels** since
+  2026-11-29 (`devplan/widget-coordinates.md`; it scrolled by whole rows before, because a
+  widget's rectangle was unsigned window coordinates and a row couldn't begin above the
+  viewport).
+  - **Placed once:** its rows are laid out in the content when its width or its rows change; a
+    scroll moves the content (`ScrollArea::childOffset()`), not the rows, so a row may be cut at
+    the top as at the bottom.
   - **Sizes:** each row is the viewport's width and as tall as it asks at that width
     (`Widget::heightForWidth()`, new, defaulting to the hint's height).
-  - **Moving:** the wheel moves a row a notch. The bar's arrows, track and thumb go to the
-    nearest row, at least one the way they moved. The last row worth scrolling to is the first
-    that shows the rest. A widget in a row that takes the focus is scrolled to.
-  - The arithmetic is `RowScroll` (pure).
+  - **Moving:** the bar and a finger go to any pixel. The wheel moves a row a notch (up from a
+    row cut at the top, to its own top first). A widget in a row that takes the focus is
+    scrolled to, as little as shows its row.
 - **Clipping children** (new in `Widget`): `childClip(child, clip)`.
   - `GuiWindow::paintTree()` draws such a child and what is in it through a painter clipped to
     the rectangle (`GuiStyle::drawClipped()`, moved out of `ScrollArea`).
@@ -921,7 +923,7 @@ and editors the toolkit lacked. All are ordinary public widgets, tried in `widge
     `LineEdit` takes it, the file browser's address bar included.
 - **Host-tested:**
   - `RowScroll`: the last row, snapping both ways, revealing above, below and taller than the
-    page;
+    page (removed 2026-11-29 with the rows' snapping: `ScrollView` scrolls by pixels);
   - `NumberModel`: range, steps, pages, parsing with signs and spaces, too many digits, junk;
   - `ColorModel`: exact cases, a sweep of the color cube, hex in and out;
   - `ListText`: empty items, insert, replace, remove and move at both ends.

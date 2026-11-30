@@ -699,6 +699,24 @@ namespace {
                 return Shell::ExitSuccess;
         }
 
+        // display compare: the picture shown against the picture drawn (a test aid).
+        int runCompare(CommandContext &ctx) {
+                Display *d = running(ctx);
+                if (d == nullptr) return Shell::ExitFailure;
+                Surface::ScanComparison c;
+                const Error             err = d->surface().compareScan(c);
+                if (err.isError()) {
+                        ctx.eprintf("display: compare: %s (a turned surface, not scaled)\n", err.desc());
+                        return Shell::ExitFailure;
+                }
+                ctx.printf("Compared: %lu pixels, %lu differ\n", static_cast<unsigned long>(c.pixels),
+                           static_cast<unsigned long>(c.differ));
+                if (c.differ != 0)
+                        ctx.printf("First:    (%u, %u) drawn %06lx, shown %04x (RGB565)\n", c.firstX, c.firstY,
+                                   static_cast<unsigned long>(c.drawn), c.scanned);
+                return c.differ == 0 ? Shell::ExitSuccess : Shell::ExitFailure;
+        }
+
         int runDisplay(CommandContext &ctx) {
                 const Args args = ctx.args();
                 if (args.size() == 1) {
@@ -725,6 +743,7 @@ namespace {
                 if (std::strcmp(what, "backlight") == 0) return runBacklight(ctx, args);
                 if (std::strcmp(what, "rows") == 0) return detail::runDisplayRows(ctx);
                 if (args.size() <= 3 && std::strcmp(what, "underrun") == 0) return runUnderrun(ctx, args);
+                if (args.size() == 2 && std::strcmp(what, "compare") == 0) return runCompare(ctx);
                 return ctx.usage();
         }
 
@@ -774,7 +793,7 @@ BMDS_SHELL_COMMAND(
         "WxH@HZ [lanes=N seconds=N settle=N dds=N min=MHZ vsync=N "
         "hsync=N hback=N]|fill X Y W H RRGGBB|"
         "ppa|rows N "
-        "[stripes] [irq K]|underrun [US]|backlight [HZ [PERMILLE]]]",
+        "[stripes] [irq K]|underrun [US]|backlight [HZ [PERMILLE]]|compare]",
         "Show the HDMI bridge and the monitor, or the panel and its backlight; 'edid' decodes the monitor's EDID "
         "('raw': its bytes), "
         "'scan' lists the bus, 'start' shows surface 0 (sysconf's display/mode and display/buffering), "
@@ -785,6 +804,7 @@ BMDS_SHELL_COMMAND(
         "DSI host's and "
         "bridge's registers by field and sets them, 'chip' the HDMI bridge chip's, 'underrun' starves the bridge "
         "for US microseconds (300) to test the resync, 'backlight' sets a panel's backlight PWM's frequency and "
-        "share (0: the board's, display/brightness's) (test aids)")
+        "share (0: the board's, display/brightness's), 'compare' checks every pixel shown against the picture drawn "
+        "(a turned panel's) (test aids)")
 
 BMDS_NAMESPACE_END

@@ -61,7 +61,7 @@ void DetailsView::setSortIndicator(int column, bool descending) {
         _sortColumn = column;
         _descending = descending;
         GuiWindow *w = window();
-        if (w != nullptr) w->invalidate(header());
+        if (w != nullptr) update(header());
         return;
 }
 
@@ -78,7 +78,7 @@ void DetailsView::scrolled() {
         if (scrollX() == _headerX) return;
         _headerX = scrollX();
         GuiWindow *w = window();
-        if (w != nullptr) w->invalidate(header());
+        if (w != nullptr) update(header());
         return;
 }
 
@@ -104,7 +104,7 @@ void DetailsView::relayout() {
 
 Rect DetailsView::header() const {
         const Rect v = viewport();
-        return Rect{v.x, geometry().y, v.width, uint16_t(v.y - geometry().y)};
+        return Rect{v.x, rect().y, v.width, uint16_t(v.y - rect().y)};
 }
 
 bool DetailsView::inHeader(int x, int y) const {
@@ -148,7 +148,7 @@ size_t DetailsView::neighbour(size_t row, int dx, int dy) const {
 Rect DetailsView::nameRect(size_t row) const {
         GuiWindow *w = window();
         if (row >= count() || w == nullptr) return Rect();
-        const Rect s = w->screenRect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         const Rect v = viewport();
         const int  x = int(v.x) + TextX - int(scrollX()) - CellPad;
         const int  u = UiScale::textWhole();
@@ -300,7 +300,7 @@ void DetailsView::mousePressed(const WindowManager::MouseEvent &event) {
         _pressColumn = HeaderLayout::columnAt(Span<const uint16_t>(_widths, _columns), x);
         _pressOver = _pressColumn >= 0;
         GuiWindow *w = window();
-        if (w != nullptr) w->invalidate(header());
+        if (w != nullptr) update(header());
         return;
 }
 
@@ -317,7 +317,7 @@ void DetailsView::mouseMoved(const WindowManager::MouseEvent &event) {
                 if (over != _pressOver) {
                         _pressOver = over;
                         GuiWindow *w = window();
-                        if (w != nullptr) w->invalidate(header());
+                        if (w != nullptr) update(header());
                 }
                 return;
         }
@@ -337,7 +337,7 @@ void DetailsView::mouseReleased(const WindowManager::MouseEvent &event) {
                 _pressColumn = -1;
                 _pressOver = false;
                 GuiWindow *w = window();
-                if (w != nullptr) w->invalidate(header());
+                if (w != nullptr) update(header());
                 if (over && _sortAsked != nullptr) _sortAsked(_sortArg, *this, size_t(column));
                 return;
         }

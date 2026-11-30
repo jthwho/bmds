@@ -22,6 +22,7 @@
 BMDS_NAMESPACE_BEGIN
 
 class MenuBar;
+class ScrollArea;
 
 /**
  * @brief A window on the window manager: the root of its widgets
@@ -255,6 +256,18 @@ class GuiWindow : public Widget {
                 /** @brief Asks for @p rect (window coordinates) to be redrawn. */
                 void invalidate(const Rect &rect);
 
+                /** @brief The most scroll areas whose pixels a round moves (`scheduleScroll()`). */
+                static constexpr size_t MaxScrolls = 4;
+
+                /**
+                 * @brief Moves @p area's viewport's pixels @p dy rows (down if positive) at the next
+                 *        round, added to what it asked already, and redraws only what that uncovers
+                 *        (devplan/tablet-shell.md §4.6 item 3). The round is the window manager's
+                 *        update: the whole window's clip, its damage what was asked.
+                 * @return False if it can't (full: the caller redraws its viewport instead).
+                 */
+                bool scheduleScroll(ScrollArea &area, int32_t dy);
+
                 /**
                  * @brief Moves the gathered redraws into @p out (the application's,
                  *        after events, to give them to the window manager once its
@@ -385,6 +398,9 @@ class GuiWindow : public Widget {
                                            const WindowPalette &palette);
                 void        queue(GuiApplication::Event event);
                 void        paintTree(Widget &widget, Painter &painter);
+                void        paintScrolled(Painter &painter); // the scrolls made, then what they uncovered
+                static WindowManager::MouseEvent localTo(const Widget &widget, const WindowManager::MouseEvent &event);
+                static int16_t                   clampCoordinate(int32_t v);
                 void        mouse(const WindowManager::MouseEvent &event);
                 void        wheel(int notches);
                 void        pointerOver(Widget *widget, int x, int y); // its shape, if it changed
@@ -409,6 +425,17 @@ class GuiWindow : public Widget {
                 float                  _flickVx = 0, _flickVy = 0; // pixels a ms, the finger's
                 float                  _flickRestX = 0, _flickRestY = 0;
                 uint64_t               _flickUs = 0;          // the last motion's
+                int                    _flickX = 0, _flickY = 0; // the finger's last place (client coordinates)
+                struct FlickSample {
+                                int      x = 0, y = 0; // the finger's place (client coordinates)
+                                uint64_t us = 0;
+                };
+                static constexpr size_t FlickSamples = 8;
+                FlickSample             _flickSamples[FlickSamples]; // its last places, for its speed at the lift
+                uint8_t                 _flickSampleCount = 0;
+                uint8_t                 _flickSampleNext = 0;
+                void                    flickSample(int x, int y, uint64_t us);
+                bool                    flickSpeed(uint64_t now); // _flickVx, _flickVy from the samples
                 int                    _scrollRest = 0;       // two fingers' pixels not yet a wheel notch
                 Widget                *_dropWidget = nullptr; // a drag over it: the widget that answered
                 uint32_t               _dragId = 0;           // this window's drag under way
@@ -420,6 +447,13 @@ class GuiWindow : public Widget {
                 Rect                   _touchAreas[WindowManager::MaxTouchAreas]; // as last taken
                 uint8_t                _touchAreaCount = 0;
                 Widget                *_touchGrab = nullptr; // a gesture's widget (§6)
+                struct PendingScroll {
+                                ScrollArea *area = nullptr;
+                                int32_t     dy = 0;
+                };
+                PendingScroll          _scrolls[MaxScrolls]; // pixels to move at the next round
+                uint8_t                _scrollCount = 0;
+                Region                 _scrollFresh; // drawn after a scroll was asked, before its round: not moved
                 static void            touchEntry(void *arg, const WindowManager::TouchEvent &event);
                 void                   touch(const WindowManager::TouchEvent &event);
                 Closed               _closed = nullptr;

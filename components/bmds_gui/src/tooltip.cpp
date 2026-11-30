@@ -131,7 +131,7 @@ void ToolTip::open() {
         if (y < screen.y) y = screen.y;
         x -= x % Align;
         const Rect r{uint16_t(x), uint16_t(y), uint16_t(w), h};
-        if (isShown() && geometry() == r) {
+        if (isShown() && rect() == r) {
                 update(); // as big: drawn again where it is (a live tooltip, without a blink)
                 return;
         }
@@ -143,7 +143,7 @@ void ToolTip::open() {
 
 void ToolTip::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &g = geometry();
+        const Rect          &g = rect();
         const uint32_t       fg = p.color(Role::ToolTipText);
         const uint32_t       bg = p.color(Role::ToolTip);
         const uint16_t       u = uint16_t(UiScale::textWhole()); // the border's thickness

@@ -1458,31 +1458,6 @@ TEST_CASE("SliderModel: a signed range, steps, and the handle's place both ways"
         CHECK(m.valueAt(3, 10, 11) == -61);
 }
 
-TEST_CASE("RowScroll: the last row worth scrolling to, snapping a bar's value, revealing a row") {
-        using bmds::RowScroll::lastTop;
-        using bmds::RowScroll::reveal;
-        using bmds::RowScroll::snap;
-        // Five rows of 30 with 4 between, a margin of 8: tops 8, 42, 76, 110, 144; content 182.
-        const uint32_t             stops[] = {0, 34, 68, 102, 136};
-        const Span<const uint32_t> s(stops);
-        CHECK(lastTop(s, 182, 100) == 3); // 182 - 102 = 80 fits; 182 - 68 = 114 doesn't
-        CHECK(lastTop(s, 182, 500) == 0); // all shows
-        CHECK(lastTop(s, 182, 10) == 4);  // nothing fits: the last row
-        CHECK(lastTop(Span<const uint32_t>(), 0, 100) == 0);
-        // The nearest row, but a small step still moves one, and never past the last worth it.
-        CHECK(snap(s, 60, 0, 3) == 2);
-        CHECK(snap(s, 1, 0, 3) == 1);  // a pixel down: the next row
-        CHECK(snap(s, 33, 1, 3) == 0); // a pixel up: the row before
-        CHECK(snap(s, 34, 1, 3) == 1);
-        CHECK(snap(s, 500, 1, 3) == 3);
-        CHECK(snap(s, 140, 3, 3) == 3); // already the last: stays
-        // Revealing: a row above becomes the top; one below as little as shows it; one in view stays.
-        CHECK(reveal(s, 8, 38, 0, 2, 100) == 0);
-        CHECK(reveal(s, 76, 106, 2, 1, 100) == 1);  // 106 <= 34 + 100
-        CHECK(reveal(s, 144, 174, 4, 0, 100) == 3); // 174 <= 102 + 100
-        CHECK(reveal(s, 144, 400, 4, 0, 100) == 4); // taller than the page: its top
-}
-
 TEST_CASE("NumberModel: a range kept, steps and pages, typed text read") {
         bmds::NumberModel m;
         m.setRange(65535, 1); // backwards: swapped

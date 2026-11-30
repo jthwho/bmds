@@ -116,7 +116,7 @@ GuiSize ColorSwatch::sizeHint() const {
 
 void ColorSwatch::paint(Painter &painter) {
         const WindowPalette &p = painter.palette();
-        const Rect          &r = geometry();
+        const Rect          &r = rect();
         drawBevel(painter, r, Bevel::Style::Field);
         Rect in = Bevel::inside(r, Bevel::Style::Field);
         if (focusShown(*this)) {
@@ -143,7 +143,7 @@ void ColorSwatch::mousePressed(const WindowManager::MouseEvent &event) {
 void ColorSwatch::mouseReleased(const WindowManager::MouseEvent &event) {
         if (event.button != PointerEvent::Left || !_down) return;
         _down = false;
-        const Rect &r = geometry();
+        const Rect &r = rect();
         if (event.x >= r.x && event.y >= r.y && uint32_t(event.x) < r.right() && uint32_t(event.y) < r.bottom())
                 click();
         return;
@@ -174,7 +174,7 @@ namespace detail {
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
-                                const Rect          &r = geometry();
+                                const Rect          &r = rect();
                                 const Rect           g = area();
                                 if (g.width < r.width)
                                         (void)painter.fill(
@@ -244,7 +244,7 @@ namespace detail {
                 private:
                         // The square's pixels: on 4-pixel columns.
                         Rect area() const {
-                                const Rect &r = geometry();
+                                const Rect &r = rect();
                                 return Rect{r.x, r.y, uint16_t(r.width & ~3u), r.height};
                         }
 
@@ -289,7 +289,7 @@ namespace detail {
 
                         void paint(Painter &painter) override {
                                 const WindowPalette &p = painter.palette();
-                                const Rect          &r = geometry();
+                                const Rect          &r = rect();
                                 const Rect           s = strip();
                                 (void)painter.fill(Rect{r.x, r.y, BarMargin, r.height}, p.color(Role::Face));
                                 if (r.right() > s.right())
@@ -347,7 +347,7 @@ namespace detail {
 
                 private:
                         Rect strip() const {
-                                const Rect &r = geometry();
+                                const Rect &r = rect();
                                 if (r.width < BarMargin + BarStrip) return Rect{r.x, r.y, 0, 0};
                                 return Rect{uint16_t(r.x + BarMargin), r.y, BarStrip, r.height};
                         }

@@ -244,7 +244,7 @@ bool MessageBox::keyPressed(const KeyEvent &event) {
 void MessageBox::paint(Painter &painter) {
         const WindowPalette &palette = painter.palette();
         const uint32_t       face = palette.color(Role::Face);
-        (void)painter.fill(geometry(), face);
+        (void)painter.fill(rect(), face);
         if (_iconPixels != nullptr) {
                 (void)painter.image(_iconRect.x, _iconRect.y, Icon{_iconWidth, _iconHeight, _iconPixels}, face);
         } else {

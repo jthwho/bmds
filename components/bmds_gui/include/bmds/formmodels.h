@@ -20,40 +20,6 @@
 BMDS_NAMESPACE_BEGIN
 
 /**
- * @brief Scrolling by whole rows (`devplan/gui.md` §4u: a `ScrollView`), pure.
- *
- * A row's stop is the offset that puts it at the top of the view; the stops
- * rise and the first is 0.
- *
- * @par Thread Safety
- * Reentrant.
- */
-namespace RowScroll {
-
-        /**
-         * @brief Returns the first row that, at the top, shows the rest of the
-         *        content (@p total high) in @p page: the last row worth scrolling to.
-         */
-        size_t lastTop(Span<const uint32_t> stops, uint32_t total, uint32_t page);
-
-        /**
-         * @brief Returns the row, at most @p most, whose stop is nearest @p value
-         *        (a scroll bar's), but at least one row from @p current toward
-         *        @p value when @p value isn't @p current's stop: a small step moves.
-         */
-        size_t snap(Span<const uint32_t> stops, uint32_t value, size_t current, size_t most);
-
-        /**
-         * @brief Returns the top row that shows row @p row (content from @p top to
-         *        @p bottom) with as little scrolling from @p current as there can be;
-         *        @p row itself if it is taller than @p page.
-         */
-        size_t reveal(Span<const uint32_t> stops, uint32_t top, uint32_t bottom, size_t row, size_t current,
-                      uint32_t page);
-
-} // namespace RowScroll
-
-/**
  * @brief What a number field holds (`devplan/gui.md` §4u): a value kept in a
  *        signed range, its steps, and the text typed for it.
  *

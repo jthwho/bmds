@@ -76,14 +76,16 @@ namespace {
                 return v.tag == Tag::Atom ? GuiAtoms::name(uint32_t(v.number)) : StringView();
         }
 
-        // A right press over a widget: `contextMenu(x, y)`; the wheel: `wheel(notches)`; if the
-        // client listens (Widget's are Off by default; a canvas's wheel is On), else the widget's own.
-        bool inputHook(void *arg, Widget &, const Widget::InputHookEvent &e) {
+        // A right press over a widget: `contextMenu(x, y)` (its window's client area, as `Menu.popup`
+        // takes); the wheel: `wheel(notches)`; if the client listens (Widget's are Off by default; a
+        // canvas's wheel is On), else the widget's own.
+        bool inputHook(void *arg, Widget &widget, const Widget::InputHookEvent &e) {
                 auto       &o = *static_cast<GuiObject *>(arg);
                 const bool  context = e.type == Widget::InputHookEvent::Type::Context;
                 const char *name = context ? "contextMenu" : "wheel";
                 if (!o.connection->listens(o, name)) return false;
-                const Value v[] = {Value::integer(context ? e.x : e.notches), Value::integer(e.y)};
+                const Point at = widget.mapToWindow(Point{e.x, e.y}); // the hook's point is the widget's own
+                const Value v[] = {Value::integer(context ? at.x : e.notches), Value::integer(at.y)};
                 o.connection->emit(o, name, Span<const Value>(v, context ? 2 : 1));
                 return true;
         }
@@ -135,10 +137,11 @@ namespace {
                 o.widget->setFocus();
                 return Ok;
         }
-        // Where it is in its window's client area (as laid out at the last round of requests).
+        // Where it is in its window's client area (as laid out at the last round of requests; left of
+        // or above it while scrolled partly out of sight).
         Value get_Widget_geometry(GuiObject &o) {
-                const bmds::Rect &g = o.widget->geometry();
-                Value             v;
+                const SignedRect g = o.widget->windowRect();
+                Value            v;
                 v.tag = Tag::Rect;
                 v.rect = GuiProtocol::Rect{g.x, g.y, g.width, g.height};
                 return v;
@@ -998,7 +1001,7 @@ namespace {
                         GuiSize sizeHint() const override { return GuiSize{size, size}; }
                         // Its own background: a box fills only the gaps between its children.
                         void paint(Painter &painter) override {
-                                (void)painter.fill(geometry(), painter.palette().color(WindowPalette::Role::Face));
+                                (void)painter.fill(rect(), painter.palette().color(WindowPalette::Role::Face));
                         }
 
                         uint16_t size = 0;
@@ -3164,7 +3167,7 @@ namespace {
                         }
 
                         void paint(Painter &painter) override {
-                                const Rect g = geometry();
+                                const Rect g = rect();
                                 if (_scale16 != 16) {
                                         paintStretched(painter, g);
                                         return;
@@ -3213,13 +3216,9 @@ namespace {
 
                         // Its part @p r (picture coordinates) drawn again.
                         void changed(const Rect &r) {
-                                GuiWindow *w = window();
-                                const Rect g = geometry();
                                 _stale = true;
-                                const Rect in = shownRect(r).intersected(Rect{0, 0, g.width, g.height});
-                                if (w != nullptr && !in.isEmpty())
-                                        w->invalidate(
-                                                Rect{uint16_t(g.x + in.x), uint16_t(g.y + in.y), in.width, in.height});
+                                const Rect in = shownRect(r).intersected(rect());
+                                if (!in.isEmpty()) update(in);
                                 return;
                         }
 
@@ -3315,7 +3314,7 @@ namespace {
                         // logical window's picture is its logical size (devplan/uiscale.md §6), shown
                         // stretched by the PPA from a device-sized copy.
                         void resized() override {
-                                const Rect     g = geometry();
+                                const Rect     g = rect();
                                 const uint16_t percent = GuiConnection::percentOf(_object);
                                 const uint16_t scale16 = percent == 100 ? 16 : CanvasScaler::scale16(percent);
                                 const uint16_t w = uint16_t(uint32_t(g.width) * 16 / scale16);
@@ -3360,9 +3359,8 @@ namespace {
                         // A contact (devplan/tablet.md §6), at its picture's point as the mouse's.
                         void touchEvent(const WindowManager::TouchEvent &e) override {
                                 static constexpr const char *Actions[] = {"none", "down", "move", "up", "cancel"};
-                                const Rect                   g = geometry();
-                                const int                    x = (int(e.x) - int(g.x)) * 16 / int(_scale16);
-                                const int                    y = (int(e.y) - int(g.y)) * 16 / int(_scale16);
+                                const int                    x = int(e.x) * 16 / int(_scale16); // its own point
+                                const int                    y = int(e.y) * 16 / int(_scale16);
                                 const size_t                 a = size_t(e.action) < 5 ? size_t(e.action) : 0;
                                 const Value                  v[] = {Value::integer(e.id),
                                                                     Value::atom(GuiAtoms::intern(StringView(Actions[a]))),
@@ -3376,9 +3374,8 @@ namespace {
 
                         // The mouse at its picture's point (a logical one's: devplan/uiscale.md §6).
                         void mouse(const char *event, const WindowManager::MouseEvent &e, uint8_t buttons) {
-                                const Rect  g = geometry();
-                                const int   x = (int(e.x) - int(g.x)) * 16 / int(_scale16);
-                                const int   y = (int(e.y) - int(g.y)) * 16 / int(_scale16);
+                                const int   x = int(e.x) * 16 / int(_scale16); // its own point
+                                const int   y = int(e.y) * 16 / int(_scale16);
                                 const Value v[] = {Value::integer(x), Value::integer(y), Value::integer(buttons)};
                                 _object.connection->emit(_object, event, Args(v, 3));
                                 return;
@@ -3691,7 +3688,7 @@ namespace {
         }
         // A drag over one of the client's widgets, or a drop: of its types, copied (the client gets
         // the data; nothing of the source's is moved). Others go to the widget's own handling.
-        bool dropHook(void *arg, Widget &w, GuiDropEvent &e) {
+        bool dropHook(void *arg, Widget &, GuiDropEvent &e) {
                 GuiObject       &o = *static_cast<GuiObject *>(arg);
                 const StringView type = dropTypeFor(o, e);
                 if (type.isEmpty()) return false;
@@ -3707,12 +3704,11 @@ namespace {
                         e.finish(DropAction::None);
                         return true;
                 }
-                const bmds::Rect g = w.geometry();
                 slot->connection = o.connection;
                 slot->object = o.id;
                 slot->drag = e.drag();
-                slot->x = e.x() - g.x;
-                slot->y = e.y() - g.y;
+                slot->x = e.x(); // the widget's own point
+                slot->y = e.y();
                 if (e.read(type, dropRead, slot).isError()) {
                         slot->object = 0;
                         e.finish(DropAction::None);
@@ -5065,7 +5061,7 @@ void ClientWindow::screenChanged() {
 
 void ClientWindow::resized() {
         GuiWindow::resized();
-        const bmds::Rect g = geometry();
+        const bmds::Rect g = rect();
         if (!isShown() || (g.width == _toldWidth && g.height == _toldHeight)) return;
         _toldWidth = g.width;
         _toldHeight = g.height;

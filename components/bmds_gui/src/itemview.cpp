@@ -108,7 +108,7 @@ Rect ItemView::toWindow(const ContentRect &r) const {
 void ItemView::updateRow(size_t row) {
         GuiWindow *w = window();
         const Rect r = row < count() ? toWindow(rowRect(row)) : Rect();
-        if (w != nullptr && !r.isEmpty()) w->invalidate(r);
+        if (w != nullptr && !r.isEmpty()) update(r);
         return;
 }
 
@@ -118,7 +118,7 @@ void ItemView::changed() {
         const size_t words = (count() + 31) / 32;
         if (w != nullptr) {
                 if (_drawn.size() != words) {
-                        w->invalidate(viewport());
+                        update(viewport());
                 } else {
                         for (size_t i = 0; i < words; ++i) {
                                 const uint32_t diff = _drawn[i] ^ _selection.word(i);
@@ -425,8 +425,7 @@ void ItemView::showBand(bool shown) {
 
 void ItemView::menuAt(int row, int x, int y) {
         if (_menuAsked == nullptr) return;
-        GuiWindow *w = window();
-        const Rect s = w != nullptr ? w->screenRect() : Rect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         _menuAsked(_menuArg, *this, row, uint16_t(s.x + x), uint16_t(s.y + y));
         return;
 }

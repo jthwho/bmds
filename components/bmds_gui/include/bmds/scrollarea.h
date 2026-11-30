@@ -108,10 +108,16 @@ class ScrollBar : public Widget {
  * a header), the vertical bar beside it. The content is drawn by
  * `paintContent()` through a painter clipped to the
  * viewport, its point (cx, cy) at (`viewport().x + cx - scrollX()`,
- * `viewport().y + cy - scrollY()`) in the window: a subclass draws only what
- * shows. The horizontal offset moves in 4-pixel steps (text starts on a
- * 4-pixel column). The wheel scrolls three lines a notch; the bars, their
- * arrows and track as `ScrollBar`. A scroll redraws the viewport.
+ * `viewport().y + cy - scrollY()`) in its own coordinates: a subclass draws
+ * only what shows. A subclass's children (other than the bars) are its
+ * content: placed in the content's coordinates, drawn and hit only inside the
+ * viewport, moved by a scroll without being moved themselves
+ * (`childOffset()`, `devplan/widget-coordinates.md`). The horizontal offset
+ * moves in 4-pixel steps (text starts on a 4-pixel column). The wheel scrolls
+ * three lines a notch; the bars, their arrows and track as `ScrollBar`. A
+ * scroll down or up moves the viewport's pixels at the window's next round
+ * and redraws only what that uncovers (`GuiWindow::scheduleScroll()`); one
+ * across redraws the viewport.
  *
  * @par Thread Safety
  * As `Widget`.
@@ -147,14 +153,20 @@ class ScrollArea : public Widget {
                 /** @brief Scrolls as little as shows content rectangle (@p x, @p y, @p width, @p height). */
                 void ensureVisible(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
-                /** @brief Returns the viewport (window coordinates): it less the bars. */
+                /** @brief Returns the viewport (its own coordinates): it less the bars. */
                 Rect viewport() const;
 
-                /** @brief Returns the window x of content x @p contentX. */
-                int windowX(uint32_t contentX) const { return int(viewport().x) + int(contentX) - int(_scrollX); }
+                /** @brief Returns the x (its own coordinates) of content x @p contentX. */
+                int viewX(uint32_t contentX) const { return int(viewport().x) + int(contentX) - int(_scrollX); }
 
-                /** @brief Returns the window y of content y @p contentY. */
-                int windowY(uint32_t contentY) const { return int(viewport().y) + int(contentY) - int(_scrollY); }
+                /** @brief Returns the y (its own coordinates) of content y @p contentY. */
+                int viewY(uint32_t contentY) const { return int(viewport().y) + int(contentY) - int(_scrollY); }
+
+                /** @brief Its content's children start at the viewport's corner less the scroll; its bars at 0, 0. */
+                Point childOffset(const Widget &child) const override;
+
+                /** @brief Its content's children are kept in the viewport. */
+                bool childClip(const Widget &child, Rect &clip) const override;
 
                 bool wheelTurned(int notches) override;
                 bool canTouchScroll() const override;
@@ -165,7 +177,7 @@ class ScrollArea : public Widget {
                 /** @brief Draws the content (the viewport's damage) through @p painter, clipped to @p viewport. */
                 virtual void paintContent(Painter &painter, const Rect &viewport);
 
-                /** @brief The offset changed (the viewport is redrawn already). */
+                /** @brief The offset changed (the viewport's redraw is asked already). */
                 virtual void scrolled() {}
 
                 /** @brief Keeps @p height pixels at the top out of the viewport (a header's), beside the bar. */

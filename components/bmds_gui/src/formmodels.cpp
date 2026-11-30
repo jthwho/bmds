@@ -5,48 +5,12 @@
  * SPDX-License-Identifier: MIT
  * See LICENSE file in the project root folder for license information.
  *
- * Scrolling by rows, a number field's value, colors, lists as text (devplan/gui.md §4u).
+ * A number field's value, colors, lists as text (devplan/gui.md §4u).
  */
 
 #include <bmds/formmodels.h>
 
 BMDS_NAMESPACE_BEGIN
-
-// ---- RowScroll
-
-size_t RowScroll::lastTop(Span<const uint32_t> stops, uint32_t total, uint32_t page) {
-        for (size_t i = 0; i < stops.size(); ++i)
-                if (total <= stops[i] || total - stops[i] <= page) return i;
-        return stops.isEmpty() ? 0 : stops.size() - 1;
-}
-
-size_t RowScroll::snap(Span<const uint32_t> stops, uint32_t value, size_t current, size_t most) {
-        if (stops.isEmpty()) return 0;
-        if (most >= stops.size()) most = stops.size() - 1;
-        if (current > most) current = most;
-        size_t   best = 0;
-        uint32_t bestDistance = UINT32_MAX;
-        for (size_t i = 0; i <= most; ++i) {
-                const uint32_t d = stops[i] > value ? stops[i] - value : value - stops[i];
-                if (d < bestDistance) {
-                        best = i;
-                        bestDistance = d;
-                }
-        }
-        if (best == current && value > stops[current] && current < most) return current + 1;
-        if (best == current && value < stops[current] && current > 0) return current - 1;
-        return best;
-}
-
-size_t RowScroll::reveal(Span<const uint32_t> stops, uint32_t top, uint32_t bottom, size_t row, size_t current,
-                         uint32_t page) {
-        if (row >= stops.size()) return current;
-        if (current >= stops.size() || top < stops[current] || row < current) return row;
-        if (bottom <= stops[current] + uint64_t(page)) return current;
-        for (size_t t = current + 1; t <= row; ++t)
-                if (bottom <= stops[t] + uint64_t(page)) return t;
-        return row;
-}
 
 // ---- NumberModel
 

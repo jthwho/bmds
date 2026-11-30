@@ -124,8 +124,8 @@ void DesktopWindow::paint(Painter &painter) {
         }
         Rect   parts[4];
         size_t n = 1;
-        parts[0] = geometry();
-        if (_view != nullptr) n = subtract(geometry(), _view->geometry(), parts);
+        parts[0] = rect();
+        if (_view != nullptr) n = subtract(rect(), _view->geometry(), parts);
         if (!_pattern.isValid()) {
                 (void)painter.fill(Span<const Rect>(parts, n), desktop);
                 return;

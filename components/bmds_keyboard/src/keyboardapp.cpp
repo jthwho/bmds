@@ -163,7 +163,7 @@ namespace {
         }
 
         void KeyboardWindow::layOut() {
-                const Rect     r = geometry();
+                const Rect     r = rect();
                 const Page    &p = page();
                 const uint16_t gap = uint16_t(GuiStyle::unit());
                 const uint16_t rows = uint16_t(p.rowCount);
@@ -191,7 +191,7 @@ namespace {
 
         void KeyboardWindow::paint(Painter &painter) {
                 const WindowPalette &p = painter.palette();
-                (void)painter.fill(geometry(), p.color(WindowPalette::Role::FaceShadow));
+                (void)painter.fill(rect(), p.color(WindowPalette::Role::FaceShadow));
                 const Font f = font();
                 for (size_t i = 0; i < _count; ++i) {
                         const Key &k = *_keys[i];

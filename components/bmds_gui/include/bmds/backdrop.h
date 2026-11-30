@@ -32,7 +32,7 @@ class Backdrop {
                 /**
                  * @brief A picture repeated across and down (`tile()`): @p width × @p height
                  *        B, G, R pixels, @p stride bytes a row, each row shown @p repeat times
-                 *        down, its top-left pixel at (@p x, @p y) (the window's coordinates).
+                 *        down, its top-left pixel at (@p x, @p y) (the coordinates of the widget drawing it).
                  */
                 struct Tile {
                                 const uint8_t *pixels = nullptr;
@@ -46,7 +46,7 @@ class Backdrop {
 
                 /**
                  * @brief Makes @p width × @p height B, G, R pixels of what is at (@p x, @p y) (the
-                 *        window's coordinates) into @p out, @p stride bytes a row.
+                 *        drawing widget's coordinates) into @p out, @p stride bytes a row.
                  * @hotpath
                  */
                 virtual void make(int x, int y, uint16_t width, uint16_t height, uint8_t *out, size_t stride) const = 0;

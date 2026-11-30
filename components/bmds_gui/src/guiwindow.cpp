@@ -9,9 +9,11 @@
  */
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <bmds/guiapplication.h>
 #include <bmds/guiwindow.h>
+#include <bmds/scrollarea.h>
 #include <bmds/uiscale.h>
 #include <bmds/system.h>
 #include <bmds/menubar.h>
@@ -366,12 +368,8 @@ uint8_t GuiWindow::takeDirty(Region &out) {
 
 bool GuiWindow::takeTextField(Rect &field) {
         Rect now;
-        if (isShown() && _focus != nullptr && _focus != this && _focus->isEnabled() && _focus->acceptsText()) {
-                bool shown = true;
-                for (const Widget *w = _focus; w != nullptr && w != this && shown; w = w->parent())
-                        shown = w->isVisible();
-                if (shown) now = _focus->geometry();
-        }
+        if (isShown() && _focus != nullptr && _focus != this && _focus->isEnabled() && _focus->acceptsText())
+                now = _focus->visibleRect();
         if (now.x == _textField.x && now.y == _textField.y && now.width == _textField.width &&
             now.height == _textField.height)
                 return false;
@@ -400,9 +398,8 @@ bool GuiWindow::takeTouchAreas(Rect (&areas)[WindowManager::MaxTouchAreas], size
         size_t n = 0;
         for (Widget *t : _touchWidgets) {
                 if (t == nullptr || !t->isEnabled()) continue;
-                bool shown = true;
-                for (const Widget *w = t; w != nullptr && w != this && shown; w = w->parent()) shown = w->isVisible();
-                if (shown && !t->geometry().isEmpty()) now[n++] = t->geometry();
+                const Rect shown = t->visibleRect();
+                if (!shown.isEmpty()) now[n++] = shown;
         }
         bool same = n == _touchAreaCount;
         for (size_t i = 0; i < n && same; ++i)
@@ -430,7 +427,7 @@ void GuiWindow::touch(const WindowManager::TouchEvent &event) {
                 const Rect at{uint16_t(event.x), uint16_t(event.y), 1, 1};
                 for (Widget *t : _touchWidgets)
                         if (t != nullptr && t->isEnabled() && event.x >= 0 && event.y >= 0 &&
-                            t->geometry().contains(at)) {
+                            t->visibleRect().contains(at)) {
                                 _touchGrab = t;
                                 break;
                         }
@@ -438,7 +435,13 @@ void GuiWindow::touch(const WindowManager::TouchEvent &event) {
         Widget *grab = _touchGrab;
         if ((event.action == Contact::Up || event.action == Contact::Cancel) && event.contacts == 0)
                 _touchGrab = nullptr;
-        if (grab != nullptr) grab->touchEvent(event);
+        if (grab == nullptr) return;
+        // In its own coordinates (devplan/widget-coordinates.md).
+        WindowManager::TouchEvent local = event;
+        const Point               p = grab->mapFromWindow(Point{event.x, event.y});
+        local.x = clampCoordinate(p.x);
+        local.y = clampCoordinate(p.y);
+        grab->touchEvent(local);
         return;
 }
 
@@ -467,6 +470,16 @@ void GuiWindow::forget(Widget *widget) {
                                 t = nullptr;
                                 break;
                         }
+        // Scrolls of a scroll area inside it: dropped (what it covered is redrawn with it).
+        for (size_t i = 0; i < _scrollCount;) {
+                bool inside = false;
+                for (Widget *p = _scrolls[i].area; p != nullptr && !inside; p = p->parent()) inside = p == widget;
+                if (inside) {
+                        _scrolls[i] = _scrolls[--_scrollCount];
+                } else {
+                        ++i;
+                }
+        }
         for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab}) {
                 for (Widget *p = *w; p != nullptr; p = p->parent()) {
                         if (p == widget) {
@@ -479,25 +492,41 @@ void GuiWindow::forget(Widget *widget) {
 }
 
 void GuiWindow::paint(Painter &painter) {
-        if (_central == nullptr) (void)painter.fill(geometry(), painter.palette().color(Role::Face));
+        if (_central == nullptr) (void)painter.fill(rect(), painter.palette().color(Role::Face));
         return;
 }
 
+// @p painter in @p widget's own coordinates; each child painted in its own, the painter moved to
+// its place and back (devplan/widget-coordinates.md).
 void GuiWindow::paintTree(Widget &widget, Painter &painter) {
-        if (!widget.isVisible() || !painter.isVisible(widget.geometry())) return;
+        if (!widget.isVisible() || !painter.isVisible(widget.rect())) return;
         widget.paint(painter);
         for (Widget *c = widget.firstChild(); c != nullptr; c = c->next()) {
-                Rect clip;
+                if (!c->isVisible()) continue;
+                const Point at = c->pos();
+                Rect        clip;
                 if (!widget.childClip(*c, clip)) {
+                        painter.translate(at.x, at.y);
                         paintTree(*c, painter);
+                        painter.translate(-at.x, -at.y);
                         continue;
                 }
                 // Kept inside its clip (a scrolled view's rows): through a painter of its own.
-                const Rect shown = c->geometry().intersected(clip);
-                if (!c->isVisible() || shown.isEmpty()) continue;
-                GuiStyle::drawClipped(painter, shown, [this, c](Painter &clipped) { paintTree(*c, clipped); });
+                const Rect shown = SignedRect(at.x, at.y, c->geometry().width, c->geometry().height)
+                                           .intersected(SignedRect(clip))
+                                           .clipped();
+                if (shown.isEmpty()) continue;
+                GuiStyle::drawClipped(painter, shown, [this, c, at](Painter &clipped) {
+                        clipped.translate(at.x, at.y);
+                        paintTree(*c, clipped);
+                });
         }
         return;
+}
+
+// A mapped coordinate in an event's 16 bits (past them only for a widget far out of sight).
+int16_t GuiWindow::clampCoordinate(int32_t v) {
+        return int16_t(v < INT16_MIN ? INT16_MIN : v > INT16_MAX ? INT16_MAX : v);
 }
 
 // On the window manager's task: drawn now if the application isn't busy,
@@ -509,8 +538,63 @@ void GuiWindow::redraw(void *arg, Painter &painter) {
                 painter.defer(); // its damage again next round, not the whole window
                 return;
         }
-        self->paintTree(*self, painter);
+        if (self->_scrollCount != 0 && painter.isUpdate()) {
+                self->paintScrolled(painter);
+        } else {
+                self->paintTree(*self, painter);
+                // A round decided before a scroll was asked: what it drew is already where the
+                // scroll puts it, and isn't to be moved with the rest.
+                if (self->_scrollCount != 0)
+                        for (size_t i = 0; i < painter.damageCount(); ++i) self->_scrollFresh.add(painter.damageAt(i));
+        }
         lock.unlock();
+        return;
+}
+
+bool GuiWindow::scheduleScroll(ScrollArea &area, int32_t dy) {
+        for (size_t i = 0; i < _scrollCount; ++i) {
+                if (_scrolls[i].area != &area) continue;
+                _scrolls[i].dy += dy;
+                return true;
+        }
+        if (_scrollCount == MaxScrolls) return false;
+        // The next round of this window an update (all of it that shows the clip): asked now, with
+        // the application's lock held, so no redraw of it comes between (the request takes no lock).
+        const uint8_t id = this->id();
+        if (id == 0 || _app.windowManager().update(id).isError()) return false;
+        _scrolls[_scrollCount++] = PendingScroll{&area, dy};
+        return true;
+}
+
+// An update round (the clip all of the window that shows): each scroll's pixels moved, then the
+// tree drawn only where they uncovered and where it was asked (the damage), not over the moved
+// pixels (devplan/tablet-shell.md §4.6 item 3). A scroll that doesn't show, or moves further than
+// its viewport, uncovers all of it.
+void GuiWindow::paintScrolled(Painter &painter) {
+        Region todo;
+        for (size_t i = 0; i < _scrollCount; ++i) {
+                ScrollArea &area = *_scrolls[i].area;
+                const Rect  shown = area.visibleRect(area.viewport()); // in the window: the root's coordinates
+                if (shown.isEmpty()) continue;
+                const int32_t dy = _scrolls[i].dy;
+                if (dy <= -int32_t(shown.height) || dy >= int32_t(shown.height)) {
+                        todo.add(shown);
+                } else {
+                        todo.add(painter.scroll(shown, int(dy)));
+                }
+                // Drawn since it was asked: wrong where the move took it, and where it was.
+                for (const Rect &f : _scrollFresh.rects()) {
+                        todo.add(f);
+                        const Rect moved =
+                                SignedRect(f.x, f.y + dy, f.width, f.height).intersected(SignedRect(shown)).clipped();
+                        if (!moved.isEmpty()) todo.add(moved);
+                }
+        }
+        _scrollCount = 0;
+        _scrollFresh.clear();
+        for (size_t i = 0; i < painter.damageCount(); ++i) todo.add(painter.damageAt(i));
+        for (const Rect &r : todo.rects())
+                GuiStyle::drawClipped(painter, r, [this](Painter &clipped) { paintTree(*this, clipped); });
         return;
 }
 
@@ -668,6 +752,7 @@ void GuiWindow::dropEvent(const WindowManager::DropEvent &event) {
         if (event.type != DType::Leave)
                 for (Widget *p = widgetAt(event.x, event.y); p != nullptr && target == nullptr; p = p->parent())
                         if (p->takesDrags() && p->isVisible() && p->isEnabled()) target = p;
+        if (target != nullptr) e.setTarget(*target); // its positions the target's own
         if (target != _dropWidget && _dropWidget != nullptr) _dropWidget->dragLeft();
         if (event.type == DType::Leave) {
                 _dropWidget = nullptr;
@@ -813,27 +898,32 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                 _flick = c;
                                 _flickVx = _flickVy = 0;
                                 _flickUs = System::uptimeUs();
+                                _flickX = event.x; // where the finger is: the content follows it from here
+                                _flickY = event.y;
+                                _flickSampleCount = 0;
+                                flickSample(event.x, event.y, _flickUs);
                                 return; // the press isn't the widget's
                         }
         }
         if (_flick != nullptr && _flickTimer < 0) {
                 if (event.type == MType::Motion) {
-                        (void)_flick->touchScroll(event.dx, event.dy);
-                        // Its speed, smoothed over the last few moves.
-                        const uint64_t now = System::uptimeUs();
-                        const float    ms = float(now - _flickUs) / 1000.0f;
-                        _flickUs = now;
-                        if (ms > 0.5f) {
-                                _flickVx = 0.5f * _flickVx + 0.5f * float(event.dx) / ms;
-                                _flickVy = 0.5f * _flickVy + 0.5f * float(event.dy) / ms;
-                        }
+                        // By the finger's place, not the motion's sum: the content stays under the
+                        // finger however many moves were merged while the application was busy.
+                        const int dx = event.x - _flickX, dy = event.y - _flickY;
+                        _flickX = event.x;
+                        _flickY = event.y;
+                        (void)_flick->touchScroll(dx, dy);
+                        _flickUs = System::uptimeUs();
+                        flickSample(event.x, event.y, _flickUs);
                         return;
                 }
                 if (event.type == MType::Release) {
                         // Still moving (and lifted promptly): it coasts.
-                        const bool recent = System::uptimeUs() - _flickUs < 100'000;
-                        if (recent && _flickVx * _flickVx + _flickVy * _flickVy > 0.09f) {
+                        const uint64_t now = System::uptimeUs();
+                        const bool     recent = now - _flickUs < 100'000;
+                        if (recent && flickSpeed(now) && _flickVx * _flickVx + _flickVy * _flickVy > 0.09f) {
                                 _flickRestX = _flickRestY = 0;
+                                _flickUs = System::uptimeUs(); // the coast's steps, from now
                                 auto [id, err] = _app.startTimer(16, true, flickEntry, this);
                                 if (err.isOk()) _flickTimer = id;
                         }
@@ -858,12 +948,14 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                         bool taken = false;
                         if (event.button == PointerEvent::Right && w->isEnabled()) {
                                 Widget::InputHookEvent ask;
-                                ask.x = event.x;
-                                ask.y = event.y;
-                                for (Widget *c = w; c != nullptr && !taken; c = c->parent())
+                                for (Widget *c = w; c != nullptr && !taken; c = c->parent()) {
+                                        const Point p = c->mapFromWindow(Point{event.x, event.y});
+                                        ask.x = p.x;
+                                        ask.y = p.y;
                                         taken = c->askInputHook(ask);
+                                }
                         }
-                        if (!taken && w->isEnabled()) w->mousePressed(event);
+                        if (!taken && w->isEnabled()) w->mousePressed(localTo(*w, event));
                         // Compared only: the press may have closed the window.
                         const GuiWindow *self = this;
                         (void)pressing.compare_exchange_strong(self, nullptr, std::memory_order_relaxed);
@@ -872,7 +964,7 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                 case MType::Release: {
                         Widget *w = _grab != nullptr ? _grab : widgetAt(event.x, event.y);
                         if (event.buttons == 0) _grab = nullptr;
-                        if (w->isEnabled()) w->mouseReleased(event);
+                        if (w->isEnabled()) w->mouseReleased(localTo(*w, event));
                         break;
                 }
                 case MType::Motion: {
@@ -881,8 +973,9 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                 pointerEntered();
                         }
                         if (_grab != nullptr) {
-                                pointerOver(_grab, event.x, event.y);
-                                _grab->mouseMoved(event);
+                                const WindowManager::MouseEvent local = localTo(*_grab, event);
+                                pointerOver(_grab, local.x, local.y);
+                                _grab->mouseMoved(local);
                                 break;
                         }
                         Widget *w = widgetAt(event.x, event.y);
@@ -893,8 +986,9 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                 if (err.isOk()) _screen = client;
                         }
                         _hover = w;
-                        pointerOver(w, event.x, event.y);
-                        if (w->isEnabled()) w->mouseMoved(event);
+                        const WindowManager::MouseEvent local = localTo(*w, event);
+                        pointerOver(w, local.x, local.y);
+                        if (w->isEnabled()) w->mouseMoved(local);
                         // After the widget saw it: a tooltip by the part under the pointer (a tray's
                         // icon) is known from the first move onto it.
                         _app.hoverToolTip(w, _screen.x + event.x, _screen.y + event.y);
@@ -916,26 +1010,68 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
         return;
 }
 
+// @p event (the window's client area) in @p widget's own coordinates.
+WindowManager::MouseEvent GuiWindow::localTo(const Widget &widget, const WindowManager::MouseEvent &event) {
+        WindowManager::MouseEvent local = event;
+        const Point               p = widget.mapFromWindow(Point{event.x, event.y});
+        local.x = clampCoordinate(p.x);
+        local.y = clampCoordinate(p.y);
+        return local;
+}
+
+void GuiWindow::flickSample(int x, int y, uint64_t us) {
+        _flickSamples[_flickSampleNext] = FlickSample{x, y, us};
+        _flickSampleNext = uint8_t((_flickSampleNext + 1) % FlickSamples);
+        if (_flickSampleCount < FlickSamples) ++_flickSampleCount;
+        return;
+}
+
+// The finger's speed as it lifted: its travel over its last 100 ms (from the oldest place kept
+// within them), not an average of every move (a finger slows as it lifts, and moves merged while
+// the application was busy come far apart). False if there is too little to tell.
+bool GuiWindow::flickSpeed(uint64_t now) {
+        if (_flickSampleCount < 2) return false;
+        const FlickSample &last = _flickSamples[(_flickSampleNext + FlickSamples - 1) % FlickSamples];
+        const FlickSample *from = nullptr;
+        for (size_t i = 0; i < _flickSampleCount; ++i) {
+                const FlickSample &s = _flickSamples[(_flickSampleNext + FlickSamples - 1 - i) % FlickSamples];
+                if (now - s.us > 100'000) break;
+                from = &s;
+        }
+        if (from == nullptr || from == &last || last.us - from->us < 8'000) return false;
+        const float ms = float(last.us - from->us) / 1000.0f;
+        _flickVx = float(last.x - from->x) / ms;
+        _flickVy = float(last.y - from->y) / ms;
+        return true;
+}
+
 void GuiWindow::flickEntry(void *arg) {
         static_cast<GuiWindow *>(arg)->flickTick();
         return;
 }
 
-// Coasting: a 16 ms step at the speed it was let go with, slowing (about half in 200 ms) until
-// it stops or reaches the end.
+// Coasting: a step every 16 ms at the speed it was let go with, slowing as phones' lists do (a
+// time constant of 400 ms: half in ~280 ms, it goes 0.4 s of its first speed in all) until it
+// stops or reaches the end. Each step covers the time since the last as it really was
+// (devplan/tablet-shell.md §4.6): a tick late behind a slow redraw moves further, not slower.
 void GuiWindow::flickTick() {
         if (_flick == nullptr) {
                 stopFlick();
                 return;
         }
-        _flickRestX += _flickVx * 16.0f;
-        _flickRestY += _flickVy * 16.0f;
+        const uint64_t now = System::uptimeUs();
+        float          ms = float(now - _flickUs) / 1000.0f;
+        _flickUs = now;
+        if (ms > 100.0f) ms = 100.0f; // a stall isn't a leap
+        _flickRestX += _flickVx * ms;
+        _flickRestY += _flickVy * ms;
         const int dx = int(_flickRestX), dy = int(_flickRestY);
         _flickRestX -= float(dx);
         _flickRestY -= float(dy);
         const bool moved = (dx == 0 && dy == 0) || _flick->touchScroll(dx, dy);
-        _flickVx *= 0.95f;
-        _flickVy *= 0.95f;
+        const float slow = std::exp(-ms / 400.0f);
+        _flickVx *= slow;
+        _flickVy *= slow;
         if (!moved || _flickVx * _flickVx + _flickVy * _flickVy < 0.0004f) stopFlick();
         return;
 }

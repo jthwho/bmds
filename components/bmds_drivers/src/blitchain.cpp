@@ -100,9 +100,11 @@ struct BlitChainIsr {
                         ability.mb_size = DMA2D_MACRO_BLOCK_SIZE_NONE;
                         (void)dma2d_set_transfer_ability(tx, &ability);
                         (void)dma2d_set_transfer_ability(rx, &ability);
-                        if (self->_conversion == BlitChain::Conversion::Rgb565ToRgb888) {
+                        if (self->_conversion != BlitChain::Conversion::None) {
                                 dma2d_csc_config_t csc = {};
-                                csc.tx_csc_option = DMA2D_CSC_TX_RGB565_TO_RGB888;
+                                csc.tx_csc_option = self->_conversion == BlitChain::Conversion::Rgb565ToRgb888
+                                                            ? DMA2D_CSC_TX_RGB565_TO_RGB888
+                                                            : DMA2D_CSC_TX_RGB888_TO_RGB565;
                                 csc.pre_scramble = DMA2D_SCRAMBLE_ORDER_BYTE2_1_0;
                                 (void)dma2d_configure_color_space_conversion(tx, &csc);
                         }
@@ -171,10 +173,19 @@ Error BlitChain::start(Conversion conversion, size_t maxPieces, size_t maxRows) 
         hw.config.tx_channel_num = 1;
         hw.config.rx_channel_num = 1;
         hw.config.channel_flags = DMA2D_CHANNEL_FUNCTION_FLAG_SIBLING;
-        if (conversion == Conversion::Rgb565ToRgb888) hw.config.channel_flags |= DMA2D_CHANNEL_FUNCTION_FLAG_TX_CSC;
+        if (conversion != Conversion::None) hw.config.channel_flags |= DMA2D_CHANNEL_FUNCTION_FLAG_TX_CSC;
         hw.config.on_job_picked = BlitChainIsr::picked;
         hw.config.user_config = this;
         return Error::Ok;
+}
+
+bool BlitChain::converts(const Picture &from, const Picture &to) const {
+        switch (_conversion) {
+                case Conversion::Rgb565ToRgb888: return from.bytesPerPixel == 2 && to.bytesPerPixel == 3;
+                case Conversion::Rgb888ToRgb565: return from.bytesPerPixel == 3 && to.bytesPerPixel == 2;
+                case Conversion::None: break;
+        }
+        return from.bytesPerPixel == to.bytesPerPixel;
 }
 
 void BlitChain::stop() {
@@ -208,9 +219,7 @@ Error BlitChain::add(const Picture &from, uint16_t fromX, uint16_t fromY, const 
         if (_rxCount == _max || _txCount == _maxTx) return Error::Full;
         if (width == 0 || height == 0 || !fits(from, fromX, fromY, width, height) || !fits(to, toX, toY, width, height))
                 return Error::Invalid;
-        const bool widen = _conversion == Conversion::Rgb565ToRgb888;
-        if (widen ? (from.bytesPerPixel != 2 || to.bytesPerPixel != 3) : from.bytesPerPixel != to.bytesPerPixel)
-                return Error::Invalid;
+        if (!converts(from, to)) return Error::Invalid;
         // The descriptors of a job under way stay until it's done.
         if (_busy && wait(StopTimeoutMs).isError()) return Error::Timeout;
         Hardware &hw = *_hw;
@@ -231,9 +240,7 @@ Error BlitChain::addRepeated(const Picture &from, uint16_t fromX, uint16_t fromY
         const uint32_t rows = (uint32_t(first) + height - 1) / repeat + 1; // of the source
         if (rows > MaxField || !fits(from, fromX, fromY, width, uint16_t(rows)) || !fits(to, toX, toY, width, height))
                 return Error::Invalid;
-        const bool widen = _conversion == Conversion::Rgb565ToRgb888;
-        if (widen ? (from.bytesPerPixel != 2 || to.bytesPerPixel != 3) : from.bytesPerPixel != to.bytesPerPixel)
-                return Error::Invalid;
+        if (!converts(from, to)) return Error::Invalid;
         if (_busy && wait(StopTimeoutMs).isError()) return Error::Timeout;
         Hardware &hw = *_hw;
         for (uint32_t i = 0; i < height; ++i, ++_txCount)
@@ -257,9 +264,7 @@ Error BlitChain::addTiled(const Picture &from, uint16_t fromX, uint32_t down, ui
         const size_t descriptors = tiledDescriptors(height, down, repeat, from.height);
         if (_rxCount == _max || _txCount + descriptors > _maxTx) return Error::Full;
         if (!fits(from, fromX, 0, width, from.height) || !fits(to, toX, toY, width, height)) return Error::Invalid;
-        const bool widen = _conversion == Conversion::Rgb565ToRgb888;
-        if (widen ? (from.bytesPerPixel != 2 || to.bytesPerPixel != 3) : from.bytesPerPixel != to.bytesPerPixel)
-                return Error::Invalid;
+        if (!converts(from, to)) return Error::Invalid;
         if (_busy && wait(StopTimeoutMs).isError()) return Error::Timeout;
         Hardware      &hw = *_hw;
         const uint32_t cycle = uint32_t(from.height) * repeat;

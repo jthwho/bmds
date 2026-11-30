@@ -1,0 +1,277 @@
+# Tablet Shell
+
+A tablet layout for the desktop's shell: the window manager, the panel and the toolkit, so that
+applications (the built-in ones and those installed on the card) work well with only fingers on a
+small screen. It follows `devplan/tablet.md` (touch inside the system, touch mode, rotation, the
+on-screen keyboard, touch for programs) and comes before its phases 6-7 (gestures, selection by
+touch), some of which it uses. Planned 2026-11-29 with the user (§3).
+
+## 1. Where it stands (surveyed 2026-11-29, the Tab5 at 175 % with touch mode on)
+
+- **The shell's chrome takes a fifth of a landscape screen.** The panel is 80 px tall and a title
+  bar 63 px: 143 of 720 px (20 %) before an application draws, 11 % of a portrait screen. Touch
+  mode's sizes (`devplan/tablet.md` §4, phase 2) are both what is drawn and what is hit, so they
+  overshoot the ~50-60 px a fingertip needs (7-9 mm at the Tab5's ~210 PPI). Applications whose
+  own widgets grew with touch mode are squeezed into what is left.
+- **Window frames do little on a tablet:** windows are moved and resized by fingers rarely; the
+  title, the frame buttons and the borders cost the space above and switching is by the panel's
+  window list, whose buttons are narrow at a finger's size.
+- **The launcher's category submenus have no icons.** `PanelApp::buildMenu`
+  (`components/bmds_panel/src/panelapp.cpp`) adds them with `addSubmenu(category, *sub)` and no
+  icon; they never had one. Up to `panel/launcher/submenus` (12) entries the launcher is a flat
+  list with each entry's icon, so the card's applications, taking it past 12, made the icons seem
+  to go.
+- **Settings doesn't fit a portrait screen.** Its sidebar is a fixed `SidebarWidth` of 224 logical
+  pixels (392 px at 175 %) in a `Splitter`, leaving ~330 px of a 720 px screen for pages of label
+  and field rows. Nothing in the toolkit changes a layout when it has no room.
+- **Scrolling by a finger isn't smooth.** It coasts (`GuiWindow::mouse` and `flickTick`), but:
+  - every step repaints the whole viewport (`ScrollArea::scrollTo` invalidates all of it), which
+    on the Tab5 is then composed and turned by the PPA: a scroll costs a window's redraw;
+  - the coasting moves by its speed × 16 ms at each tick of a 16 ms repeating timer, so when a
+    step takes longer the ticks come late and it slows and stutters instead of keeping its speed
+    in real time;
+  - measured in step 2 (§4.7): the worst of it is the form pages' `ScrollView`, which scrolls
+    by whole rows.
+- **What is known of attached devices:** `Input::keyboards()` with listeners (USB keyboards and
+  the Tab5 Keyboard; not a remote one); mice only as `UsbHost`'s statistics (`mice`), with no
+  count or listener in `Input`.
+
+## 2. The shape of it
+
+- **One panel application with two layouts,** not a second application: about 9,400 lines of
+  the panel are the launcher's entries, the tray and its icons, notifications, network, battery,
+  volume, screen sharing, the desktop and folders, and they are the same on a tablet. Only the
+  outer layout differs (§4.3). The panel stays an ordinary application on the public GUI API
+  (no OS code knows it).
+- **Tablet mode is the window manager's layout policy, apart from touch mode.** Touch mode
+  (sizes for fingers) changes at a finger's touch or a mouse's move; swapping the whole shell's
+  layout at each would jar. Tablet mode changes only as devices are attached or detached, or by
+  its setting.
+- **The toolkit's changes reach the GUI protocol's programs without their changing,** since their
+  widgets are the toolkit's: scrolling, overlay scroll indicators, hit areas, layouts that adapt
+  to their width.
+
+## 3. Decisions (the user, 2026-11-29)
+
+- **Tablet mode is a setting, `auto`, `on` or `off`;** `auto` follows the keyboards and mice
+  attached (§4.1).
+- **The overview shows icons and titles,** not thumbnails of the windows.
+- **Dialogs are frameless in tablet mode** (§4.2).
+- **The status bar pulls down,** as Android's does: a thin bar with the time and the tray's icons,
+  and dragged down, a shade with larger controls to use (§4.4).
+- **One panel with a tablet layout** (§2), and this document before building.
+
+## 4. Design
+
+### 4.1 Tablet mode
+
+- **`wm/tablet-mode`** (`auto`, `on`, `off`; default `auto`), beside `wm/input-method`, on the
+  Settings app's Display page ("Tablet layout"), applied live.
+- **`auto`:** tablet mode where the board has a touch screen and not both a keyboard and a mouse
+  are attached. So the Tab5 alone, or with only the Tab5 Keyboard, is a tablet; with a USB mouse
+  and a keyboard it is a desktop; a board without a touch screen (the Olimex, bmds0) never is.
+  A change waits until the devices have been steady for a second (a mouse's plug bouncing, a hub
+  enumerating). Remote input (`ScreenShare`) doesn't count.
+- **`Input::mice()`** and its listener, as `Input::keyboards()` has, counted by the USB host's HID
+  driver.
+- **`WindowManager::tablet()`** and a listener (the window list's watchers told, as for a new
+  screen), which the panel and the toolkit follow. Touch mode stays as it is; tablet mode turns
+  it on as it starts (a mouse's move may still turn it off).
+
+### 4.2 The window manager in tablet mode
+
+- **Top-level windows fill the work area, frameless,** as they open and as tablet mode starts.
+  Their own placement (normal rectangle, maximized) is kept and given back as tablet mode ends,
+  as the turns at run time already fit windows to a new screen (`devplan/tablet.md`, phase 3).
+  A window with a minimum size larger than the work area is shown at the work area's size
+  anyway (cut, as a large window always was), to be measured with the applications we have.
+- **Dialogs are sheets:** frameless, centred, their size their own (within the work area), a
+  border to set them apart and the screen behind them dimmed. The toolkit's dialogs show their
+  title as a heading row in the sheet (no title bar to show it). They are closed by their
+  buttons or Esc, never by a tap outside (that would lose what was typed). Which windows are
+  dialogs (an owner, a fixed size, frame flags without maximize): settled in step 4 against the
+  windows we have.
+- **Full screen is as before:** a program's full screen (`holdLandscape()` included) covers the
+  status bar too.
+- **No moving or resizing by fingers** in tablet mode; the window menu (Restore, Minimize, Close)
+  stays reachable from the overview.
+
+### 4.3 The panel in tablet mode
+
+- **A status bar at the top,** 28 logical pixels (49 px at 175 %; touch mode doesn't grow it,
+  its hit areas reach past what is drawn, §4.6): at the left the launcher's button and the
+  overview's, then the focused window's title; at the right the tray's icons and the clock.
+  The work area is the screen less this bar: 7 % of a landscape screen, 4 % of a portrait one.
+- **Home is the launcher:** the desktop window shows the applications as a grid of large icons
+  with their names, in sections by category (the launcher's categories, each with its icon,
+  §5 step 1), a tap starting one. Its button and an empty overview bring it to the front.
+  The desktop's files and folders stay the folder windows'.
+- **The window list** isn't in the bar: the overview (§4.5) is how windows are switched.
+
+### 4.4 The pull-down shade
+
+- **Pulled from the bar:** a finger going down on the status bar and dragging down pulls the
+  shade after it (the bar is the panel's own window, so its touch widget takes the drag: no edge
+  gesture needed); let go past a third of the way, it opens the rest of the way, else it goes
+  back. A tap on the bar's empty part opens it too; dragged up, tapped outside or Esc, it closes.
+  Taps on the bar's buttons and icons are still theirs.
+- **What it holds,** top to bottom:
+  - the date and the time, the battery's charge and state;
+  - **tiles,** finger-sized toggles with a label and their state: Wi-Fi (a long press: the
+    network's menu), auto-rotate, the on-screen keyboard, tablet mode, screenshot, Do Not Disturb
+    where notifications have it;
+  - **sliders:** brightness and volume;
+  - **notifications,** newest first, each dismissed by a swipe or its ×, Clear All;
+  - the tray icons of programs (the tray protocol's), as rows: a tap is their click, a long press
+    their menu;
+  - Settings and Shut Down.
+- **Tiles come from the tray's icons** where a built-in one has a toggle (`TrayIcon` grows an
+  optional tile: a label, a state, the toggle), so one piece of code serves the desktop's tray
+  and the shade. Programs' tray icons get no tile (no ABI now; later, appended, if wanted).
+- **Its window** covers the screen over the applications (the work area doesn't change), made
+  as it is first pulled and kept in PSRAM while tablet mode lasts; its cost measured in step 6.
+
+### 4.5 The overview
+
+- **A full-screen list of the windows,** each a finger-sized row (or a grid where wide): its large
+  icon (Alt+Tab's, `largeIcon`) and title, and a × that asks it to close (`CloseRequest`, as the
+  frame's close box). A tap brings it to the front; a swipe sideways closes it. No thumbnails.
+- **The window manager's switcher** (`SwitcherLayout`, Alt+Tab's) at a finger's size, so Alt+Tab
+  and the overview are one thing; opened by the status bar's button and Alt+Tab alike, and
+  later by a swipe up from the bottom edge (`devplan/tablet.md` phase 6).
+
+### 4.6 The toolkit
+
+1. **Hit areas apart from drawn sizes:** in touch mode a widget's target reaches past what it
+   draws, to the touch size, where its neighbours leave room (the nearest target wins). Then
+   touch mode's drawn sizes can come back down towards the desktop's, measured on the Tab5:
+   the largest win of space across every application.
+2. **Overlay scroll indicators in touch mode:** thin bars over the content while it scrolls, and a
+   short while after, instead of 44 px scroll bars; dragging one still moves the view. The finger
+   drags the content itself.
+3. **Scrolling by moving pixels:** the viewport's pixels moved in the window's buffer and only the
+   uncovered strip painted, where nothing else in the viewport changed; the window manager told
+   the damage as usual. Built (2026-11-29): `ScrollArea::scrollTo()` asks its window to move its
+   viewport's pixels at the next round (`GuiWindow::scheduleScroll()`, four areas a round, more:
+   the viewport redrawn) and a window manager's update for it (`WindowManager::update()`, which
+   takes no lock, asked with the application's held so no redraw comes between); the redraw moves
+   them (`Painter::scroll()`, the 2D-DMA) and paints the tree only over what that uncovered and
+   the damage. A round decided before the scroll was asked (`Painter::isUpdate()` false) draws as
+   usual and the scroll waits; what it drew is repainted after the move, where it was and where
+   the move took it. A page dragged down and back by 300 px is the same picture to the pixel.
+   **The turn:** the moved pixels are changed pixels, so the turn still copied the viewport, at
+   the PPA's 14.8 Mpixel/s even upright (the Tab5 in portrait: 435 k pixels, ~23 ms). An upright
+   surface's changes now go into its RGB565 scan by the 2D-DMA, narrowing as it copies
+   (`BlitChain::Conversion::Rgb888ToRgb565`): ~8.5 ms; turned, the PPA as before. `display
+   compare` checks every pixel shown against the picture drawn: 0 differ upright and at 270°.
+4. **Coasting in real time:** each step's distance from the time since the last one (not 16 ms),
+   so a slow frame doesn't slow the coast. Built, and tuned (2026-11-29, the user: a fast flick
+   coasted too little): the speed at the lift is the finger's travel over its last 100 ms (it was
+   a running average of every move, which a finger slowing as it lifts, and moves merged while
+   the application painted, pulled down), and it slows with a 400 ms time constant (it lost 5 %
+   each 16 ms: a 312 ms one) as phones' lists do; a 2.4 px/ms flick coasts ~2 s.
+5. **Layouts that adapt to their width:**
+   - a **master-detail view:** a list and a page side by side where both fit, else the list
+     alone, a tap showing the page with a Back row at its top; Settings first, then the folder
+     windows and any sidebar;
+   - **`FormLayout`** putting each label above its field when the two don't fit side by side.
+6. **`ScrollView` by pixels** (§4.7): its rows placed at the pixel the finger puts them, one
+   partly above the viewport included, and moved without being laid out again.
+
+### 4.7 Scrolling as measured (step 2, 2026-11-29)
+
+Measured on the Tab5 in portrait, touch mode on, Settings maximized, with `win swipe` (a finger's
+drag as `PanelTouch` makes it, a move every 10 ms; it lists each frame with `frames`) and the new
+`touch0.*` counters:
+
+| What scrolled | Frames a second, dragging | Coasting | A round's drawing | Turned a present |
+|---|---|---|---|---|
+| All Settings' key list (`DetailsView`, ~340×160) | 50-57 | 50-56, ~0.9 s | ~5 ms | 68 k px, ~4 ms |
+| The Display page (`ScrollView`, ~380×1000) | none until lifted | 14-16 | 29-38 ms | 454 k px, ~24 ms |
+| The same, by pixels (widget-coordinates.md) | ~17 | ~17 | ~33 ms | 435 k px, ~23 ms |
+| The same, pixels moved, 2D-DMA turn (below) | 30-39 | ~30, ~2 s | ~15 ms | 435 k px, ~8.5 ms |
+
+- **Views that scroll by pixels are smooth** where their viewport is small: paint and turn take
+  ~9 ms a frame, under the scan's 15.6.
+- **`ScrollView` scrolls by rows, and that is the "weird" scrolling.** Every `scrollTo` ends in
+  `scrolled()`, which snaps to a row, at least one row the way it moved: each 13 px move of a
+  finger jumps a whole form row (a label, its field and its wrapped help: often 200 px and
+  more), so a flick reaches the page's end at once. Rows snap because a widget's rectangle can't
+  start above the window (`Rect` is unsigned, as the painter's origin), so a row partly above the
+  viewport has nowhere to be.
+- **And it stalls the drag:** each snap places every row again (`place()`, `setGeometry` on each,
+  their help text wrapped again), which keeps the application's task busy for the whole drag;
+  every redraw the window manager asks for meanwhile finds the application's lock taken and is
+  put off (`Painter::defer()`): `win swipe frames` showed frames 1-12 of a 300 ms flick each with
+  one redraw deferred and nothing turned, then the page drawn whole after the lift.
+- **A large viewport costs ~60 ms a frame** even when it is drawn: the page's paint (~31-38 ms)
+  then its turn by the PPA (~24 ms for 454 k pixels, the presenter waiting). Moving the pixels
+  (§4.6 item 3) takes the paint down to the uncovered strip; the turn of the viewport stays (the
+  scan's buffer is turned from the drawn one), so a full-height viewport is held near 30 frames
+  a second by the PPA alone until the surface is drawn turned (devplan/tab5.md step 17).
+- **The drag's start:** the press goes where the finger went down and the first move where it
+  is, past the 8-logical-pixel slop: the content catches up with the finger then, as it should.
+- **Coasting** now covers the real time since its last step (built: `GuiWindow::flickTick`);
+  with the list's fast frames it coasts as before (~0.9 s, 53-55 frames a second).
+
+**Fixing `ScrollView` (decided 2026-11-29, the user: the first, "do it right"; planned in
+`devplan/widget-coordinates.md`):** smooth scrolling needs rows that start above the viewport.
+Either
+1. **widgets placed relative to their parent** (as Qt's): a scroll area's children in its
+   content's coordinates, its painter and hit tests offset by the scroll; every use of a
+   widget's `geometry()` as window coordinates (popups, tooltips, the input method's field,
+   invalidation) goes through a mapping. The general fix, and the larger: the toolkit's widgets
+   all hold window coordinates today;
+2. **a signed offset for a scroll area's children only:** `ScrollView` keeps its rows' tops in
+   content coordinates and gives the painter and `widgetAt()` an offset while it paints and hit
+   tests its children, their `geometry()` staying window coordinates for the rows wholly shown
+   (a row partly above the top is the only one drawn offset). Smaller, specific to scroll areas;
+3. or keep snapping to rows, but animate between them (a row's height in ~150 ms) and only once
+   a finger has moved a row's worth: cheaper still, but a finger isn't followed.
+
+## 5. Steps and status
+
+- [x] 1. The launcher's category submenus with icons (the theme's freedesktop.org names:
+  `applications-system`, `preferences-desktop`, `applications-utilities`,
+  `applications-development`, `applications-internet`, `applications-office`,
+  `applications-education`, `applications-science`, `applications-graphics`,
+  `applications-multimedia`, `applications-games`, `applications-other`). (2026-11-29: looked up
+  by name, as Shut Down's, so another theme's serve too; the bmds theme lacked education and
+  science: appended, flat-color's `graduation_cap` and `biotech` (a DNA strand). Host tests pass;
+  seen on the Tab5: System, Utility, Office, Graphics, AudioVideo and Game, each with its icon.)
+- [~] 2. Scrolling (only the overlay indicators left): measure a step (paint, compose, turn, present) and a coast's frame rate on the
+  Tab5; coasting in real time (§4.6 item 4); `ScrollView` by pixels (item 6, its design to
+  decide, §4.7); moving pixels (item 3); overlay indicators (item 2). (2026-11-29: measured,
+  §4.7; `win swipe` and `touch0.reads`, `.reports`, `.read_us`; coasting in real time;
+  `ScrollView` by pixels through `devplan/widget-coordinates.md`: Settings' pages follow a
+  finger, ~17 frames a second, the page's paint and turn each frame. The content lagged the
+  finger: the application's queue merged a finger's moves by keeping the last one's motion only,
+  so moves made while it painted were lost; merged moves now add their motion, and a finger's
+  scroll follows its place, not the sum of its motions: a 300 px drag moves the page 300 px.)
+- [ ] 3. Tablet mode's state: `Input::mice()`, `wm/tablet-mode` with `auto` (§4.1), the setting in
+  Settings, `WindowManager::tablet()` and its listener; `win` showing it.
+- [ ] 4. The window manager in tablet mode (§4.2): filling the work area frameless, placements
+  given back, dialogs as sheets.
+- [ ] 5. The panel's status bar and Home's grid (§4.3).
+- [ ] 6. The pull-down shade (§4.4): tiles from `TrayIcon`, the sliders, notifications.
+- [ ] 7. The overview (§4.5).
+- [ ] 8. Adaptive layouts (§4.6 item 5): the master-detail view and `FormLayout`; Settings on it.
+- [ ] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.
+- [ ] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
+  Keyboard and a USB mouse; bmds0 unchanged.
+
+## 6. ABI
+
+None planned: tablet mode, the shade, the overview and the toolkit's changes are inside the
+system, and protocol programs gain them through the toolkit. Telling programs of tablet mode
+(an event, appended) waits until one needs it; so does a tile for a program's tray icon.
+
+## 7. Resources (budgets, to be measured)
+
+- The status bar's window: the screen's width × 49 px × 2 bytes (~125 KB at 1280), in place of the
+  panel's 80 px (~200 KB).
+- The shade: a screen-sized window (1.8 MB at 1280×720, PSRAM) while tablet mode lasts, or made
+  at each pull if that is fast enough (measured in step 6).
+- The overview: no thumbnails, so its rows only.
+- No polling: tablet mode follows the attach listeners; the shade and indicators animate only
+  while they move.

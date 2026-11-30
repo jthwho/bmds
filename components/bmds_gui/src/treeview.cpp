@@ -316,7 +316,7 @@ bool TreeView::keyPressed(const KeyEvent &event) {
 Rect TreeView::nameRect(size_t row) const {
         GuiWindow *w = window();
         if (row >= _rows.count() || w == nullptr) return Rect();
-        const Rect s = w->screenRect();
+        const Point s = mapToGlobal(Point{}); // its corner on the screen
         const Rect v = viewport();
         const int  u = UiScale::textWhole();
         const int  x = int(v.x) + int(textX(_rows.row(row).depth)) - int(scrollX()) - UiScale::pxColumn(4);
