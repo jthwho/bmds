@@ -595,6 +595,12 @@ class WindowManager {
                 /**
                  * @brief Shows Alt+Tab's list of the applications' windows (a panel's overview button,
                  *        devplan/tablet-shell.md §4.5): a click or tap on one brings it to the front.
+                 *        In tablet mode it is the overview: the work area's, a row a window with its
+                 *        close box; a tap on the box or a swipe sideways asks the window to close
+                 *        (as its frame's close box), and the row goes when the window does (an
+                 *        application's window opening, its question, closes the overview). Keys:
+                 *        the arrows and Tab move, Enter chooses, Delete closes, Esc cancels; a tap
+                 *        off the rows (the status bar's button again included) closes it.
                  * @return `Ok`, or `InvalidState` (not running).
                  */
                 Error openSwitcher();
@@ -1327,9 +1333,17 @@ class WindowManager {
                 bool            fullScreenKey(const KeyEvent &event); // Alt+Enter, and escape keys while full screen
                 void            capturedPointer(uint8_t id, const PointerEvent &event); // every event to it
                 uint8_t         lockedId() const; // the pointer's lock while its window is focused; 0: none
-                void            switchOpen(int step);
+                void            switchOpen(int step, bool held);
+                bool            switchFill(Switcher &sw);
+                Rect            switchLayout(Switcher &sw);
+                void            switchRefill();
+                bool            switchKey(const KeyEvent &event);
+                void            switchClose(int item);
                 void            switchTo(int item);
                 void            switchEnd(bool go);
+                void            switchIcon(Painter &painter, uint8_t id, const Rect &r, uint32_t bg);
+                void            switchText(Painter &painter, const Rect &in, StringView text, bool centre, uint32_t fg,
+                                           uint32_t bg);
                 static void     switchRedraw(void *arg, Painter &painter);
                 static void     switchMouse(void *arg, const MouseEvent &event);
                 static void     switchClosed(void *arg);
@@ -1366,6 +1380,7 @@ class WindowManager {
                 void            dndClosed(uint8_t id);              // a window gone
                 Placement       placementLocked(uint8_t id);        // its normal rectangle, maximized or not
                 void            requestCloseLocked(uint8_t id);     // the user's close: asked, or done
+                bool            closableLocked(uint8_t id) const;   // its own frame has a close box
                 Pointer         dndShape() const;
                 void            dndRetire(); // the image and its under out of use
                 void            dndFree();   // and freed, once nothing drawn holds them

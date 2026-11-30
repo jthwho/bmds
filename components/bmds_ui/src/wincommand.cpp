@@ -1105,6 +1105,21 @@ namespace {
                 }
                 if (args.size() >= 7 && args.size() <= 9 && std::strcmp(what, "swipe") == 0)
                         return runSwipe(ctx, *wm, args);
+                if (args.size() == 4 && std::strcmp(what, "tap") == 0) {
+                        // A finger's tap, as the touch screen's driver sends it: down and up at once.
+                        long x = 0, y = 0;
+                        if (!parseNumber(args[2], 4095, x) || !parseNumber(args[3], 4095, y)) return ctx.usage();
+                        for (const uint8_t buttons : {uint8_t(PointerEvent::Left), uint8_t(0)}) {
+                                PointerEvent e;
+                                e.absolute = true;
+                                e.touch = true;
+                                e.x = uint16_t(x);
+                                e.y = uint16_t(y);
+                                e.buttons = buttons;
+                                wm->pointer(e);
+                        }
+                        return report(ctx, wm->sync(SyncTimeoutMs));
+                }
                 uint8_t id = 0;
                 if (args.size() <= 3 && std::strcmp(what, "term") == 0) return runTerm(ctx, *wm, args);
                 if (args.size() >= 4 && std::strcmp(what, "type") == 0) return runType(ctx, *wm, args);
@@ -1556,7 +1571,7 @@ BMDS_SHELL_COMMAND(
         "term [N]|type N TEXT|dump N|scroll N DY|check|stats|dnd|"
         "pointer DX DY [BUTTONS [WHEEL]]|decorate N [all|none|+NAME|-NAME...]|minimize N|maximize N|restore N|"
         "resize N W H|pointer on/off|key TEXT|title N [TEXT]|above N on/off|shade N on/off|hid press/release/repeat "
-        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]|swipe X0 Y0 X1 Y1 MS [EVERY] [frames]|tablet]",
+        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]|swipe X0 Y0 X1 Y1 MS [EVERY] [frames]|tap X Y|tablet]",
         "The desktop and its windows on display 0: 'new' opens a test window, 'drag' moves one "
         "as an outline (the palette is sysconf's wm/palette), 'dnd' shows a drag and drop under way, 'check' compares "
         "every pixel with the stack, "

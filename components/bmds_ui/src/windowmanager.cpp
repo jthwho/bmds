@@ -2720,6 +2720,9 @@ Result<uint8_t> WindowManager::openLocked(const WindowConfig &config) {
         if (WindowStack::isApplication(config.level)) _listChanged = true;
         if (w.reserve != 0) workAreaChanged();
         if (_tablet.load(std::memory_order_acquire)) enterTabletLocked(id); // the tablet's layout from the start
+        // An application's window (a closing one's question, devplan/tablet-shell.md §4.5) is
+        // seen: the switcher, over it, goes.
+        if (_switcher != nullptr && WindowStack::isApplication(config.level)) switchEnd(false);
         if (config.level == Level::Popup && _mouseId != 0 && _mouseId != id) {
                 // A menu opened by a press: the pointer is the menu's now (a drag onto an
                 // item, a release there), not the pressed window's, which is told it left.
@@ -2778,7 +2781,7 @@ Error WindowManager::closeLocked(uint8_t id) {
         if (WindowStack::isApplication(level)) _listChanged = true;
         if (_menuFor == id && _menuId != 0) (void)closeLocked(_menuId); // its menu with it
         if (_switcher != nullptr && id != _switchId && WindowStack::isApplication(level))
-                switchEnd(false); // the list is out of date
+                switchRefill(); // its row goes
         if (w.reserve != 0) workAreaChanged();
         if (_dragId == id) {
                 Rect sides[4];
@@ -3521,33 +3524,30 @@ namespace {
 
 } // namespace
 
-// Alt+Tab's list: the windows in it (their icons looked up as it is drawn, with the lock held:
-// their owners set them under it), their titles as shown, which one is chosen.
+// Alt+Tab's list, and tablet mode's overview (devplan/tablet-shell.md §4.5): the windows in it
+// (their icons looked up as it is drawn, with the lock held: their owners set them under it),
+// their titles as shown, which one is chosen; the overview's press, and its row's swipe.
 struct WindowManager::Switcher {
                 SwitcherLayout layout;
                 char           texts[WindowStack::MaxWindows][MaxTitle + 3];
                 uint8_t        ids[WindowStack::MaxWindows];
+                bool           asked[WindowStack::MaxWindows]; // to close: dimmed until it goes
                 uint32_t       doubled[48 * 48]; // a small icon, x2 (the largest icon side, UiScale::IconSides)
                 size_t         count = 0;
                 int            at = 0;
+                bool           held = false;       // Alt+Tab's: Alt's release chooses
+                int            press = -1;         // the row a press went down on
+                bool           pressClose = false; // on its close box
+                bool           swiping = false;    // it follows the press sideways
+                int16_t        pressX = 0;
+                int16_t        offset = 0; // the swiped row's, on 4-pixel columns
 };
 
 // @p event, if it is one of the window manager's keys: done here, and not delivered.
 bool WindowManager::shortcut(const KeyEvent &event) {
         const bool press = event.action != KeyEvent::Action::Release;
         const bool alt = event.hasAlt();
-        const bool altKey = event.usage == UsageLeftAlt || event.usage == UsageRightAlt;
-        if (_switcher != nullptr) {
-                // While the list shows, every key is its: Tab moves, Escape cancels, Alt's release chooses.
-                if (press && event.usage == HidKey::Tab) {
-                        switchTo(_switcher->at + (event.hasShift() ? -1 : 1));
-                } else if (press && event.usage == HidKey::Escape) {
-                        switchEnd(false);
-                } else if (!alt || (altKey && !press)) {
-                        switchEnd(true);
-                }
-                return true;
-        }
+        if (_switcher != nullptr) return switchKey(event);
         if (fullScreenKey(event)) return true;
         // Full screen is the game's alone (the user's, 2026-10-15): every other key is its, the
         // Windows key's tap and the window manager's chords included; only Alt+Enter leaves.
@@ -3573,12 +3573,12 @@ bool WindowManager::shortcut(const KeyEvent &event) {
         if (windowKey(event)) return true;
         if (!press || !alt || event.hasCtrl() || (event.modifiers & KeyEvent::Gui) != 0) return grabbed(event);
         if (event.usage == HidKey::Tab) {
-                switchOpen(event.hasShift() ? -1 : 1);
+                switchOpen(event.hasShift() ? -1 : 1, true);
                 return true;
         }
         const uint8_t focus = focusId();
         if (event.usage == UsageF4 && focus != 0) {
-                if ((_windows[focus - 1].decorations & WindowFrame::CloseButton) != 0) requestCloseLocked(focus);
+                if (closableLocked(focus)) requestCloseLocked(focus);
                 return true;
         }
         if (event.usage == HidKey::Space && focus != 0 && WindowStack::isApplication(_stack.levelOf(focus))) {
@@ -3860,14 +3860,15 @@ bool WindowManager::grabbed(const KeyEvent &event) {
         return false;
 }
 
-// Alt+Tab: the applications' windows listed in the screen's middle, the focus first, then the
-// others top to bottom, then the minimized ones; the next (@p step 1) or the last (-1) chosen.
-void WindowManager::switchOpen(int step) {
-        closePopups();
-        auto *sw = static_cast<Switcher *>(Memory::alloc(MemSpace::Psram, sizeof(Switcher)));
-        if (sw == nullptr) return;
-        ::new (sw) Switcher();
-        // The focus first (Alt+Tab once: the window before it), then the rest top to bottom.
+// The applications' windows into @p sw: the focus first, then the others top to bottom, then the
+// minimized ones; the rows asked to close still marked. False if there are none.
+bool WindowManager::switchFill(Switcher &sw) {
+        uint8_t asked[WindowStack::MaxWindows];
+        size_t  askedCount = 0;
+        for (size_t i = 0; i < sw.count; ++i)
+                if (sw.asked[i]) asked[askedCount++] = sw.ids[i];
+        sw.count = 0;
+        const bool    rows = isTablet();
         const size_t  shown = _stack.count();
         const uint8_t focus = focusId();
         for (size_t k = 0; k <= shown + _stack.hiddenCount(); ++k) {
@@ -3875,21 +3876,46 @@ void WindowManager::switchOpen(int step) {
                 const uint8_t id = k == 0 ? focus : i < shown ? _stack.idAt(i) : _stack.hiddenIdAt(i - shown);
                 if (id == 0 || (k > 0 && id == focus) || !WindowStack::isApplication(_stack.levelOf(id))) continue;
                 const char *title = _windows[id - 1].title[0] != '\0' ? _windows[id - 1].title : "(untitled)";
-                std::snprintf(sw->texts[sw->count], sizeof(sw->texts[0]), _stack.isHidden(id) ? "[%s]" : "%s", title);
-                sw->ids[sw->count++] = id;
+                // Alt+Tab's box marks the minimized; the overview's rows needn't (Home minimizes them all).
+                std::snprintf(sw.texts[sw.count], sizeof(sw.texts[0]), !rows && _stack.isHidden(id) ? "[%s]" : "%s",
+                              title);
+                sw.asked[sw.count] = std::find(asked, asked + askedCount, id) != asked + askedCount;
+                sw.ids[sw.count++] = id;
         }
-        if (sw->count == 0) {
+        return sw.count > 0;
+}
+
+// @p sw laid out for its windows: the overview's rows over the work area in tablet mode, else
+// Alt+Tab's box in the screen's middle. Its window's rectangle (the switcher's, when it shows).
+Rect WindowManager::switchLayout(Switcher &sw) {
+        if (isTablet()) {
+                const Rect area = workAreaLocked();
+                sw.layout.layoutRows(sw.count, area.width, area.height);
+                return Rect{area.x, area.y, sw.layout.width(), area.height};
+        }
+        sw.layout.layout(sw.count, _stack.screen().width);
+        const Rect     screen = _stack.screen();
+        const uint16_t w = sw.layout.width();
+        const uint16_t h = sw.layout.height() < screen.height ? sw.layout.height() : screen.height;
+        return Rect{static_cast<uint16_t>(((screen.width - w) / 2) & ~(Align - 1u)),
+                    static_cast<uint16_t>((screen.height - h) / 2), w, h};
+}
+
+// Alt+Tab (@p held: Alt's release chooses) or the overview's button: the list opened, the next
+// (@p step 1), the last (-1) or the focus (0, a button's) chosen.
+void WindowManager::switchOpen(int step, bool held) {
+        closePopups();
+        auto *sw = static_cast<Switcher *>(Memory::alloc(MemSpace::Psram, sizeof(Switcher)));
+        if (sw == nullptr) return;
+        ::new (sw) Switcher();
+        if (!switchFill(*sw)) {
                 Memory::free(sw);
                 return;
         }
-        sw->layout.layout(sw->count, _stack.screen().width);
-        sw->at = sw->count == 1 || step == 0 ? 0 : (step > 0 ? 1 : int(sw->count) - 1); // 0: the focus (a button's)
-        const Rect     screen = _stack.screen();
-        const uint16_t w = sw->layout.width();
-        const uint16_t h = sw->layout.height() < screen.height ? sw->layout.height() : screen.height;
-        WindowConfig   config;
-        config.rect = Rect{static_cast<uint16_t>(((screen.width - w) / 2) & ~(Align - 1u)),
-                           static_cast<uint16_t>((screen.height - h) / 2), w, h};
+        sw->held = held;
+        sw->at = sw->count == 1 || step == 0 ? 0 : (step > 0 ? 1 : int(sw->count) - 1);
+        WindowConfig config;
+        config.rect = switchLayout(*sw);
         config.title = "Switch to";
         config.redraw = switchRedraw;
         config.mouse = switchMouse;
@@ -3913,8 +3939,88 @@ void WindowManager::switchOpen(int step) {
 Error WindowManager::openSwitcher() {
         Mutex::Locker lock(_lock, WaitForever);
         if (_surface == nullptr) return Error::InvalidState;
-        if (_switcher == nullptr) switchOpen(0);
+        if (_switcher == nullptr) switchOpen(0, false);
         return Error::Ok;
+}
+
+// A window went while the list shows: listed again (the same one chosen, if it is still there),
+// drawn again; closed once none is left.
+void WindowManager::switchRefill() {
+        Switcher *sw = _switcher;
+        if (sw == nullptr || _switchId == 0) return;
+        const uint8_t chosen = sw->ids[sw->at];
+        const int     was = sw->at;
+        if (!switchFill(*sw)) {
+                switchEnd(false);
+                return;
+        }
+        sw->at = was < int(sw->count) ? was : int(sw->count) - 1;
+        for (size_t i = 0; i < sw->count; ++i)
+                if (sw->ids[i] == chosen) sw->at = int(i);
+        sw->press = -1;
+        sw->swiping = false;
+        sw->offset = 0;
+        const Rect r = switchLayout(*sw);
+        auto [at, err] = _stack.rectOf(_switchId);
+        if (err.isError()) return;
+        if (r != at) {
+                (void)_stack.move(_switchId, r); // the box's size follows its cells
+        } else {
+                (void)_stack.invalidate(_switchId, r);
+        }
+        return;
+}
+
+// Window @p id's own frame has a close box (in tablet mode its frame is the one it gets back).
+bool WindowManager::closableLocked(uint8_t id) const {
+        if (id == 0 || id > _windows.size()) return false;
+        const Window &w = _windows[id - 1];
+        return ((w.tablet != NotTablet ? w.ownDecorations : w.decorations) & WindowFrame::CloseButton) != 0;
+}
+
+// The list's row @p item asked to close (its window's close box's way): dimmed until it goes.
+void WindowManager::switchClose(int item) {
+        Switcher *sw = _switcher;
+        if (sw == nullptr || item < 0 || item >= int(sw->count) || sw->asked[item]) return;
+        const uint8_t id = sw->ids[item];
+        if (!closableLocked(id)) return;
+        sw->asked[item] = true;
+        auto [at, err] = _stack.rectOf(_switchId);
+        if (err.isOk()) {
+                const Rect c = sw->layout.cellRect(size_t(item));
+                (void)_stack.invalidate(_switchId, Rect{uint16_t(at.x + c.x), uint16_t(at.y + c.y), c.width, c.height});
+        }
+        requestCloseLocked(id); // may close it now: the list is filled again (switchRefill())
+        return;
+}
+
+// While the list shows, every key is its. Alt+Tab's: Tab moves, Esc cancels, Delete closes the
+// chosen window, Alt's release chooses. The overview's: Tab and the arrows move, Enter or Space
+// chooses, Delete closes, Esc cancels (Alt+Tab there makes it Alt+Tab's).
+bool WindowManager::switchKey(const KeyEvent &event) {
+        Switcher  *sw = _switcher;
+        const bool press = event.action != KeyEvent::Action::Release;
+        const bool alt = event.hasAlt();
+        const bool altKey = event.usage == UsageLeftAlt || event.usage == UsageRightAlt;
+        const int  across = int(sw->layout.columns());
+        if (press && event.usage == HidKey::Tab) {
+                if (alt) sw->held = true;
+                switchTo(sw->at + (event.hasShift() ? -1 : 1));
+        } else if (press && event.usage == HidKey::Escape) {
+                switchEnd(false);
+        } else if (press && event.usage == HidKey::Delete) {
+                switchClose(sw->at);
+        } else if (press && (event.usage == HidKey::Left || event.usage == HidKey::Right)) {
+                switchTo(sw->at + (event.usage == HidKey::Left ? -1 : 1));
+        } else if (press && (event.usage == HidKey::Up || event.usage == HidKey::Down)) {
+                switchTo(sw->at + (event.usage == HidKey::Up ? -across : across));
+        } else if (sw->held) {
+                if (!alt || (altKey && !press)) switchEnd(true);
+        } else if (press && (event.usage == HidKey::Enter || event.usage == HidKey::KeypadEnter ||
+                             event.usage == HidKey::Space)) {
+                switchEnd(true);
+        }
+        return true;
 }
 
 // The list's choice moved to @p item (around the ends): the two cells and the title redrawn.
@@ -3931,8 +4037,9 @@ void WindowManager::switchTo(int item) {
         if (err.isOk()) {
                 for (const Rect &r :
                      {sw->layout.cellRect(size_t(sw->at)), sw->layout.cellRect(size_t(old)), sw->layout.titleRect()})
-                        (void)_stack.invalidate(_switchId,
-                                                Rect{uint16_t(at.x + r.x), uint16_t(at.y + r.y), r.width, r.height});
+                        if (!r.isEmpty())
+                                (void)_stack.invalidate(
+                                        _switchId, Rect{uint16_t(at.x + r.x), uint16_t(at.y + r.y), r.width, r.height});
         }
         changed(focusId());
         return;
@@ -3947,8 +4054,68 @@ void WindowManager::switchEnd(bool go) {
         return;
 }
 
-// The box: a raised face, the icons (the chosen one's cell lit), the chosen window's title in a
-// sunken field.
+// Window @p id's icon centred in @p r on @p bg: its large one, its small one doubled, or (none) a
+// window drawn small.
+void WindowManager::switchIcon(Painter &painter, uint8_t id, const Rect &r, uint32_t bg) {
+        const WindowPalette &palette = painter.palette();
+        const Window        &w = _windows[id - 1];
+        const Icon          *big = w.largeIcon;
+        const Icon          *small = w.icon;
+        if (big != nullptr && big->isValid()) {
+                (void)painter.image(static_cast<uint16_t>(r.x + ((r.width - big->width) / 2 & ~3u)),
+                                    static_cast<uint16_t>(r.y + (r.height - big->height) / 2), *big, bg);
+        } else if (small != nullptr && small->isValid() && small->width * 2 <= r.width &&
+                   small->height * 2 <= r.height) {
+                // Doubled, each pixel two by two.
+                uint32_t      *doubled = _switcher->doubled;
+                const uint16_t dw = small->width * 2, dh = small->height * 2;
+                for (uint16_t y = 0; y < dh; ++y)
+                        for (uint16_t x = 0; x < dw; ++x)
+                                doubled[size_t(y) * dw + x] = small->pixels[size_t(y / 2) * small->width + x / 2];
+                (void)painter.image(static_cast<uint16_t>(r.x + ((r.width - dw) / 2 & ~3u)),
+                                    static_cast<uint16_t>(r.y + (r.height - dh) / 2), Icon{dw, dh, doubled}, bg);
+        } else {
+                // Its 32-pixel design scaled to the icon's side (devplan/uiscale.md).
+                const auto sc = [&r](int n) {
+                        return static_cast<uint16_t>(n * r.width / 32);
+                };
+                const Rect outer{static_cast<uint16_t>(r.x + sc(2)), static_cast<uint16_t>(r.y + sc(4)), sc(28),
+                                 sc(24)};
+                const Rect bar{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(1)), sc(26),
+                               sc(5)};
+                const Rect body{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(6)), sc(26),
+                                sc(17)};
+                (void)painter.fill(outer, palette.color(Role::FaceDark));
+                (void)painter.fill(bar, palette.color(Role::ActiveFrame));
+                (void)painter.fill(body, palette.color(Role::Client));
+        }
+        return;
+}
+
+// @p text in the middle of @p in's height from @p x (centred across it with @p centre), cut to it.
+void WindowManager::switchText(Painter &painter, const Rect &in, StringView text, bool centre, uint32_t fg,
+                               uint32_t bg) {
+        const uint16_t   room = static_cast<uint16_t>(in.width > 8 ? in.width - 8 : 0);
+        const Font      &font = _uiFont;
+        const StringView shown = text.left(font.fitting(text, room));
+        const uint32_t   tw = font.textWidth(shown);
+        const uint16_t   tx = static_cast<uint16_t>((in.x + (centre ? (in.width - tw) / 2 : 0)) & ~3u);
+        const int        ink = font.metrics().ascent + font.metrics().descent;
+        const int        ty = int(in.y) + (int(in.height) - ink) / 2;
+        if (ty >= int(in.y) && ty + font.metrics().lineHeight <= int(in.bottom())) {
+                (void)painter.text(tx, ty, shown, font, fg, bg, room);
+        } else {
+                Rect    storage[32];
+                Painter cut(painter, in, Span<Rect>(storage));
+                (void)cut.text(tx, ty, shown, font, fg, bg, room);
+        }
+        return;
+}
+
+// Alt+Tab's box: a raised face, the icons (the chosen one's cell lit), the chosen window's title
+// in a sunken field. The overview: its rows on the shaded face, each raised (the chosen one lit),
+// its icon, its title and its close box; a swiped one where the finger has it, one asked to
+// close dimmed.
 void WindowManager::switchRedraw(void *arg, Painter &painter) {
         auto *self = static_cast<WindowManager *>(arg);
         if (self->_switcher == nullptr) return;
@@ -3957,6 +4124,40 @@ void WindowManager::switchRedraw(void *arg, Painter &painter) {
         const WindowPalette  &palette = painter.palette();
         const uint32_t        face = palette.color(Role::Face);
         const Rect            box{0, 0, l.width(), l.height()};
+        if (l.isRows()) {
+                const uint32_t back = palette.color(Role::FaceShadow);
+                (void)painter.fill(box, back);
+                for (size_t i = 0; i < sw.count; ++i) {
+                        const Rect cell = l.cellRect(i);
+                        const Rect band{0, cell.y, l.width(), cell.height}; // where a swiped row goes
+                        if (!painter.isVisible(band)) continue;
+                        const bool     lit = int(i) == sw.at;
+                        const uint32_t bg = palette.color(lit ? Role::Highlight : Role::Face);
+                        const uint32_t fg = palette.color(sw.asked[i] ? Role::DisabledText
+                                                          : lit       ? Role::HighlightText
+                                                                      : Role::FaceText);
+                        Rect           storage[32];
+                        Painter        row(painter, band, Span<Rect>(storage));
+                        if (sw.swiping && int(i) == sw.press) row.translate(sw.offset, 0);
+                        drawBevel(row, cell, Bevel::Style::Raised);
+                        (void)row.fill(Bevel::inside(cell, Bevel::Style::Raised), bg);
+                        self->switchIcon(row, sw.ids[i], l.iconRect(i), bg);
+                        self->switchText(row, l.textRect(i), StringView(sw.texts[i]), false, fg, bg);
+                        const Rect close = l.closeRect(i);
+                        if (!self->closableLocked(sw.ids[i]) || close.isEmpty()) continue;
+                        // The frame's close glyph, at the text's size.
+                        const unsigned factor = unsigned(UiScale::textWhole());
+                        const uint16_t side = uint16_t(16 * factor);
+                        TextCell       mark;
+                        mark.codepoint = bmds::IconGlyph::Close;
+                        mark.fg = fg;
+                        mark.bg = bg;
+                        (void)row.cells(int(close.x + (close.width > side ? (close.width - side) / 2 : 0)) & ~3,
+                                        close.y + (close.height > side ? (close.height - side) / 2 : 0),
+                                        Span<const TextCell>(&mark, 1), Fonts::icons16, factor, side);
+                }
+                return;
+        }
         drawBevel(painter, box, Bevel::Style::Window);
         (void)painter.fill(Bevel::inside(box, Bevel::Style::Window), face);
         for (size_t i = 0; i < sw.count; ++i) {
@@ -3964,77 +4165,100 @@ void WindowManager::switchRedraw(void *arg, Painter &painter) {
                 if (!painter.isVisible(cell)) continue;
                 const uint32_t bg = int(i) == sw.at ? palette.color(Role::Highlight) : face;
                 (void)painter.fill(cell, bg);
-                const Window &w = self->_windows[sw.ids[i] - 1];
-                const Rect    r = l.iconRect(i);
-                const Icon   *big = w.largeIcon;
-                const Icon   *small = w.icon;
-                if (big != nullptr && big->isValid()) {
-                        (void)painter.image(static_cast<uint16_t>(r.x + ((r.width - big->width) / 2 & ~3u)),
-                                            static_cast<uint16_t>(r.y + (r.height - big->height) / 2), *big, bg);
-                } else if (small != nullptr && small->isValid() && small->width * 2 <= r.width &&
-                           small->height * 2 <= r.height) {
-                        // Doubled, each pixel two by two.
-                        const uint16_t dw = small->width * 2, dh = small->height * 2;
-                        for (uint16_t y = 0; y < dh; ++y)
-                                for (uint16_t x = 0; x < dw; ++x)
-                                        sw.doubled[size_t(y) * dw + x] =
-                                                small->pixels[size_t(y / 2) * small->width + x / 2];
-                        (void)painter.image(static_cast<uint16_t>(r.x + ((r.width - dw) / 2 & ~3u)),
-                                            static_cast<uint16_t>(r.y + (r.height - dh) / 2), Icon{dw, dh, sw.doubled},
-                                            bg);
-                } else {
-                        // None: a window drawn small (a frame, a title bar, its client area).
-                        // Its 32-pixel design scaled to the icon's side (devplan/uiscale.md).
-                        const auto sc = [&r](int n) {
-                                return static_cast<uint16_t>(n * r.width / 32);
-                        };
-                        const Rect outer{static_cast<uint16_t>(r.x + sc(2)), static_cast<uint16_t>(r.y + sc(4)), sc(28),
-                                         sc(24)};
-                        const Rect bar{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(1)),
-                                       sc(26), sc(5)};
-                        const Rect body{static_cast<uint16_t>(outer.x + sc(1)), static_cast<uint16_t>(outer.y + sc(6)),
-                                        sc(26), sc(17)};
-                        (void)painter.fill(outer, palette.color(Role::FaceDark));
-                        (void)painter.fill(bar, palette.color(Role::ActiveFrame));
-                        (void)painter.fill(body, palette.color(Role::Client));
-                }
+                self->switchIcon(painter, sw.ids[i], l.iconRect(i), bg);
         }
         const Rect title = l.titleRect();
         if (painter.isVisible(title)) {
                 drawBevel(painter, title, Bevel::Style::Field);
-                const Rect     in = Bevel::inside(title, Bevel::Style::Field);
-                const uint32_t fg = palette.color(Role::FaceText);
+                const Rect in = Bevel::inside(title, Bevel::Style::Field);
                 (void)painter.fill(in, face);
-                const StringView text(sw.texts[sw.at]);
-                const uint16_t   room = static_cast<uint16_t>(in.width > 8 ? in.width - 8 : 0);
-                const Font      &font = self->_uiFont;
-                const StringView shown = text.left(font.fitting(text, room));
-                const uint32_t   tw = font.textWidth(shown);
-                const uint16_t   tx = static_cast<uint16_t>((in.x + (in.width - tw) / 2) & ~3u);
-                const int        ink = font.metrics().ascent + font.metrics().descent;
-                const int        ty = int(in.y) + (int(in.height) - ink) / 2;
-                if (ty >= int(in.y) && ty + font.metrics().lineHeight <= int(in.bottom())) {
-                        (void)painter.text(tx, ty, shown, font, fg, face, room);
-                } else {
-                        Rect    storage[32];
-                        Painter cut(painter, in, Span<Rect>(storage));
-                        (void)cut.text(tx, ty, shown, font, fg, face, room);
-                }
+                const Rect text{static_cast<uint16_t>(in.x + 4), in.y, static_cast<uint16_t>(in.width - 8), in.height};
+                self->switchText(painter, text, StringView(sw.texts[sw.at]), true, palette.color(Role::FaceText), face);
         }
         return;
 }
 
+// Alt+Tab's box: the cell under the pointer chosen, a click there going to it. The overview's
+// rows: a tap goes to one, a tap on its close box or a swipe sideways past a third of its width
+// asks it to close; a tap off the rows closes the overview.
 void WindowManager::switchMouse(void *arg, const MouseEvent &event) {
         auto *self = static_cast<WindowManager *>(arg);
         if (self->_switcher == nullptr) return;
-        const int item = self->_switcher->layout.cellAt(event.x, event.y);
-        if (item < 0) return;
-        if (event.type == MouseEvent::Type::Motion || event.type == MouseEvent::Type::Press) self->switchTo(item);
-        if (event.type == MouseEvent::Type::Release) {
-                self->switchTo(item);
-                self->switchEnd(true);
+        Switcher &sw = *self->_switcher;
+        const int item = sw.layout.cellAt(event.x, event.y);
+        using Type = MouseEvent::Type;
+        if (!sw.layout.isRows()) {
+                if (item < 0) return;
+                if (event.type == Type::Motion || event.type == Type::Press) self->switchTo(item);
+                if (event.type == Type::Release) {
+                        self->switchTo(item);
+                        self->switchEnd(true);
+                }
+                return;
         }
-        return;
+        const auto inClose = [&sw, &event](int i) {
+                const Rect c = sw.layout.closeRect(size_t(i));
+                return event.x >= c.x && event.x < int(c.right()) && event.y >= c.y && event.y < int(c.bottom());
+        };
+        const auto redrawRow = [self, &sw](int i) {
+                auto [at, err] = self->_stack.rectOf(self->_switchId);
+                if (err.isError()) return;
+                const Rect c = sw.layout.cellRect(size_t(i));
+                (void)self->_stack.invalidate(self->_switchId,
+                                              Rect{at.x, uint16_t(at.y + c.y), sw.layout.width(), c.height});
+        };
+        switch (event.type) {
+                case Type::Press:
+                        if (event.button != PointerEvent::Left) return;
+                        sw.press = item;
+                        sw.pressX = event.x;
+                        sw.swiping = false;
+                        sw.offset = 0;
+                        sw.pressClose = item >= 0 && self->closableLocked(sw.ids[item]) && inClose(item);
+                        if (item >= 0) self->switchTo(item);
+                        return;
+                case Type::Motion: {
+                        if ((event.buttons & PointerEvent::Left) == 0) {
+                                if (!event.touch && item >= 0) self->switchTo(item); // a mouse's hover
+                                return;
+                        }
+                        if (sw.press < 0 || sw.pressClose || !self->closableLocked(sw.ids[sw.press])) return;
+                        const int dx = int(event.x) - sw.pressX;
+                        if (!sw.swiping && (dx > UiScale::px(12) || dx < -UiScale::px(12))) sw.swiping = true;
+                        if (!sw.swiping) return;
+                        const int16_t offset = int16_t(dx / 4 * 4);
+                        if (offset == sw.offset) return;
+                        sw.offset = offset;
+                        redrawRow(sw.press);
+                        return;
+                }
+                case Type::Release: {
+                        if (event.button != PointerEvent::Left) return;
+                        const int pressed = sw.press;
+                        sw.press = -1;
+                        if (sw.swiping) {
+                                const int offset = sw.offset;
+                                sw.swiping = false;
+                                sw.offset = 0;
+                                redrawRow(pressed);
+                                const int width = sw.layout.cellRect(size_t(pressed)).width;
+                                if (offset > width / 3 || offset < -width / 3) self->switchClose(pressed);
+                                return;
+                        }
+                        if (sw.pressClose) {
+                                if (item == pressed && inClose(item)) self->switchClose(item);
+                                return;
+                        }
+                        if (item >= 0 && item == pressed) {
+                                self->switchTo(item);
+                                self->switchEnd(true);
+                        } else if (item < 0 && pressed < 0) {
+                                self->switchEnd(false);
+                        }
+                        return;
+                }
+                default: return;
+        }
 }
 
 void WindowManager::switchClosed(void *arg) {

@@ -343,7 +343,29 @@ Either
   below it and by Esc. The date from `Clock::localTime()` (the system's zone, as the panel's
   clock): `localtime_r()` in the panel gave UTC, and newlib's `strftime()` stopped at `%-d`. Not
   tried: the Screenshot tile (it writes the user's folder), the sliders, Shut Down.)
-- [ ] 7. The overview (§4.5).
+- [x] 7. The overview (§4.5). (2026-11-30: the window manager's switcher in tablet mode
+  (`SwitcherLayout::layoutRows()`): over the work area under the bar, a row a window (64 logical
+  pixels, shorter when they don't fit; 360 at least wide, three columns at most where wide, left
+  to right then down): its large icon, its title (no `[ ]` for the minimized: Home minimizes
+  them all), and the frame's close glyph at the right where its own frame has a close box
+  (`closableLocked()`, the frame it gets back; Alt+F4 in tablet mode was refused, as filled
+  windows have none, and now asks too). A tap goes to a window; a tap on × or a drag sideways
+  past a third of the row's width asks it to close (`requestCloseLocked()`, the close box's
+  way); the row follows the finger across the screen and goes back if let go short; one asked
+  is dimmed, and the list is filled again as each window goes (`switchRefill()`: Alt+Tab's box
+  resized to it), closed when none is left. An application's window opening while it shows
+  (Edit's "save the changes?") closes it, so the question is seen; a tap off the rows (the bar's
+  button again) closes it. Keys: Tab and the arrows move, Enter or Space chooses, Delete closes,
+  Esc cancels; Alt+Tab there makes it Alt+Tab's (Alt's release chooses). Alt+Tab opens the rows
+  in tablet mode and the box otherwise, and Delete closes the chosen window in either. Checked on
+  the Tab5 (`win tap X Y`, new: a finger's tap): rows for Test and two terminals; closed by ×
+  (the row went, the overview stayed), by a swipe (the row drawn at 60 a second), a short swipe
+  back in place; Down, Delete, Enter; Esc; Alt+Tab held and let go; Edit with unsaved text asked
+  by its sheet, answered No, gone; the classic Alt+Tab box with Delete (`wm/tablet-mode off`,
+  put back to `auto`). Found on the way: Alt+Tab's icons weren't drawn at 175 % (an 84-pixel
+  cell put them 18 pixels in, off the 4-pixel columns pictures need: the inset is on a column
+  now); a `MessageBox` sheet's heading was empty (its title went to the window manager only).
+  **Not yet:** a swipe up from the bottom edge to open it (`devplan/tablet.md` phase 6).)
 - [ ] 8. Adaptive layouts (§4.6 item 5): the master-detail view and `FormLayout`; Settings on it.
 - [ ] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.
 - [ ] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
@@ -361,6 +383,7 @@ system, and protocol programs gain them through the toolkit. Telling programs of
   panel's 80 px (~200 KB).
 - The shade: a screen-sized window (1.8 MB at 1280×720, PSRAM) while tablet mode lasts, or made
   at each pull if that is fast enough (measured in step 6).
-- The overview: no thumbnails, so its rows only.
+- The overview: no thumbnails; drawn straight to the screen as Alt+Tab's box (no buffer of its
+  own), its list ~22 KB of PSRAM while it shows (titles, ids, the asked marks, a doubled icon).
 - No polling: tablet mode follows the attach listeners; the shade and indicators animate only
   while they move.

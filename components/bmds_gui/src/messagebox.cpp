@@ -178,9 +178,9 @@ Result<MessageBox *> MessageBox::open(GuiApplication &app, Kind kind, StringView
                 box->setDefaultButton(box->_buttonWidgets[0]);
                 box->setFocusWidget(box->_buttonWidgets[0]);
         }
-        // The title, then shown.
+        // The title (its own too: a sheet's heading draws it), then shown.
+        box->setTitle(title);
         Error err = box->GuiWindow::show(); // its own, not the static one
-        if (err.isOk() && !title.isEmpty()) (void)app.windowManager().setTitle(box->id(), title);
         if (err.isError()) {
                 box->~MessageBox();
                 Memory::free(box);

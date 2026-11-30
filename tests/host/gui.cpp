@@ -423,6 +423,53 @@ TEST_CASE("SwitcherLayout: a grid of icons over a title, on 4-pixel columns") {
         l.layout(10, 200);
         CHECK(l.width() <= 200);
         CHECK(l.columns() == (200 - 2 * SwitcherLayout::Margin) / SwitcherLayout::Cell);
+        // At 175 % (the Tab5's): 84-pixel cells, 48-pixel icons, still on columns.
+        bmds::UiScale::set(175);
+        l.layout(3, 720);
+        bool columns = true;
+        for (size_t i = 0; i < 3; ++i) columns = columns && l.iconRect(i).x % 4 == 0;
+        CHECK(columns);
+        l.layoutRows(3, 720, 1200);
+        CHECK(l.iconRect(0).x % 4 == 0);
+        CHECK(l.closeRect(0).x % 4 == 0);
+        CHECK(l.textRect(0).x % 4 == 0);
+        bmds::UiScale::set(100);
+}
+
+TEST_CASE("SwitcherLayout: the overview's rows, in columns where wide") {
+        using bmds::SwitcherLayout;
+        SwitcherLayout l;
+        // Portrait: one column, rows of their height from the top, the close box at the right.
+        l.layoutRows(3, 720, 1200);
+        CHECK(l.isRows());
+        CHECK(l.columns() == 1);
+        CHECK(l.titleRect().isEmpty());
+        const bmds::Rect r0 = l.cellRect(0), r1 = l.cellRect(1);
+        CHECK(r0.height == SwitcherLayout::RowHeight);
+        CHECK(r1.y == r0.bottom() + SwitcherLayout::RowGap);
+        CHECK(r0.x % 4 == 0);
+        CHECK(r0.width <= SwitcherLayout::RowMinWidth * 3 / 2);
+        CHECK(l.iconRect(0).x % 4 == 0);
+        CHECK(l.closeRect(0).right() == r0.right());
+        CHECK(l.closeRect(0).x % 4 == 0);
+        CHECK(l.textRect(0).x >= l.iconRect(0).right());
+        CHECK(l.textRect(0).right() == l.closeRect(0).x);
+        CHECK(l.cellAt(r1.x + 1, r1.y + 1) == 1);
+        CHECK(l.cellAt(r1.x + 1, r1.bottom() + 1) == -1); // the gap
+        // Landscape: side by side, left to right then down.
+        l.layoutRows(5, 1280, 600);
+        CHECK(l.columns() == 3);
+        CHECK(l.cellRect(1).y == l.cellRect(0).y);
+        CHECK(l.cellRect(3).x == l.cellRect(0).x);
+        CHECK(l.cellRect(2).right() <= 1280);
+        // Too many to fit: shorter rows, an icon's height at least.
+        l.layoutRows(40, 400, 600);
+        CHECK(l.cellRect(0).height >= SwitcherLayout::IconSide + 4);
+        CHECK(l.cellRect(0).height < SwitcherLayout::RowHeight);
+        // The grid again after the rows: no close boxes.
+        l.layout(2, 1280);
+        CHECK(!l.isRows());
+        CHECK(l.closeRect(0).isEmpty());
 }
 
 TEST_CASE("LineLayout: hints, stretch, most, and too little room") {
