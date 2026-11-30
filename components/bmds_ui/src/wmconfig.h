@@ -24,7 +24,10 @@ namespace WmConfig {
         /** @brief The palette the system configuration holds now. */
         WindowPalette palette();
 
-        /** @brief Has @p wm's palette follow the system configuration's from now on. */
+        /**
+         * @brief Has @p wm's palette, and its tablet mode (`wm/tablet-mode`), follow the system
+         *        configuration's from now on.
+         */
         Error follow(WindowManager &wm);
 
 } // namespace WmConfig

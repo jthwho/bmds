@@ -77,6 +77,33 @@ namespace {
         constinit KeyboardsListener   keyboardsListeners[Input::MaxKeyboardsListeners];
         constinit std::atomic<size_t> keyboardsListenerCount{0};
 
+        // The mice and touch screens attached, and who is told of any device (devplan/tablet-shell.md §4.1).
+        struct DevicesListener {
+                        std::atomic<Input::DevicesChanged> fn{nullptr};
+                        void                              *arg = nullptr;
+        };
+        constinit std::atomic<size_t> mouseCount{0};
+        constinit std::atomic<size_t> touchScreenCount{0};
+        constinit DevicesListener     devicesListeners[Input::MaxDevicesListeners];
+        constinit std::atomic<size_t> devicesListenerCount{0};
+
+        // @p count up or down by one (never below 0); the count after.
+        size_t step(std::atomic<size_t> &count, bool up) {
+                if (up) return count.fetch_add(1, std::memory_order_acq_rel) + 1;
+                size_t was = count.load(std::memory_order_acquire);
+                while (was > 0 && !count.compare_exchange_weak(was, was - 1, std::memory_order_acq_rel)) {}
+                return was > 0 ? was - 1 : 0;
+        }
+
+        void devicesChanged() {
+                const size_t n = devicesListenerCount.load(std::memory_order_acquire);
+                for (size_t i = 0; i < n && i < Input::MaxDevicesListeners; ++i) {
+                        const Input::DevicesChanged fn = devicesListeners[i].fn.load(std::memory_order_acquire);
+                        if (fn != nullptr) fn(devicesListeners[i].arg);
+                }
+                return;
+        }
+
 } // namespace
 
 Error Input::init() {
@@ -177,20 +204,45 @@ Error Input::addKeyboardsListener(KeyboardsChanged listener, void *arg) {
 }
 
 void Input::keyboardAttached(bool attached) {
-        size_t count = 0;
-        if (attached) {
-                count = keyboardCount.fetch_add(1, std::memory_order_acq_rel) + 1;
-        } else {
-                size_t was = keyboardCount.load(std::memory_order_acquire);
-                while (was > 0 && !keyboardCount.compare_exchange_weak(was, was - 1, std::memory_order_acq_rel)) {}
-                count = was > 0 ? was - 1 : 0;
-        }
+        const size_t count = step(keyboardCount, attached);
         const size_t n = keyboardsListenerCount.load(std::memory_order_acquire);
         for (size_t i = 0; i < n && i < MaxKeyboardsListeners; ++i) {
                 const KeyboardsChanged fn = keyboardsListeners[i].fn.load(std::memory_order_acquire);
                 if (fn != nullptr) fn(keyboardsListeners[i].arg, count);
         }
+        devicesChanged();
         return;
+}
+
+size_t Input::mice() {
+        return mouseCount.load(std::memory_order_acquire);
+}
+
+void Input::mouseAttached(bool attached) {
+        (void)step(mouseCount, attached);
+        devicesChanged();
+        return;
+}
+
+size_t Input::touchScreens() {
+        return touchScreenCount.load(std::memory_order_acquire);
+}
+
+void Input::touchScreenAttached(bool attached) {
+        (void)step(touchScreenCount, attached);
+        devicesChanged();
+        return;
+}
+
+Error Input::addDevicesListener(DevicesChanged listener, void *arg) {
+        const size_t i = devicesListenerCount.fetch_add(1, std::memory_order_acq_rel);
+        if (i >= MaxDevicesListeners) {
+                devicesListenerCount.fetch_sub(1, std::memory_order_acq_rel);
+                return Error::Full;
+        }
+        devicesListeners[i].arg = arg;
+        devicesListeners[i].fn.store(listener, std::memory_order_release); // read only once it is set
+        return Error::Ok;
 }
 
 BMDS_NAMESPACE_END

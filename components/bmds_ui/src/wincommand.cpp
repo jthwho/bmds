@@ -26,6 +26,7 @@
 #include <bmds/glyphrenderer.h>
 #include <bmds/icon.h>
 #include <bmds/iconpack.h>
+#include <bmds/input.h>
 #include <bmds/keyboarddecoder.h>
 #include <bmds/memory.h>
 #include <bmds/shell.h>
@@ -1090,6 +1091,18 @@ namespace {
                 if (args.size() == 2 && std::strcmp(what, "check") == 0) return runCheck(ctx, *wm);
                 if (args.size() == 2 && std::strcmp(what, "stats") == 0) return runStats(ctx, *wm);
                 if (args.size() == 2 && std::strcmp(what, "dnd") == 0) return runDnd(ctx, *wm);
+                if (args.size() == 2 && std::strcmp(what, "tablet") == 0) {
+                        // Tablet mode and what `auto` decides it from (devplan/tablet-shell.md §4.1).
+                        constexpr const char *Modes[] = {"auto", "on", "off"};
+                        const auto            mode = size_t(wm->tabletMode());
+                        ctx.printf("Tablet:   %s (wm/tablet-mode %s)\n", wm->isTablet() ? "on" : "off",
+                                   mode < 3 ? Modes[mode] : "?");
+                        ctx.printf("Devices:  %lu touch screens, %lu keyboards, %lu mice\n",
+                                   static_cast<unsigned long>(Input::touchScreens()),
+                                   static_cast<unsigned long>(Input::keyboards()),
+                                   static_cast<unsigned long>(Input::mice()));
+                        return Shell::ExitSuccess;
+                }
                 if (args.size() >= 7 && args.size() <= 9 && std::strcmp(what, "swipe") == 0)
                         return runSwipe(ctx, *wm, args);
                 uint8_t id = 0;
@@ -1543,7 +1556,7 @@ BMDS_SHELL_COMMAND(
         "term [N]|type N TEXT|dump N|scroll N DY|check|stats|dnd|"
         "pointer DX DY [BUTTONS [WHEEL]]|decorate N [all|none|+NAME|-NAME...]|minimize N|maximize N|restore N|"
         "resize N W H|pointer on/off|key TEXT|title N [TEXT]|above N on/off|shade N on/off|hid press/release/repeat "
-        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]|swipe X0 Y0 X1 Y1 MS [EVERY] [frames]]",
+        "USAGE [MODS]|touch ID X Y down/move/up [CONTACTS]|swipe X0 Y0 X1 Y1 MS [EVERY] [frames]|tablet]",
         "The desktop and its windows on display 0: 'new' opens a test window, 'drag' moves one "
         "as an outline (the palette is sysconf's wm/palette), 'dnd' shows a drag and drop under way, 'check' compares "
         "every pixel with the stack, "
@@ -1554,6 +1567,7 @@ BMDS_SHELL_COMMAND(
         "'touch' tells a touch screen's contact ID at the screen's X, Y as its driver would (CONTACTS: down "
         "after it; 1, or 0 for up), with no pointer gesture, 'swipe' drags a finger from X0, Y0 to X1, Y1 in "
         "MS ms as a touch screen's driver would, a move every EVERY ms (10), and shows the frames during the drag "
-        "and while what it dragged coasted after ('frames': each of them)")
+        "and while what it dragged coasted after ('frames': each of them), 'tablet' shows tablet mode and the devices "
+        "it follows")
 
 BMDS_NAMESPACE_END

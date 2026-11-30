@@ -264,8 +264,16 @@ Either
   Overlay indicators: §4.6 item 2. Checked on the Tab5: Settings' pages full width in touch mode,
   the thumb shown while scrolling and gone after, dragged to move the page; `display compare` 0
   differ; the bars back with a mouse.)
-- [ ] 3. Tablet mode's state: `Input::mice()`, `wm/tablet-mode` with `auto` (§4.1), the setting in
-  Settings, `WindowManager::tablet()` and its listener; `win` showing it.
+- [x] 3. Tablet mode's state: `Input::mice()`, `wm/tablet-mode` with `auto` (§4.1), the setting in
+  Settings, `WindowManager::tablet()` and its listener; `win` showing it. (2026-11-29: `Input`
+  counts mice (the USB host's) and touch screens (`PanelTouch`, once its controller answers) and
+  tells a devices listener of any keyboard, mouse or touch screen; `wm/tablet-mode` followed by
+  `WmConfig`; `WindowManager::setTabletMode()`, `isTablet()`: decided at the start and when set,
+  and under `auto` once the devices have been steady for 1 s (the loop woken then); going on
+  turns touch mode on; the window list's watchers told. Settings' Display page "Tablet layout";
+  `win tablet` shows it and the devices. Checked on the Tab5: `auto` on (a touch screen, no
+  keyboard or mouse), off and on by the setting, back to `auto`. Not checked: a USB keyboard and
+  mouse attached (`auto` off), the Tab5 Keyboard alone (on), bmds0 (no touch screen: off).)
 - [ ] 4. The window manager in tablet mode (§4.2): filling the work area frameless, placements
   given back, dialogs as sheets.
 - [ ] 5. The panel's status bar and Home's grid (§4.3).

@@ -592,6 +592,36 @@ class WindowManager {
                 /** @brief Returns the screen less the strips panels reserve. */
                 Rect workArea();
 
+                /** @brief What decides tablet mode (`wm/tablet-mode`, devplan/tablet-shell.md §4.1). */
+                enum class TabletMode : uint8_t {
+                        Auto, ///< On where a touch screen answers and not both a keyboard and a mouse are attached.
+                        On,
+                        Off,
+                };
+
+                /**
+                 * @brief Sets what decides tablet mode; applied at the next round (`Auto` at once, its
+                 *        devices then followed once they have been steady for `DevicesSettleMs`).
+                 * @par Thread Safety
+                 * Any task.
+                 */
+                void setTabletMode(TabletMode mode);
+
+                /** @brief Returns what decides tablet mode. */
+                TabletMode tabletMode() const { return TabletMode(_tabletMode.load(std::memory_order_acquire)); }
+
+                /**
+                 * @brief Returns true in tablet mode: the shell's tablet layout (windows filling the
+                 *        work area, frameless; a panel's status bar). A change tells the window
+                 *        list's watchers (`watch()`), who read it here.
+                 * @par Thread Safety
+                 * Any task.
+                 */
+                bool isTablet() const { return _tablet.load(std::memory_order_acquire); }
+
+                /** @brief How long the devices attached must stay as they are before `Auto` follows them. */
+                static constexpr uint32_t DevicesSettleMs = 1000;
+
                 /** @brief Returns the screen (empty when not running). */
                 Rect screen();
 
@@ -1082,6 +1112,8 @@ class WindowManager {
                 void        applyContact(const PointerEvent &event); // a touch screen's contact (§6)
                 static void launchInputMethod();
                 static void keyboardsEntry(void *arg, size_t count);
+                static void devicesEntry(void *arg); // keyboards, mice, touch screens came or went
+                void        applyTablet();           // run()'s, with the lock free
 
                 /**
                  * @brief Shows window @p id's outline with its top-left corner at
@@ -1406,6 +1438,12 @@ class WindowManager {
                 TextFocus           _textFocus;
                 uint64_t            _imLaunchUs = 0; // the last start of wm/input-method's command
                 std::atomic<bool>   _keyboardsListening{false};
+                // Tablet mode (devplan/tablet-shell.md §4.1).
+                std::atomic<uint8_t>  _tabletMode{0}; // TabletMode
+                std::atomic<bool>     _tablet{false};
+                std::atomic<bool>     _tabletAsked{true}; // decided again at the next round
+                std::atomic<uint64_t> _tabletDueUs{0};    // the devices' settle ends (0: none waits)
+                std::atomic<bool>     _devicesListening{false};
                 bool                _frameTouch = false;     // the frames' sizes are touch mode's
                 bool          _eventTouch = false;     // applyPointer()'s event: a finger's
                 bool          _eventTouchDrag = false; // and a finger's drag starting

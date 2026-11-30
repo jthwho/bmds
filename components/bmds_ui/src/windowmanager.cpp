@@ -305,6 +305,10 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         // listener isn't taken back.
         if (!_keyboardsListening.exchange(true, std::memory_order_acq_rel))
                 (void)Input::addKeyboardsListener(keyboardsEntry, this);
+        // The devices attached for tablet mode's `auto`, likewise; decided at the first round.
+        if (!_devicesListening.exchange(true, std::memory_order_acq_rel))
+                (void)Input::addDevicesListener(devicesEntry, this);
+        _tabletAsked.store(true, std::memory_order_release);
         _requests.fetch_add(1, std::memory_order_acq_rel);
         _wake.release();
         return Error::Ok;
@@ -383,6 +387,12 @@ void WindowManager::run() {
                                 const unsigned int ms = left < 1 ? 1u : unsigned(left);
                                 if (wait == WaitForever || ms < wait) wait = ms;
                         }
+                        // The devices settling for tablet mode: woken when they have.
+                        if (const uint64_t due = _tabletDueUs.load(std::memory_order_acquire); due != 0) {
+                                const int64_t      left = (int64_t(due) - int64_t(System::uptimeUs())) / 1000 + 1;
+                                const unsigned int ms = left < 1 ? 1u : unsigned(left);
+                                if (wait == WaitForever || ms < wait) wait = ms;
+                        }
                 }
                 (void)_wake.acquire(wait);
                 bool             checks = false;
@@ -405,6 +415,7 @@ void WindowManager::run() {
                 // free: its listeners lay everything out again, the window manager too.
                 if (const int8_t want = _touchWanted.exchange(-1, std::memory_order_acq_rel); want >= 0)
                         UiScale::setTouch(want != 0);
+                applyTablet();
                 if (_turnAsked.exchange(false, std::memory_order_acq_rel)) {
                         // The asks up to here are answered by this turn (holdLandscape() waits).
                         const uint32_t asked = _turnAskedCount.load(std::memory_order_acquire);
@@ -597,6 +608,48 @@ void WindowManager::clearInputMethod(void *arg) {
         _imArg = nullptr;
         _imTold = TextFocus();
         _imLaunchUs = 0; // gone: started again when next wanted
+        return;
+}
+
+// ---- Tablet mode (devplan/tablet-shell.md §4.1)
+
+void WindowManager::setTabletMode(TabletMode mode) {
+        _tabletMode.store(uint8_t(mode), std::memory_order_release);
+        _tabletAsked.store(true, std::memory_order_release);
+        _wake.release();
+        return;
+}
+
+void WindowManager::devicesEntry(void *arg) {
+        auto *self = static_cast<WindowManager *>(arg);
+        self->_tabletDueUs.store(System::uptimeUs() + uint64_t(DevicesSettleMs) * 1000, std::memory_order_release);
+        self->_wake.release();
+        return;
+}
+
+// Decided when asked (the setting, the start) or once the devices have settled: on where a touch
+// screen answers and not both a keyboard and a mouse are attached (`auto`), or as set. Going on
+// turns touch mode on (automatic: a mouse's move may turn it off after); the watchers told.
+void WindowManager::applyTablet() {
+        const uint64_t due = _tabletDueUs.load(std::memory_order_acquire);
+        const bool     settled = due != 0 && System::uptimeUs() >= due;
+        if (settled) _tabletDueUs.store(0, std::memory_order_release);
+        if (!_tabletAsked.exchange(false, std::memory_order_acq_rel) && !settled) return;
+        bool on = false;
+        switch (tabletMode()) {
+                case TabletMode::On: on = true; break;
+                case TabletMode::Off: on = false; break;
+                case TabletMode::Auto:
+                        on = Input::touchScreens() != 0 && !(Input::keyboards() != 0 && Input::mice() != 0);
+                        break;
+        }
+        if (on == _tablet.load(std::memory_order_acquire)) return;
+        _tablet.store(on, std::memory_order_release);
+        bmdsInfo("WindowManager: tablet mode %s", on ? "on" : "off");
+        if (on && UiScale::touchMode() == UiScale::TouchMode::Auto && !UiScale::touch()) UiScale::setTouch(true);
+        Mutex::Locker lock(_lock, WaitForever);
+        _listChanged = true; // the watchers told: a shell's panel takes its layout
+        _requests.fetch_add(1, std::memory_order_acq_rel);
         return;
 }
 

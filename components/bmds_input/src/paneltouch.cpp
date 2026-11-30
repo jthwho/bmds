@@ -139,6 +139,7 @@ void PanelTouch::run() {
                 bmdsWarn("Touch: no controller answers at 0x%02x", unsigned(board().touch.address));
                 return;
         }
+        Input::touchScreenAttached(true); // a tablet's (devplan/tablet-shell.md §4.1)
         for (;;) {
                 uint32_t wait = WaitForever;
                 if (_gesture == Gesture::Down) {

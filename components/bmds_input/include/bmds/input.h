@@ -115,6 +115,36 @@ namespace Input {
         /** @brief A keyboard's driver: one was attached (@p attached) or detached. Listeners told. */
         void keyboardAttached(bool attached);
 
+        /**
+         * @brief Returns how many mice are attached (devplan/tablet-shell.md §4.1): USB mice; not
+         *        a remote one (`ScreenShare`'s injected pointer). @nonblocking
+         */
+        size_t mice();
+
+        /** @brief A mouse's driver: one was attached (@p attached) or detached. Listeners told. */
+        void mouseAttached(bool attached);
+
+        /** @brief Returns how many touch screens answer (a board's, once its controller does). @nonblocking */
+        size_t touchScreens();
+
+        /** @brief A touch screen's driver: its controller answered (@p attached), or went. Listeners told. */
+        void touchScreenAttached(bool attached);
+
+        /**
+         * @brief Told that the keyboards, mice or touch screens attached changed: on the driver's
+         *        task; mustn't block for long.
+         */
+        using DevicesChanged = void (*)(void *arg);
+
+        /** @brief Listeners `addDevicesListener()` takes. */
+        inline constexpr size_t MaxDevicesListeners = 2;
+
+        /**
+         * @brief Adds a listener for the devices attached (the window manager's tablet mode, once).
+         * @return `Ok`, or `Full`.
+         */
+        Error addDevicesListener(DevicesChanged listener, void *arg);
+
 } // namespace Input
 
 BMDS_NAMESPACE_END

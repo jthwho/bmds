@@ -584,6 +584,7 @@ void UsbHost::hidMounted(uint8_t address, uint8_t instance, Span<const uint8_t> 
                 if (layout.isValid() && protocol == HID_ITF_PROTOCOL_MOUSE)
                         (void)tuh_hid_set_protocol(address, instance, HID_PROTOCOL_REPORT);
         }
+        if (kind == Hid::Kind::Mouse) Input::mouseAttached(true);
         if (kind == Hid::Kind::Keyboard) {
                 Input::keyboardAttached(true);
                 free->keys.setLocks(locks);
@@ -609,7 +610,10 @@ void UsbHost::hidUnmounted(uint8_t address, uint8_t instance) {
                 h->keys.releaseAll(emitKey, this);
                 Input::keyboardAttached(false);
         }
-        if (h->kind == Hid::Kind::Mouse) Input::pointer(PointerEvent()); // its buttons up
+        if (h->kind == Hid::Kind::Mouse) {
+                Input::pointer(PointerEvent()); // its buttons up
+                Input::mouseAttached(false);
+        }
         if (h->kind == Hid::Kind::Pad) Pads::detach(h->pad);
         {
                 Mutex::Locker lock(_lock, WaitForever);

@@ -178,6 +178,10 @@ namespace SettingsTable {
                         {.key = "display/touch-mode",
                          .label = "Sizes for fingers",
                          .choices = "auto=Automatic (on at a touch, off when a mouse moves)|on=Always|off=Never"},
+                        {.key = "wm/tablet-mode",
+                         .label = "Tablet layout",
+                         .choices = "auto=Automatic (a touch screen, unless a keyboard and a mouse are "
+                                    "attached)|on=Always|off=Never"},
                         {.key = "wm/input-method", .label = "On-screen keyboard command"},
                         section("Panel"),
                         {.key = "display/rotation",

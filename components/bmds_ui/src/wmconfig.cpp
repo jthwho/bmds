@@ -63,8 +63,33 @@ namespace {
 
         static_assert(WindowPalette::RoleCount == 25, "a parameter for each role");
 
+        // wm/tablet-mode (devplan/tablet-shell.md §4.1).
+        BMDS_SYSCONF(wmTabletMode, "wm/tablet-mode", Config::Type::Enum, "auto",
+                     "The shell's tablet layout (windows filling the screen without frames, a status bar): "
+                     "auto (where there is a touch screen, unless both a keyboard and a mouse are attached), "
+                     "on, off (devplan/tablet-shell.md)",
+                     0, 0, "auto|on|off", nullptr)
+
         constinit StaticObject<SysConf::Watcher> watcher;
+        constinit StaticObject<SysConf::Watcher> tabletWatcher;
         constinit WindowManager                 *followed = nullptr;
+
+        void applyTabletMode() {
+                if (followed == nullptr) return;
+                String mode;
+                (void)SysConf::get(bmdsConf_wmTabletMode.key, mode);
+                followed->setTabletMode(mode.view() == "on"    ? WindowManager::TabletMode::On
+                                        : mode.view() == "off" ? WindowManager::TabletMode::Off
+                                                               : WindowManager::TabletMode::Auto);
+                return;
+        }
+
+        void tabletChanged(void *) {
+                SysConf::Id id;
+                while (tabletWatcher->next(id)) {}
+                applyTabletMode();
+                return;
+        }
 
         // Each role's parameter, found once (devplan/sysconf.md §12.1); before the watcher starts,
         // so a notification only reads them.
@@ -119,7 +144,12 @@ Error WmConfig::follow(WindowManager &wm) {
         if (!watcher.isCreated()) watcher.create();
         watcher->stop();
         followed = &wm;
-        return watcher->start("wm/palette", changed, nullptr);
+        if (!tabletWatcher.isCreated()) tabletWatcher.create();
+        tabletWatcher->stop();
+        applyTabletMode();
+        const Error terr = tabletWatcher->start(bmdsConf_wmTabletMode.key, tabletChanged, nullptr);
+        const Error err = watcher->start("wm/palette", changed, nullptr);
+        return err.isError() ? err : terr;
 }
 
 BMDS_NAMESPACE_END
