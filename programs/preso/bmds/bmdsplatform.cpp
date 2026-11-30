@@ -378,9 +378,9 @@ namespace preso {
 
         namespace {
 
-                // The ROM's icon theme (devplan/rom.md §3f, `BMIC`): read a piece at a time, not mapped:
-                // its header, its table and its names, then the pixels of the one icon asked for.
-                constexpr const char *IconPack = "/rom/share/icons/bmds.icons";
+                // The ROM's icon theme (devplan/rom.md §3f, `BMIC`), a file a size: read a piece at a time,
+                // not mapped: its header, its table and its names, then the pixels of the one icon asked for.
+                constexpr int32_t IconSides[] = {16, 24, 32, 48};
 
                 uint32_t le32(const uint8_t *p) {
                         return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -396,7 +396,16 @@ namespace preso {
         } // namespace
 
         Error BmdsPlatform::loadIcon(const char *name, int32_t side, uint32_t **pixels, int32_t *actual) {
-                int fd = open(IconPack, O_RDONLY | O_CLOEXEC);
+                // The size asked for, else the nearest bigger, else the biggest: its pack.
+                int32_t chosen = IconSides[sizeof(IconSides) / sizeof(IconSides[0]) - 1];
+                for (int32_t s : IconSides)
+                        if (s >= side) {
+                                chosen = s;
+                                break;
+                        }
+                char path[48];
+                snprintf(path, sizeof path, "/rom/share/icons/bmds-%d.icons", int(chosen));
+                int fd = open(path, O_RDONLY | O_CLOEXEC);
                 if (fd < 0) return Error::NotFound;
                 uint8_t  h[48];
                 Error    e = Error::NotFound;

@@ -274,7 +274,7 @@ void ItemView::mousePressed(const WindowManager::MouseEvent &event) {
         }
         _pressed = row;
         changed();
-        if (_selection.selectedCount() == 1) startRename(row, LongPressMs); // held still: a rename
+        if (_selection.selectedCount() == 1 && !_opensOnClick) startRename(row, LongPressMs); // held still: a rename
         return;
 }
 
@@ -327,6 +327,14 @@ void ItemView::mouseReleased(const WindowManager::MouseEvent &event) {
         _dragging = false;
         if (wasDragging) return; // no drag started (none asked for): a release that does nothing
         stopRename(); // released before the long press
+        if (_opensOnClick && (event.modifiers & (KeyEvent::Ctrl | KeyEvent::Shift)) == 0) {
+                const Rect v = viewport();
+                if (event.x >= v.x && event.y >= v.y && event.x < v.right() && event.y < v.bottom() &&
+                    rowAt(contentX(event.x), contentY(event.y)) == pressed) {
+                        activate(size_t(pressed));
+                        return;
+                }
+        }
         if (_onlyOnRelease) {
                 _selection.selectOnly(pressed);
                 changed();

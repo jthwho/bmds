@@ -272,9 +272,11 @@ if(Python3_Interpreter_FOUND)
         set(BMDS_ICONS_LIST ${BMDS_ROOT}/rom/icons.list)
         set(BMDS_ROM_OUT ${CMAKE_BINARY_DIR}/rom)
         file(GLOB_RECURSE BMDS_TEST_ROM_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/rom/*)
-        add_custom_command(OUTPUT ${BMDS_ROM_OUT}/bmds.icons ${BMDS_ROM_OUT}/bmds.LICENSES
+        set(BMDS_TEST_ICON_PACKS ${BMDS_ROM_OUT}/bmds-16.icons ${BMDS_ROM_OUT}/bmds-24.icons
+                                 ${BMDS_ROM_OUT}/bmds-32.icons ${BMDS_ROM_OUT}/bmds-48.icons)
+        add_custom_command(OUTPUT ${BMDS_TEST_ICON_PACKS} ${BMDS_ROM_OUT}/bmds.LICENSES
                 COMMAND ${Python3_EXECUTABLE} ${BMDS_MKROM} icons ${BMDS_ICONS_LIST} ${BMDS_ROOT}
-                        ${BMDS_ROM_OUT}/bmds.icons ${BMDS_ROM_OUT}/bmds.LICENSES
+                        ${BMDS_ROM_OUT}/bmds ${BMDS_ROM_OUT}/bmds.LICENSES
                 DEPENDS ${BMDS_MKROM} ${BMDS_ICONS_LIST}
                 VERBATIM)
         # With the time zone database when it is built (zic): the ROM's, used without a card.
@@ -288,19 +290,19 @@ if(Python3_Interpreter_FOUND)
                 COMMAND ${Python3_EXECUTABLE} ${BMDS_MKROM} image ${BMDS_ROM_OUT}/test.rom
                         --dir =${CMAKE_CURRENT_LIST_DIR}/rom
                         --file images/grey.png=${CMAKE_CURRENT_LIST_DIR}/png/grey.png
-                        --file share/icons/bmds.icons=${BMDS_ROM_OUT}/bmds.icons
+                        --file share/icons/bmds-16.icons=${BMDS_ROM_OUT}/bmds-16.icons
                         ${BMDS_TEST_ROM_ZONES}
                         --link docs/hello-link=/rom/hello.txt
                         --align 4k=images/* --align 64k=a.txt
                         --manifest-header ${BMDS_ROM_OUT}/include/romfiles.h
                 DEPENDS ${BMDS_MKROM} ${BMDS_TEST_ROM_FILES} ${CMAKE_CURRENT_LIST_DIR}/png/grey.png
-                        ${BMDS_ROM_OUT}/bmds.icons ${BMDS_TEST_ROM_ZONES_FILE}
+                        ${BMDS_TEST_ICON_PACKS} ${BMDS_TEST_ROM_ZONES_FILE}
                 VERBATIM)
-        add_custom_target(bmds_test_rom DEPENDS ${BMDS_ROM_OUT}/bmds.icons ${BMDS_ROM_OUT}/test.rom)
+        add_custom_target(bmds_test_rom DEPENDS ${BMDS_TEST_ICON_PACKS} ${BMDS_ROM_OUT}/test.rom)
         add_dependencies(bmds_host_tests bmds_test_rom)
         target_include_directories(bmds_host_tests PRIVATE ${BMDS_ROM_OUT}/include)
         target_compile_definitions(bmds_host_tests PRIVATE BMDS_TEST_ROM="${BMDS_ROM_OUT}/test.rom"
-                BMDS_TEST_ICONS="${BMDS_ROM_OUT}/bmds.icons" BMDS_ICONS_LIST="${BMDS_ICONS_LIST}"
+                BMDS_TEST_ICONS="${BMDS_ROM_OUT}/bmds" BMDS_ICONS_LIST="${BMDS_ICONS_LIST}"
                 BMDS_ROOT_DIR="${BMDS_ROOT}")
         add_test(NAME rom_icon_names COMMAND ${Python3_EXECUTABLE} ${BMDS_MKROM} check ${BMDS_ICONS_LIST}
                  ${BMDS_ROOT}/flash ${BMDS_ROOT}/dist ${BMDS_ROOT}/rom)

@@ -88,10 +88,12 @@ class Dialog : public GuiWindow {
         protected:
                 void closedByManager() override;
                 void resized() override;
+                void screenChanged() override; // tablet mode came or went: its heading (§4.2)
 
         private:
                 static void clicked(void *arg, Button &button);
                 int         cancelResult() const;
+                uint16_t    heading() const; // its title's row in the client area (a sheet's), or 0
 
                 BoxLayout *_content = nullptr;
                 Button    *_buttons[MaxButtons] = {};

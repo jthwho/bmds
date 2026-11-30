@@ -160,6 +160,9 @@ class NotificationServer {
                 /** @brief Becomes the system's server. @return `Ok`, or `Exists` (another panel's). */
                 Error start();
 
+                /** @brief Opens the centre by @p anchor (screen coordinates), or closes it if open (the shade's). */
+                void openCentre(const Rect &anchor);
+
                 /** @brief Shows or hides the centre's tray icon (`panel/tray/notifications`). */
                 void setCentreShown(bool shown);
 

@@ -124,6 +124,7 @@ class MessageBox final : public GuiWindow {
                 uint16_t   _iconWidth = 0;
                 uint16_t   _iconHeight = 0;
                 Rect       _iconRect;
+                uint16_t _heading = 0; // a sheet's title row (tablet mode: no title bar, devplan/tablet-shell.md §4.2)
                 Rect       _textRect;
 };
 

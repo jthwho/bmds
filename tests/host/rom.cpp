@@ -1051,9 +1051,14 @@ TEST_CASE("rom: a damaged image isn't mounted") {
 }
 
 TEST_CASE("rom: the bmds icon theme: every icon as its PNG decodes, by id and by name") {
-        const Loaded pack(BMDS_TEST_ICONS);
-        auto [icons, err] = IconPack::open(pack.span());
-        REQUIRE(err.isOk());
+        // A pack a size (tools/mkrom.py), answering as one.
+        const Loaded p16(BMDS_TEST_ICONS "-16.icons"), p24(BMDS_TEST_ICONS "-24.icons"),
+                p32(BMDS_TEST_ICONS "-32.icons"), p48(BMDS_TEST_ICONS "-48.icons");
+        bmds::IconPacks icons;
+        for (const Loaded *p : {&p48, &p16, &p32, &p24}) REQUIRE(icons.add(p->span()).isOk()); // any order
+        CHECK(icons.add(p16.span()) == Error::Full);
+        CHECK(icons.contains(icons.pixels(0, 48)));
+        CHECK(!icons.contains(p16.data - 1));
         CHECK(icons.count() == bmds::IconIdCount);
         // 16 and 32, and 24 and 48 for the UI scale (devplan/uiscale.md).
         CHECK(icons.side(0) == 16);
@@ -1118,8 +1123,34 @@ TEST_CASE("rom: the bmds icon theme: every icon as its PNG decodes, by id and by
         CHECK(StringView(bmds::FileFormat::Directory) == "inode/directory");
 }
 
+TEST_CASE("rom: icon packs of other icons aren't added to the same theme") {
+        const Loaded    p16(BMDS_TEST_ICONS "-16.icons");
+        bmds::IconPacks icons;
+        REQUIRE(icons.add(p16.span()).isOk());
+        // A valid pack of one icon, "a", 16 pixels (tools/mkrom.py's BMIC), in 64-byte-aligned memory.
+        alignas(64) static uint8_t other[1152] = {};
+        std::memcpy(other, "BMIC", 4);
+        other[4] = 1;                    // format
+        other[6] = 48;                   // header size
+        put32(other + 8, sizeof(other)); // file size
+        put32(other + 12, 1);            // one icon
+        other[16] = 16;                  // its side
+        put32(other + 24, 48);           // table
+        put32(other + 28, 72);           // index
+        put32(other + 32, 76);           // names
+        put32(other + 36, 1);            // their size
+        other[48 + 4] = 1;               // its name: at 0, one byte
+        put32(other + 48 + 8, 128);      // its pixels
+        other[76] = 'a';
+        REQUIRE(IconPack::open(ByteSpan(other, sizeof(other))).error() == Error::Ok);
+        CHECK(icons.add(ByteSpan(other, sizeof(other))) == Error::Invalid);
+        CHECK(icons.count() == bmds::IconIdCount);
+        CHECK(icons.side(0) == 16);
+        CHECK(icons.side(1) == 0);
+}
+
 TEST_CASE("rom: damaged icon packs are refused") {
-        const Loaded               pack(BMDS_TEST_ICONS);
+        const Loaded               pack(BMDS_TEST_ICONS "-16.icons");
         const std::vector<uint8_t> good(pack.data, pack.data + pack.size);
         auto                       opens = [](std::vector<uint8_t> &bytes) {
                 return IconPack::open(ByteSpan(bytes.data(), bytes.size())).error();

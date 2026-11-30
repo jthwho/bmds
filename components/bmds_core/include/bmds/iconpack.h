@@ -94,4 +94,51 @@ class IconPack {
                 uint16_t _sides[MaxSizes] = {};
 };
 
+/**
+ * @brief The bmds icon theme as the ROM holds it: one pack a size (`RomPaths`), each with every
+ *        icon's name and that size's pixels, so an update rewrites a file of at most 1.6 MB rather than
+ *        the theme whole (devplan/tablet-shell.md, step 5). Answers as one pack of them all.
+ *
+ * @par Thread Safety
+ * Set up with `add()`, then read from any task.
+ */
+class IconPacks {
+        public:
+                /** @brief The ROM's packs, a size each, smallest first. */
+                static constexpr const char *RomPaths[IconPack::MaxSizes] = {
+                        "/rom/share/icons/bmds-16.icons", "/rom/share/icons/bmds-24.icons",
+                        "/rom/share/icons/bmds-32.icons", "/rom/share/icons/bmds-48.icons"};
+
+                /**
+                 * @brief Adds the pack in @p bytes (as `IconPack::open()` takes it).
+                 * @return `Ok`; `Full` (`IconPack::MaxSizes` sizes already); `Invalid` (it doesn't
+                 *         name the same icons as those added: another count, or another first or
+                 *         last name); or `IconPack::open()`'s error.
+                 */
+                Error add(ByteSpan bytes);
+
+                /** @brief Returns the number of icons (0: none added). */
+                uint32_t count() const { return _count > 0 ? _packs[0].count() : 0; }
+
+                /** @brief Returns size @p index's side (ascending over every pack's; 0: none). */
+                uint16_t side(size_t index) const { return index < IconPack::MaxSizes ? _sides[index] : 0; }
+
+                /** @brief Returns icon @p id's name (empty past the last). */
+                StringView name(uint32_t id) const { return _count > 0 ? _packs[0].name(id) : StringView(); }
+
+                /** @brief Returns the id of the icon named @p name, or `IconPack::NoIcon`. */
+                uint32_t idOf(StringView name) const { return _count > 0 ? _packs[0].idOf(name) : IconPack::NoIcon; }
+
+                /** @brief Returns icon @p id's pixels at @p side × @p side, or null (no such icon or size). */
+                const uint32_t *pixels(uint32_t id, uint16_t side) const;
+
+                /** @brief Returns true if @p p points into one of the packs (their pixels stay valid for good). */
+                bool contains(const void *p) const;
+
+        private:
+                IconPack _packs[IconPack::MaxSizes];
+                size_t   _count = 0;
+                uint16_t _sides[IconPack::MaxSizes] = {};
+};
+
 BMDS_NAMESPACE_END

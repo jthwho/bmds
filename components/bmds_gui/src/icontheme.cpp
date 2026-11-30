@@ -161,20 +161,19 @@ bool IconTheme::isBmds() const {
         return std::strcmp(_theme, DefaultTheme) == 0;
 }
 
-const IconPack *IconTheme::pack() {
+const IconPacks *IconTheme::pack() {
         if (!_packTried) {
                 _packTried = true;
-                auto [bytes, err] = Vfs::map(StringView(PackPath), Vfs::Context());
-                if (err.isOk()) {
-                        auto [opened, perr] = IconPack::open(bytes);
-                        if (perr.isOk()) _pack = opened;
+                for (const char *path : IconPacks::RomPaths) {
+                        auto [bytes, err] = Vfs::map(StringView(path), Vfs::Context());
+                        if (err.isOk()) (void)_pack.add(bytes); // a size missing or bad: the others
                 }
         }
         return _pack.count() > 0 ? &_pack : nullptr;
 }
 
 const Icon *IconTheme::packIcon(uint32_t id, uint16_t side) {
-        const IconPack *p = pack();
+        const IconPacks *p = pack();
         if (p == nullptr || id >= p->count()) return nullptr;
         // That side, else the largest the icon has under it, else its smallest (a pack of other
         // sides: icons are drawn as they come, devplan/uiscale.md).
@@ -208,9 +207,7 @@ const Icon *IconTheme::packIcon(uint32_t id, uint16_t side) {
 }
 
 bool IconTheme::isPermanent(const Icon *icon) const {
-        if (icon == nullptr || _pack.count() == 0) return false;
-        const auto *p = reinterpret_cast<const uint8_t *>(icon->pixels);
-        return p >= _pack.bytes().data() && p < _pack.bytes().data() + _pack.bytes().size();
+        return icon != nullptr && _pack.contains(icon->pixels);
 }
 
 // @p icon (the bmds theme's) kept under @p key, so a name finds it again without looking in
@@ -280,7 +277,7 @@ const Icon *IconTheme::find(StringView name, uint16_t side) {
                 return readKept(path, name, side, true);
         }
         if (const Icon *icon = findFile(name, side, true); icon != nullptr) return icon;
-        if (const IconPack *p = pack(); p != nullptr) {
+        if (const IconPacks *p = pack(); p != nullptr) {
                 const uint32_t id = p->idOf(name);
                 if (id != IconPack::NoIcon) {
                         if (const Icon *icon = packIcon(id, side); icon != nullptr)
@@ -294,7 +291,7 @@ const Icon *IconTheme::find(StringView name, uint16_t side) {
 }
 
 const Icon *IconTheme::find(IconId iconId, uint16_t side) {
-        const IconPack *p = pack();
+        const IconPacks *p = pack();
         if (p == nullptr || side == 0 || side > MaxSide) return nullptr;
         const uint32_t id = static_cast<uint32_t>(iconId);
         if (isBmds()) return packIcon(id, side);

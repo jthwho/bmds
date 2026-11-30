@@ -23,7 +23,7 @@ if(COMMAND idf_component_register)
                                     src/cpumeter.cpp src/desktopwindow.cpp src/filejobs.cpp src/filescommand.cpp
                                     src/folderactions.cpp src/folderwindow.cpp src/networkstatus.cpp src/panelapp.cpp src/screensharing.cpp
                                     src/panelentries.cpp src/propertiesdialog.cpp src/notifyarea.cpp src/notificationserver.cpp src/screenshottaker.cpp
-                                    src/batterystatus.cpp src/volumecontrol.cpp
+                                    src/batterystatus.cpp src/volumecontrol.cpp src/shadewindow.cpp
                                PRIV_REQUIRES bmds_audio bmds_clipboard bmds_core bmds_files bmds_fs bmds_gui bmds_input bmds_kernel
                                              bmds_net bmds_power bmds_shell bmds_sysconf bmds_ui
                                WHOLE_ARCHIVE)

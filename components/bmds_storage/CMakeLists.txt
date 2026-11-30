@@ -80,9 +80,16 @@ elseif(NOT BOOTLOADER_BUILD)
                 set(BMDS_ROM_TREE --dir =${BMDS_ROM_DIR}/files)
                 file(GLOB_RECURSE BMDS_ROM_TREE_FILES CONFIGURE_DEPENDS ${BMDS_ROM_DIR}/files/*)
         endif()
-        add_custom_command(OUTPUT ${BMDS_ROM_OUT}/bmds.icons ${BMDS_ROM_OUT}/bmds.LICENSES
+        # One pack a size (tools/mkrom.py): an update rewrites a file of at most 1.6 MB, not the theme whole.
+        set(BMDS_ROM_ICON_PACKS ${BMDS_ROM_OUT}/bmds-16.icons ${BMDS_ROM_OUT}/bmds-24.icons
+                                ${BMDS_ROM_OUT}/bmds-32.icons ${BMDS_ROM_OUT}/bmds-48.icons)
+        set(BMDS_ROM_ICON_FILES)
+        foreach(side 16 24 32 48)
+                list(APPEND BMDS_ROM_ICON_FILES --file share/icons/bmds-${side}.icons=${BMDS_ROM_OUT}/bmds-${side}.icons)
+        endforeach()
+        add_custom_command(OUTPUT ${BMDS_ROM_ICON_PACKS} ${BMDS_ROM_OUT}/bmds.LICENSES
                            COMMAND ${BMDS_STORAGE_PYTHON} ${BMDS_MKROM} icons ${BMDS_ROM_DIR}/icons.list
-                                   ${CMAKE_CURRENT_LIST_DIR}/../.. ${BMDS_ROM_OUT}/bmds.icons
+                                   ${CMAKE_CURRENT_LIST_DIR}/../.. ${BMDS_ROM_OUT}/bmds
                                    ${BMDS_ROM_OUT}/bmds.LICENSES
                            DEPENDS ${BMDS_MKROM} ${BMDS_ROM_DIR}/icons.list
                            VERBATIM)
@@ -239,12 +246,12 @@ elseif(NOT BOOTLOADER_BUILD)
         add_custom_command(OUTPUT ${BMDS_ROM_BIN} ${BMDS_ROM_MANIFEST}
                            COMMAND ${BMDS_ROM_ENV} ${BMDS_STORAGE_PYTHON} ${BMDS_MKROM} image ${BMDS_ROM_BIN}
                                    --max-bytes ${BMDS_ROM_PARTITION_BYTES} ${BMDS_ROM_TREE}
-                                   --file share/icons/bmds.icons=${BMDS_ROM_OUT}/bmds.icons
+                                   ${BMDS_ROM_ICON_FILES}
                                    --file share/icons/bmds.LICENSES=${BMDS_ROM_OUT}/bmds.LICENSES
                                    ${BMDS_ROM_ZONES} ${BMDS_ROM_LEAP} ${BMDS_ROM_SSH} ${BMDS_ROM_SPEECH}
                                    ${BMDS_ROM_PADS} ${BMDS_ROM_PATTERNS} ${BMDS_ROM_FONTS} ${BMDS_ROM_BANKS}
                                    ${BMDS_ROM_NOTICES} --manifest-header ${BMDS_ROM_MANIFEST}
-                           DEPENDS ${BMDS_MKROM} ${BMDS_ROM_OUT}/bmds.icons ${BMDS_ROM_OUT}/bmds.LICENSES
+                           DEPENDS ${BMDS_MKROM} ${BMDS_ROM_ICON_PACKS} ${BMDS_ROM_OUT}/bmds.LICENSES
                                    ${BMDS_ROM_PACKED_PROGRAMS} ${BMDS_ROM_TREE_FILES} ${BMDS_ROM_ZONES_FILE} ${BMDS_ROM_LEAP_FILE}
                                    ${BMDS_ROM_SPEECH_FILES} ${BMDS_ROM_PADS_FILE} ${BMDS_ROM_PATTERN_FILES}
                                    ${BMDS_ROM_FONT_FILES} ${BMDS_ROM_PLEX}/LICENSE.txt ${BMDS_ROM_OPL}/dmxopl3.op2

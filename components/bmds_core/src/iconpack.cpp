@@ -114,4 +114,50 @@ uint32_t IconPack::idOf(StringView name) const {
         return NoIcon;
 }
 
+// ---- IconPacks
+
+Error IconPacks::add(ByteSpan bytes) {
+        if (_count == IconPack::MaxSizes) return Error::Full;
+        auto [pack, err] = IconPack::open(bytes);
+        if (err.isError()) return err;
+        // The same icons as the others (their ids are IconId's): the count, the first and last names.
+        if (_count > 0) {
+                const IconPack &first = _packs[0];
+                if (pack.count() != first.count() ||
+                    (pack.count() > 0 &&
+                     (pack.name(0) != first.name(0) || pack.name(pack.count() - 1) != first.name(first.count() - 1))))
+                        return Error::Invalid;
+        }
+        _packs[_count++] = pack;
+        // Every pack's sides, ascending, the first MaxSizes of them.
+        uint16_t all[IconPack::MaxSizes * IconPack::MaxSizes];
+        size_t   n = 0;
+        for (size_t p = 0; p < _count; ++p)
+                for (size_t s = 0; s < IconPack::MaxSizes; ++s)
+                        if (const uint16_t side = _packs[p].side(s); side != 0) all[n++] = side;
+        for (size_t i = 1; i < n; ++i)
+                for (size_t j = i; j > 0 && all[j - 1] > all[j]; --j) {
+                        const uint16_t t = all[j];
+                        all[j] = all[j - 1];
+                        all[j - 1] = t;
+                }
+        for (size_t i = 0; i < IconPack::MaxSizes; ++i) _sides[i] = i < n ? all[i] : 0;
+        return Error::Ok;
+}
+
+const uint32_t *IconPacks::pixels(uint32_t id, uint16_t side) const {
+        for (size_t p = 0; p < _count; ++p)
+                if (const uint32_t *pixels = _packs[p].pixels(id, side); pixels != nullptr) return pixels;
+        return nullptr;
+}
+
+bool IconPacks::contains(const void *p) const {
+        const auto *b = static_cast<const uint8_t *>(p);
+        for (size_t i = 0; i < _count; ++i) {
+                const ByteSpan bytes = _packs[i].bytes();
+                if (b >= bytes.data() && b < bytes.data() + bytes.size()) return true;
+        }
+        return false;
+}
+
 BMDS_NAMESPACE_END

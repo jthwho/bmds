@@ -12,7 +12,7 @@
 #
 #   mkrom.py image OUT [--manifest-header H] [--max-bytes N] [--log-bytes N] [--file DEST=SRC]
 #                      [--dir DEST=SRC] [--link DEST=TARGET] [--align SIZE=GLOB]...
-#   mkrom.py icons LIST ROOT OUT_ICONS OUT_LICENSES
+#   mkrom.py icons LIST ROOT OUT_PREFIX OUT_LICENSES   (OUT_PREFIX-16.icons ... -48.icons)
 #   mkrom.py iconid LIST OUT_HEADER
 #   mkrom.py check LIST DIR...      (the Icon= of every .desktop file under DIR)
 #
@@ -46,7 +46,9 @@
 #   bmds::RomManifestEntry: path, size, flags, BLAKE2s-256), sorted by path, which the firmware
 #   compares with what the ROM holds (devplan/rom.md §12f).
 #
-# BMIC, the icon theme:
+# BMIC, the icon theme: one file a size (PREFIX-16.icons, -24, -32, -48), each with every
+#   icon's name and that size's pixels, so an update rewrites a file of at most 1.6 MB, not one of
+#   ~2.8 MB that the ROM has no room to write beside the old (devplan/tablet-shell.md, step 5):
 #   header, 48 bytes: "BMIC", u16 format (1), u16 header size (48), u32 file
 #                     size, u32 icon count, 4 x u16 sides (ascending, 0 unused),
 #                     u32 table offset, u32 index offset, u32 names' offset,
@@ -396,8 +398,7 @@ def read_list(path):
     return icons
 
 
-def build_icons(list_path, root, out_icons, out_licenses):
-    icons = read_list(list_path)
+def build_pack(list_path, root, icons, side):
     names = bytearray()
     name_at = []
     for icon in icons:
@@ -410,30 +411,27 @@ def build_icons(list_path, root, out_icons, out_licenses):
     pixels = []
     offsets = []
     for icon in icons:
-        row = []
-        for side in ICON_SIDES:
-            directory = THEMES[icon.theme][0]
-            png = os.path.join(root, directory, "png", "%dx%d" % (side, side), icon.source + ".png")
-            if not os.path.isfile(png):
-                die("%s line %d: %s has no %s at %d pixels (%s)" % (list_path, icon.line, icon.theme, icon.source,
-                                                                    side, png))
-            width, height, rows = read_png(png)
-            if width != side or height != side:
-                die("%s is %dx%d, not %dx%d" % (png, width, height, side, side))
-            offset = align(offset, DATA_ALIGN)
-            row.append(offset)
-            words = argb_words(rows, "mirror" in icon.options)
-            pixels.append((offset, words))
-            offset += len(words)
-        offsets.append(row)
+        directory = THEMES[icon.theme][0]
+        png = os.path.join(root, directory, "png", "%dx%d" % (side, side), icon.source + ".png")
+        if not os.path.isfile(png):
+            die("%s line %d: %s has no %s at %d pixels (%s)" % (list_path, icon.line, icon.theme, icon.source,
+                                                                side, png))
+        width, height, rows = read_png(png)
+        if width != side or height != side:
+            die("%s is %dx%d, not %dx%d" % (png, width, height, side, side))
+        offset = align(offset, DATA_ALIGN)
+        offsets.append(offset)
+        words = argb_words(rows, "mirror" in icon.options)
+        pixels.append((offset, words))
+        offset += len(words)
     size = offset
     blob = bytearray(size)
-    sides = ICON_SIDES + [0] * (MAX_SIZES - len(ICON_SIDES))
+    sides = [side] + [0] * (MAX_SIZES - 1)
     struct.pack_into("<4sHHII4HIIII8x", blob, 0, b"BMIC", 1, ICON_HEADER, size, len(icons), *sides, table_at,
                      index_at, names_at, len(names))
     for i, icon in enumerate(icons):
         at, length = name_at[i]
-        row = offsets[i] + [0] * (MAX_SIZES - len(offsets[i]))
+        row = [offsets[i]] + [0] * (MAX_SIZES - 1)
         struct.pack_into("<IHH4I", blob, table_at + i * ICON_ROW, at, length, 0, *row)
     order = sorted(range(len(icons)), key=lambda i: icons[i].name.encode())
     for k, i in enumerate(order):
@@ -441,7 +439,14 @@ def build_icons(list_path, root, out_icons, out_licenses):
     blob[names_at:names_at + len(names)] = names
     for at, words in pixels:
         blob[at:at + len(words)] = words
-    write_if_changed(out_icons, bytes(blob))
+    return bytes(blob)
+
+
+# One pack a size: OUT_PREFIX-16.icons, -24, -32, -48.
+def build_icons(list_path, root, out_prefix, out_licenses):
+    icons = read_list(list_path)
+    for side in ICON_SIDES:
+        write_if_changed("%s-%d.icons" % (out_prefix, side), build_pack(list_path, root, icons, side))
 
     # Both upstreams are MIT: their notices, and where each icon came from.
     text = ["The bmds icon theme (devplan/rom.md), made from these icon sets by rom/icons.list.", ""]

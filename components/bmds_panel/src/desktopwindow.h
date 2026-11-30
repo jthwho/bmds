@@ -83,6 +83,18 @@ class DesktopWindow final : public GuiWindow {
                         return;
                 }
 
+                /**
+                 * @brief Makes it Home (tablet mode's, devplan/tablet-shell.md §4.3): the icons flowing
+                 *        across then down and scrolled, each opened at a click (a tap); else the
+                 *        desktop's grid, opened by a double click.
+                 */
+                void setHome(bool on) {
+                        if (_view == nullptr) return;
+                        _view->setArrangement(on ? IconView::Arrangement::Flow : IconView::Arrangement::Grid);
+                        _view->setOpensOnClick(on);
+                        return;
+                }
+
                 void setMoved(Moved fn, void *arg) {
                         _moved = fn;
                         _movedArg = arg;

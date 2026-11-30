@@ -139,6 +139,11 @@ touch), some of which it uses. Planned 2026-11-29 with the user (§3).
 - **The window manager's switcher** (`SwitcherLayout`, Alt+Tab's) at a finger's size, so Alt+Tab
   and the overview are one thing; opened by the status bar's button and Alt+Tab alike, and
   later by a swipe up from the bottom edge (`devplan/tablet.md` phase 6).
+- **Closing is the overview's (the user, 2026-11-29):** in tablet mode a filled window has no frame,
+  so no close box; the overview is where an application is closed, by its × or a swipe. The close
+  asks, as the frame's close box does (`CloseRequest`): an application with unsaved work can say
+  so (its own dialog, a sheet), and the row stays until the window is gone. With a mouse or a
+  keyboard: Alt+Tab's switcher closes the selected window with Delete as well.
 
 ### 4.6 The toolkit
 
@@ -274,10 +279,70 @@ Either
   `win tablet` shows it and the devices. Checked on the Tab5: `auto` on (a touch screen, no
   keyboard or mouse), off and on by the setting, back to `auto`. Not checked: a USB keyboard and
   mouse attached (`auto` off), the Tab5 Keyboard alone (on), bmds0 (no touch screen: off).)
-- [ ] 4. The window manager in tablet mode (§4.2): filling the work area frameless, placements
-  given back, dialogs as sheets.
-- [ ] 5. The panel's status bar and Home's grid (§4.3).
-- [ ] 6. The pull-down shade (§4.4): tiles from `TrayIcon`, the sliders, notifications.
+- [x] 4. The window manager in tablet mode (§4.2): filling the work area frameless, placements
+  given back, dialogs as sheets. (2026-11-29: by a window's own decorations, so programs need no
+  change: an application's window that can be maximized fills the work area, frameless and
+  maximized (it follows the work area as maximized windows do); one with a title bar and no
+  maximize (the toolkit's dialogs and message boxes, a program's dialog) is a sheet: its client
+  area kept, a border, centred in the work area; the rest as they are. Each keeps what it had
+  (decorations, place, maximized, where a restore goes) and gets it back when tablet mode ends;
+  windows opened meanwhile take the layout at once; a restore leaves a filled window filled; a
+  program's `setDecorations()` changes what it gets back. Every window is told (its screen
+  changed), and a `Dialog` or `MessageBox` shows its title as a heading row while it is a sheet.
+  Checked on the Tab5: Settings filling the work area frameless, back to its own 720×560 and
+  frame with `wm/tablet-mode off`, filled again; following the work area as the panel shrank;
+  its password dialog a sheet with its heading, Esc closing it. **Left out:** the screen dimmed
+  behind a sheet (a blend of everything under it, each time it is drawn).)
+- [~] 5. The panel's status bar and Home's grid (§4.3). (2026-11-29: the panel follows the window
+  manager's tablet mode (told through the window list, applied posted): its bar 28 logical
+  pixels (not grown for fingers) with Home (`go-home`: every application's window minimized, the
+  desktop focused), the overview (`window-new`: the window manager's `openSwitcher()`, Alt+Tab's
+  list, until step 7), the focused window's title, the tray and the clock, whatever
+  `panel/items` says; the desktop is Home: the launcher's applications by category (the
+  launcher's order) then name, under their names (Name=), flowing across then down and scrolled,
+  each opened by a tap (`ItemView::setOpensOnClick()`); its icon menus, renames, drags, drops,
+  desktop menu and saved places off (they are the launcher's entries, not the desktop's files).
+  Checked on the Tab5: the bar 49 px; Home's applications in rows; Edit opened by a click,
+  filling the work area, its title in the bar; Home minimized it; the overview listed it; `off`
+  gave the classic panel and desktop back, `auto` the bar and Home. **Not yet:** the categories
+  as headed sections in Home (the icon view has no section rows: in category order without
+  headings for now); a bolder overview icon (the ROM's room, below).)
+  **The ROM's room (found 2026-11-29):** a new icon (the overview's, `layer-group`) made the icon
+  pack 2836 KB; the update writes a changed file beside the old one, and the 10 MB `rom`
+  partition's largest free run is 2808 KB (3236 KB free, 428 KB of holes `rom compact --full`
+  can't close: moving the pack needs the same run). Any change to the icon pack fails to update
+  in place now. **Decided (the user, 2026-11-29): the pack split by size**, built the same day:
+  `tools/mkrom.py icons` writes `bmds-16.icons` to `bmds-48.icons` (186 KB, 410 KB, 724 KB,
+  1.6 MB: the `BMIC` format as it was, one size each, every icon's name in each), and
+  `IconPacks` (`bmds_core`) answers as one pack of them (`IconTheme`; the window manager's frame
+  icons map the 16-pixel pack, `win bench gui.icons` the 32, Preso the pack of the size it
+  wants). Host tests: every icon of every pack, packs of other icons refused. On the Tab5 after
+  the update: the four packs, 3184 KB free in one run, the overview's icon (`view-overview`,
+  `layer-group`) back. **The transition (open, for the release):** the first update to the
+  split writes the four packs (2.9 MB) beside the old one, which goes only at the next boot;
+  this board's ROM had 3236 KB free in runs of at most 2808 KB, and the update's check refused
+  it until `rom remove share/icons/bmds.icons` and a reboot freed the old pack first. A board
+  updating from a published release may hit the same refusal. To decide before the release:
+  the update's check counting the space of files the new tree drops (it installs from recovery,
+  where the old system isn't running and maps nothing), or the release notes saying to remove
+  the old pack first.
+- [~] 6. The pull-down shade (§4.4): tiles from `TrayIcon`, the sliders, notifications. (2026-11-29: `ShadeWindow` (panel), a panel-level window over the work
+  area under the bar: the date and time, the battery; tiles Wi-Fi (`net/wlan0/enabled`, where
+  there is one), Auto-rotate (`display/rotation` `held` or `auto`), Do Not Disturb
+  (`notify/quiet`), Tablet layout (`wm/tablet-mode` `off` from tablet mode, `on` from the
+  classic) and Screenshot (taken 300 ms after the shade closes); Brightness and Volume sliders
+  (applied as they move, saved when let go); Notifications (the centre, `openCentre()` made
+  public), Settings, Shut Down. The rest of the work area darkened: a tap there, Esc, or the
+  bar's title again closes it. The bar's title (`ShadeHandle`) opens it at a tap or a drag down.
+  **Not as planned, for now:** the tiles are the shade's own (the settings directly), not
+  `TrayIcon`'s; programs' tray icons aren't listed; it opens at the drag rather than following
+  the finger down; no on-screen keyboard tile; a tile's on and off differ only as a button's
+  pressed look (subtle). Checked on the Tab5: opened from the bar's title, under the bar over the
+  work area; the battery, the tiles as their settings are (Wi-Fi, Auto-rotate and Tablet layout
+  on); Do Not Disturb on and off again by its tile (`notify/quiet` followed); closed by a tap
+  below it and by Esc. The date from `Clock::localTime()` (the system's zone, as the panel's
+  clock): `localtime_r()` in the panel gave UTC, and newlib's `strftime()` stopped at `%-d`. Not
+  tried: the Screenshot tile (it writes the user's folder), the sliders, Shut Down.)
 - [ ] 7. The overview (§4.5).
 - [ ] 8. Adaptive layouts (§4.6 item 5): the master-detail view and `FormLayout`; Settings on it.
 - [ ] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.

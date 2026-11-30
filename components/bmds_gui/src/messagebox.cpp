@@ -118,8 +118,11 @@ Result<MessageBox *> MessageBox::open(GuiApplication &app, Kind kind, StringView
         uint16_t       clientWidth = static_cast<uint16_t>(Margin + IconSide + Gap + textWidth + Margin);
         if (clientWidth < buttonsWidth + 2 * Margin) clientWidth = static_cast<uint16_t>(buttonsWidth + 2 * Margin);
         clientWidth = static_cast<uint16_t>((clientWidth + 3) & ~3u);
+        // In tablet mode a sheet without a title bar: its title a row at its top (§4.2).
+        const uint16_t heading =
+                app.windowManager().isTablet() ? uint16_t(GuiStyle::buttonHeight(font) + Gap / 2) : uint16_t(0);
         const uint16_t clientHeight =
-                static_cast<uint16_t>(Margin + bodyHeight + Gap + GuiStyle::buttonHeight(font) + Margin);
+                static_cast<uint16_t>(Margin + heading + bodyHeight + Gap + GuiStyle::buttonHeight(font) + Margin);
         constexpr uint8_t Decorations = WindowFrame::Border | WindowFrame::TitleBar | WindowFrame::CloseButton;
         const uint16_t    width = WindowFrame::outerWidth(clientWidth, Decorations);
         const uint16_t    height = WindowFrame::outerHeight(clientHeight, Decorations);
@@ -153,12 +156,13 @@ Result<MessageBox *> MessageBox::open(GuiApplication &app, Kind kind, StringView
                         box->_iconHeight = icon->height;
                 }
         }
-        box->_iconRect = Rect{Margin, Margin, IconSide, IconSide};
+        box->_heading = heading;
+        box->_iconRect = Rect{Margin, uint16_t(Margin + heading), IconSide, IconSide};
         box->_textRect = Rect{uint16_t((Margin + IconSide + Gap + 3) & ~3u),
-                              uint16_t(Margin + (bodyHeight - textHeight) / 2), textWidth, textHeight};
+                              uint16_t(Margin + heading + (bodyHeight - textHeight) / 2), textWidth, textHeight};
         // The buttons at the bottom right.
         uint16_t       x = static_cast<uint16_t>(clientWidth - Margin - buttonsWidth);
-        const uint16_t y = static_cast<uint16_t>(Margin + bodyHeight + Gap);
+        const uint16_t y = static_cast<uint16_t>(Margin + heading + bodyHeight + Gap);
         for (size_t i = 0; i < buttonCount; ++i) {
                 Button *b = Widget::create<Button>(box, StringView(label(answers[i])));
                 if (b == nullptr) break;
@@ -257,6 +261,11 @@ void MessageBox::paint(Painter &painter) {
                                    0xffffff, look.badge, IconSide);
         }
         const uint32_t text = palette.color(Role::FaceText);
+        if (_heading != 0 && rect().width > 2 * Margin) {
+                const uint16_t room = uint16_t(rect().width - 2 * Margin);
+                (void)painter.text(Margin, GuiStyle::textTop(Rect{Margin, Margin, room, buttonHeight()}, font()),
+                                   title(), font(), text, face, room);
+        }
         for (size_t i = 0; i < _lineCount; ++i)
                 (void)painter.text(_textRect.x, uint16_t(_textRect.y + i * font().metrics().lineHeight), _lines[i],
                                    font(), text, face, _textRect.width);

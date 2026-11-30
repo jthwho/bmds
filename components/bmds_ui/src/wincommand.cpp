@@ -1328,7 +1328,7 @@ namespace {
         // copies in PSRAM and in internal RAM: each icon once (more than the caches hold), and one icon
         // again and again (cached), in cycles an icon (devplan/rom.md §3f).
         Error benchIcons(BenchContext &ctx) {
-                auto [bytes, merr] = Vfs::map("/rom/share/icons/bmds.icons", Vfs::Context());
+                auto [bytes, merr] = Vfs::map(IconPacks::RomPaths[2], Vfs::Context()); // the 32-pixel pack
                 if (merr.isError()) return merr;
                 auto [pack, perr] = IconPack::open(bytes);
                 if (perr.isError()) return perr;

@@ -162,7 +162,7 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         if (Error werr = SystemFonts::watch(fontsNotify, this); werr.isError())
                 bmdsWarn("wm: font settings not followed: %s", werr.desc());
         // The window menu's icons, in the ROM (found before the lock: the VFS has its own).
-        if (auto [bytes, merr] = Vfs::map("/rom/share/icons/bmds.icons", Vfs::Context()); merr.isOk()) {
+        if (auto [bytes, merr] = Vfs::map(IconPacks::RomPaths[0], Vfs::Context()); merr.isOk()) { // 16 pixels
                 if (auto [pack, perr] = IconPack::open(bytes); perr.isOk()) {
                         constexpr IconId ids[] = {IconId::WindowRestore,   IconId::WindowMinimize,
                                                   IconId::WindowMaximize,  IconId::WindowShade,
@@ -648,8 +648,87 @@ void WindowManager::applyTablet() {
         bmdsInfo("WindowManager: tablet mode %s", on ? "on" : "off");
         if (on && UiScale::touchMode() == UiScale::TouchMode::Auto && !UiScale::touch()) UiScale::setTouch(true);
         Mutex::Locker lock(_lock, WaitForever);
+        // Every window, shown or hidden, to the layout (§4.2).
+        const size_t all = _stack.count() + _stack.hiddenCount();
+        uint8_t      ids[WindowStack::MaxWindows];
+        size_t       n = 0;
+        for (size_t i = 0; i < all && n < WindowStack::MaxWindows; ++i)
+                ids[n++] = i < _stack.count() ? _stack.idAt(i) : _stack.hiddenIdAt(i - _stack.count());
+        for (size_t i = 0; i < n; ++i) {
+                if (on) {
+                        enterTabletLocked(ids[i]);
+                } else {
+                        leaveTabletLocked(ids[i]);
+                }
+        }
         _listChanged = true; // the watchers told: a shell's panel takes its layout
+        _screenTold = true;  // and each window (a dialog shows its title as a sheet)
         _requests.fetch_add(1, std::memory_order_acq_rel);
+        return;
+}
+
+// An application's window that can be maximized fills the work area; one with a title bar and no
+// maximize (a dialog, a message) is a sheet; the rest (frameless, the desktop's, panels, menus)
+// are as they are. From its own decorations, not tablet mode's.
+uint8_t WindowManager::tabletRoleLocked(uint8_t id) const {
+        if (!WindowStack::isApplication(_stack.levelOf(id))) return NotTablet;
+        const Window &w = _windows[id - 1];
+        const uint8_t d = w.tablet != NotTablet ? w.ownDecorations : w.decorations;
+        if ((d & WindowFrame::MaximizeButton) != 0) return TabletFill;
+        if ((d & WindowFrame::TitleBar) != 0) return TabletSheet;
+        return NotTablet;
+}
+
+void WindowManager::enterTabletLocked(uint8_t id) {
+        Window &w = _windows[id - 1];
+        if (w.tablet != NotTablet) return;
+        const uint8_t role = tabletRoleLocked(id);
+        if (role == NotTablet) return;
+        auto [at, err] = _stack.rectOf(id);
+        if (err.isError()) return;
+        if (w.shaded) (void)shadeLocked(id, false);
+        if (_dragId == id) (void)dropLocked();
+        if (_grabId == id) _grabId = 0;
+        if (_sizeId == id) _sizeId = 0;
+        w.tablet = role;
+        w.ownDecorations = w.decorations;
+        w.ownMaximized = w.maximized;
+        w.ownRect = at;
+        w.ownRestore = w.restore;
+        if (role == TabletFill) {
+                // Maximized, frameless: the work area its client area (it follows the area as a
+                // maximized window does).
+                if (!w.maximized) w.restore = at;
+                w.maximized = true;
+                w.snapped = false;
+                (void)resizeLocked(id, placed(_workArea), WindowFrame::None);
+        } else {
+                // Its client area's size kept inside a border, centred in the work area.
+                const Rect     client = WindowFrame(at, w.decorations).client();
+                const uint16_t ow = WindowFrame::outerWidth(client.width, WindowFrame::Border);
+                const uint16_t oh = WindowFrame::outerHeight(client.height, WindowFrame::Border);
+                const Rect     area = _workArea;
+                const Rect     r{uint16_t((area.x + (area.width > ow ? (area.width - ow) / 2 : 0)) & ~(Align - 1u)),
+                             uint16_t(area.y + (area.height > oh ? (area.height - oh) / 2 : 0)), ow, oh};
+                (void)resizeLocked(id, placed(r), WindowFrame::Border);
+        }
+        _listChanged = true;
+        return;
+}
+
+void WindowManager::leaveTabletLocked(uint8_t id) {
+        Window &w = _windows[id - 1];
+        if (w.tablet == NotTablet) return;
+        const uint8_t role = w.tablet;
+        w.tablet = NotTablet;
+        if (role == TabletFill) {
+                w.maximized = w.ownMaximized;
+                w.restore = w.ownRestore;
+                (void)resizeLocked(id, w.maximized ? placed(_workArea) : placed(w.ownRect), w.ownDecorations);
+        } else {
+                (void)resizeLocked(id, placed(w.ownRect), w.ownDecorations);
+        }
+        _listChanged = true;
         return;
 }
 
@@ -2640,6 +2719,7 @@ Result<uint8_t> WindowManager::openLocked(const WindowConfig &config) {
         if (keysLevel && _focusId == id) _focusId = 0; // a closed window's number, reused: not focused
         if (WindowStack::isApplication(config.level)) _listChanged = true;
         if (w.reserve != 0) workAreaChanged();
+        if (_tablet.load(std::memory_order_acquire)) enterTabletLocked(id); // the tablet's layout from the start
         if (config.level == Level::Popup && _mouseId != 0 && _mouseId != id) {
                 // A menu opened by a press: the pointer is the menu's now (a drag onto an
                 // item, a release there), not the pressed window's, which is told it left.
@@ -2840,6 +2920,7 @@ Error WindowManager::restoreLocked(uint8_t id) {
         Window &w = _windows[id - 1];
         if (w.shaded) (void)shadeLocked(id, false);
         if (!w.maximized && !w.snapped) return Error::Ok;
+        if (w.tablet == TabletFill) return Error::Ok; // tablet mode keeps it filling the work area
         w.maximized = false;
         w.snapped = false;
         _listChanged = true;
@@ -3802,7 +3883,7 @@ void WindowManager::switchOpen(int step) {
                 return;
         }
         sw->layout.layout(sw->count, _stack.screen().width);
-        sw->at = sw->count == 1 ? 0 : (step > 0 ? 1 : int(sw->count) - 1);
+        sw->at = sw->count == 1 || step == 0 ? 0 : (step > 0 ? 1 : int(sw->count) - 1); // 0: the focus (a button's)
         const Rect     screen = _stack.screen();
         const uint16_t w = sw->layout.width();
         const uint16_t h = sw->layout.height() < screen.height ? sw->layout.height() : screen.height;
@@ -3827,6 +3908,13 @@ void WindowManager::switchOpen(int step) {
         }
         _switchId = id;
         return;
+}
+
+Error WindowManager::openSwitcher() {
+        Mutex::Locker lock(_lock, WaitForever);
+        if (_surface == nullptr) return Error::InvalidState;
+        if (_switcher == nullptr) switchOpen(0);
+        return Error::Ok;
 }
 
 // The list's choice moved to @p item (around the ends): the two cells and the title redrawn.
@@ -4198,6 +4286,11 @@ Error WindowManager::setDecorations(uint8_t id, uint8_t decorations) {
         if (!WindowFrame::isValid(decorations) || at.width < WindowFrame::minWidth(decorations) ||
             at.height < WindowFrame::minHeight(decorations))
                 return Error::Invalid;
+        // In tablet mode's layout: what it gets back when that ends.
+        if (_windows[id - 1].tablet != NotTablet) {
+                _windows[id - 1].ownDecorations = decorations;
+                return Error::Ok;
+        }
         return resizeLocked(id, at, decorations);
 }
 

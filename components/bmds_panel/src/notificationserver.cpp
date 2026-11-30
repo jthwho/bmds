@@ -867,18 +867,23 @@ void NotificationServer::showCentreIcon() {
 void NotificationServer::trayActivated(void *arg, TrayIcon &icon, TrayIcon::Reason reason) {
         auto *self = static_cast<NotificationServer *>(arg);
         if (reason != TrayIcon::Reason::Trigger) return;
-        if (self->_centre == nullptr) {
-                void *mem = Memory::alloc(MemSpace::Psram, sizeof(NotificationCentre));
-                if (mem == nullptr) return;
-                self->_centre = ::new (mem) NotificationCentre(self->_app, *self);
-        }
-        if (self->_centre->isShown()) {
-                self->_centre->closeCentre(); // a second click closes it
-                return;
-        }
         const Rect at = icon.geometry();
         if (at.width == 0) return; // the tray hasn't said where it is yet
-        self->_centre->open(at);   // read once it closes: the unread marked meanwhile
+        self->openCentre(at);
+        return;
+}
+
+void NotificationServer::openCentre(const Rect &anchor) {
+        if (_centre == nullptr) {
+                void *mem = Memory::alloc(MemSpace::Psram, sizeof(NotificationCentre));
+                if (mem == nullptr) return;
+                _centre = ::new (mem) NotificationCentre(_app, *this);
+        }
+        if (_centre->isShown()) {
+                _centre->closeCentre(); // a second click closes it
+                return;
+        }
+        _centre->open(anchor); // read once it closes: the unread marked meanwhile
         return;
 }
 

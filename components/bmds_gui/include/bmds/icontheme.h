@@ -23,7 +23,7 @@ BMDS_NAMESPACE_BEGIN
  * @brief Icons by number or name (`devplan/gui.md` §4h, §4j; `devplan/rom.md`
  *        §3f, §3i).
  *
- * **The bmds theme** (`DefaultTheme`) is one file in the ROM (`PackPath`), its
+ * **The bmds theme** (`DefaultTheme`) is a file a size in the ROM (`IconPacks::RomPaths`), its
  * pixels decoded already and used where they lie: an icon of it costs no
  * memory and is never dropped. Every icon BMDS's own programs use is in it,
  * by number (`IconId`, `find(IconId, side)`: an index) and by name.
@@ -67,8 +67,6 @@ class IconTheme {
                 /** @brief The theme used unless set, and the last one looked in (in the ROM). */
                 static constexpr const char *DefaultTheme = "bmds";
 
-                /** @brief The bmds theme's file. */
-                static constexpr const char *PackPath = "/rom/share/icons/bmds.icons";
 
                 /** @brief Where themes are (one directory each). */
                 static constexpr const char *ThemesDir = "/sd0/p0/share/icons";
@@ -154,7 +152,7 @@ class IconTheme {
 
                 Kept       *lookup(StringView key, uint16_t side, bool fromProgram);
                 bool            isBmds() const;
-                const IconPack *pack(); // the bmds theme, mapped the first time: null without the ROM
+                const IconPacks *pack(); // the bmds theme, mapped the first time: null without the ROM
                 const Icon     *packIcon(uint32_t id, uint16_t side);
                 const Icon     *findFile(StringView name, uint16_t side, bool userToo); // the theme's files, kept
                 const Icon     *readKept(const char *path, StringView key, uint16_t side, bool anySize);
@@ -165,7 +163,7 @@ class IconTheme {
 
                 Kept    *_first = nullptr; // the icons kept, the newest first
                 size_t   _bytes = 0;
-                IconPack _pack;
+                IconPacks _pack;
                 Icon    *_packIcons = nullptr; // PSRAM, the first time: an Icon per id and size
                 bool     _packTried = false;
                 char     _theme[MaxTheme + 1] = "bmds"; // DefaultTheme

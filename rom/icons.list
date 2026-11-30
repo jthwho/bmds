@@ -209,3 +209,5 @@ system-software-install         flat-color  package
 # --- The launcher's categories (devplan/tablet-shell.md step 1)
 applications-education          flat-color  graduation_cap
 applications-science            flat-color  biotech
+# --- Tablet mode's status bar: the overview's button (devplan/tablet-shell.md §4.3)
+view-overview                   glyphs      layer-group

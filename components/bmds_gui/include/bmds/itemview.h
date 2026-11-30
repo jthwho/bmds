@@ -127,6 +127,13 @@ class ItemView : public ScrollArea {
                 /** @brief Allows one row selected at most (a tree). */
                 void setSingleSelection(bool single) { _single = single; }
 
+                /**
+                 * @brief Makes a click (a tap) on a row activate it at its release, unless it dragged
+                 *        (Home's applications, devplan/tablet-shell.md §4.3); a double click by
+                 *        default. A held press no longer renames.
+                 */
+                void setOpensOnClick(bool on) { _opensOnClick = on; }
+
                 /** @brief Scrolls as little as shows @p row. */
                 void showRow(size_t row);
 
@@ -375,6 +382,7 @@ class ItemView : public ScrollArea {
                 int            _dropHoldRow = -1;
                 int           _editing = -1;
                 bool          _single = false;
+                bool           _opensOnClick = false;   // setOpensOnClick()
                 List<uint32_t> _drawn{MemSpace::Psram}; // the selection as last drawn (its words)
                 int            _drawnCurrent = -1;      // the current row as last drawn
 };

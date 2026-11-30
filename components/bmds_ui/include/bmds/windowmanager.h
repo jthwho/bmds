@@ -592,6 +592,13 @@ class WindowManager {
                 /** @brief Returns the screen less the strips panels reserve. */
                 Rect workArea();
 
+                /**
+                 * @brief Shows Alt+Tab's list of the applications' windows (a panel's overview button,
+                 *        devplan/tablet-shell.md §4.5): a click or tap on one brings it to the front.
+                 * @return `Ok`, or `InvalidState` (not running).
+                 */
+                Error openSwitcher();
+
                 /** @brief What decides tablet mode (`wm/tablet-mode`, devplan/tablet-shell.md §4.1). */
                 enum class TabletMode : uint8_t {
                         Auto, ///< On where a touch screen answers and not both a keyboard and a mouse are attached.
@@ -1114,6 +1121,9 @@ class WindowManager {
                 static void keyboardsEntry(void *arg, size_t count);
                 static void devicesEntry(void *arg); // keyboards, mice, touch screens came or went
                 void        applyTablet();           // run()'s, with the lock free
+                uint8_t     tabletRoleLocked(uint8_t id) const;
+                void        enterTabletLocked(uint8_t id); // as tablet mode has it
+                void        leaveTabletLocked(uint8_t id); // as it was
 
                 /**
                  * @brief Shows window @p id's outline with its top-left corner at
@@ -1223,6 +1233,19 @@ class WindowManager {
                                 Touch            touch = nullptr;
                                 Rect             touchAreas[MaxTouchAreas]; // setTouchAreas(): client coordinates
                                 uint8_t          touchAreaCount = 0;
+                                // Tablet mode's (devplan/tablet-shell.md §4.2): what it took, given back as it ends.
+                                uint8_t tablet = 0; // TabletRole: 0 none
+                                uint8_t ownDecorations = 0;
+                                bool    ownMaximized = false;
+                                Rect    ownRect;    // its place then
+                                Rect    ownRestore; // and where a restore would have put it
+                };
+
+                // What tablet mode makes of a window (devplan/tablet-shell.md §4.2).
+                enum TabletRole : uint8_t {
+                        NotTablet = 0,
+                        TabletFill = 1,  ///< An application's window: the work area, frameless.
+                        TabletSheet = 2, ///< A dialog (a title bar, no maximize): a border, centred.
                 };
 
                 struct Client {

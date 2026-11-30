@@ -68,6 +68,7 @@
 #include "panelitems.h"
 #include "propertiesdialog.h"
 #include "screenshottaker.h"
+#include "shadewindow.h"
 #include "volumecontrol.h"
 
 BMDS_NAMESPACE_BEGIN
@@ -171,9 +172,17 @@ namespace {
         constexpr UiScale::PxColumn MarginX{4}; // the sides: a 4-pixel column
         constexpr UiScale::Px       MarginY{3};
         // Its height: a button's in the ui font and the margins.
-        uint16_t panelHeight() {
+        // Tablet mode's status bar (devplan/tablet-shell.md §4.3): short, and not grown for fingers.
+        constexpr UiScale::Px StatusBarHeight{28};
+
+        uint16_t panelHeight(bool tablet) {
+                if (tablet) return uint16_t(UiScale::px(StatusBarHeight.logical));
                 return uint16_t(GuiStyle::buttonHeight(GuiStyle::font()) + 2 * MarginY);
         }
+
+        // Its items in tablet mode, whatever panel/items says: Home, the overview, the focused
+        // window's title, the tray and the clock.
+        constexpr const char       *TabletItems = "home;overview;title;tray;clock";
         constexpr UiScale::PxColumn Spacing{4};
 
         // The main categories (freedesktop.org's), in the launcher's order, which is also the
@@ -513,6 +522,17 @@ namespace {
                         bool        isLauncherDirectory(StringView path) const;
                         void        buildMenu(size_t submenuAfter);
                         Error       buildItems(BoxLayout *row);
+                        uint16_t    barHeight() const { return panelHeight(_tabletLayout); }
+                        static void layoutDue(void *arg); // tablet mode came or went: posted
+                        void        applyLayout();
+                        static void homeClicked(void *arg, Button &button);
+                        static void overviewClicked(void *arg, Button &button);
+                        static void shadePulled(void *arg); // the bar's title tapped or pulled down
+                        static void shadeSettings(void *arg);
+                        static void shadeScreenshot(void *arg);
+                        static void shadeScreenshotDue(void *arg);
+                        static void shadeNotifications(void *arg);
+                        bool        loadHome(); // Home's applications as the desktop's icons
                         void        applyTray();
                         void        setCpuMeter(bool shown);
                         void        setVolumeControl(bool shown);
@@ -573,6 +593,10 @@ namespace {
                         size_t                         _iconItem = 0;             // the icon it is for
                         Button                        *_launcher = nullptr;       // pressed in while its menu is open
                         Button                        *_launcherButton = nullptr; // the launcher item's
+                        Label                         *_title = nullptr;          // tablet mode's: the focus's title
+                        ShadeWindow                   *_shade = nullptr;      // tablet mode's (§4.4): PSRAM, made once
+                        bool                           _tabletLayout = false; // the status bar and Home (§4.3)
+                        bool                           _layoutPending = false;    // applyLayout() posted
                         char                           _applications[256] = {};   // panel/launcher/applications
                         char                           _launcherIcon[64] = {};    // its Icon
                         size_t                         _submenuAfter = 12;
@@ -718,6 +742,7 @@ namespace {
                 buildMenu(_submenuAfter);
                 if (_launcherButton != nullptr)
                         _launcherButton->setIcon(_app.icons().find(StringView(_launcherIcon), GuiStyle::IconSize));
+                if (_tabletLayout && _desktop != nullptr) (void)loadHome(); // Home is its entries
                 return;
         }
 
@@ -766,6 +791,10 @@ namespace {
                 if (_nameEdit != nullptr) {
                         _nameEdit->~PopupEdit();
                         Memory::free(_nameEdit);
+                }
+                if (_shade != nullptr) {
+                        _shade->~ShadeWindow();
+                        Memory::free(_shade);
                 }
                 if (_desktop != nullptr) {
                         _desktop->~DesktopWindow();
@@ -1010,6 +1039,7 @@ namespace {
         // devplan/files.md F10), then Paste, enabled when the clipboard holds files (F7).
         void PanelApp::desktopMenu(void *arg, uint16_t x, uint16_t y) {
                 auto *self = static_cast<PanelApp *>(arg);
+                if (self->_tabletLayout) return; // Home makes nothing (§4.3)
                 if (self->_incomplete && (self->_menu == nullptr || !self->_menu->isShown())) self->reloadLauncher();
                 if (self->_desktopMenu == nullptr) {
                         void *mem = Memory::alloc(MemSpace::Psram, sizeof(Menu));
@@ -1110,6 +1140,7 @@ namespace {
         // icons found; false if a directory or an icon wasn't (the card, mounted later).
         bool PanelApp::loadDesktop() {
                 if (_desktop == nullptr) return true;
+                if (_tabletLayout) return loadHome();
                 // The selection kept by its file's name.
                 char      selectedFile[sizeof(PanelEntry::file)] = {};
                 const int was = _desktop->selected();
@@ -1169,6 +1200,43 @@ namespace {
                 return findDesktopIcons();
         }
 
+        // Home (devplan/tablet-shell.md §4.3): the launcher's applications as the desktop's icons,
+        // by category (the launcher's order) then name, flowing from the top; a tap opens one. Their
+        // places aren't kept, and they have no menus, names to edit or drags: they are the
+        // launcher's entries, not files on the desktop.
+        bool PanelApp::loadHome() {
+                Memory::free(_desktopEntries);
+                _desktopEntries = nullptr;
+                _desktopCount = 0;
+                _desktopIncomplete = false;
+                const size_t room = _entryCount > 0 ? _entryCount : 1;
+                _desktopEntries = static_cast<Entry *>(Memory::alloc(MemSpace::Psram, sizeof(Entry) * room));
+                if (_desktopEntries == nullptr) return true;
+                for (size_t c = 0; c < MaxCategories; ++c)
+                        for (size_t i = 0; i < _entryCount; ++i)
+                                if (menuCategory(StringView(_entries[i].entry.categories)) == c)
+                                        ::new (&_desktopEntries[_desktopCount++]) Entry(_entries[i]);
+                // By name within a category (the launcher's entries come sorted by name).
+                List<StringView>     names(MemSpace::Psram);
+                List<IconGrid::Cell> wanted(MemSpace::Psram);
+                if (names.reserve(_desktopCount).isError() || wanted.reserve(_desktopCount).isError()) {
+                        say("panel: no memory for Home's icons\n");
+                        return true;
+                }
+                // Their names (Name=), not their files'.
+                for (size_t i = 0; i < _desktopCount; ++i) {
+                        const StringView name(_desktopEntries[i].entry.name);
+                        (void)names.append(name.isEmpty() ? shownName(_desktopEntries[i]) : name);
+                        (void)wanted.append(IconGrid::Cell());
+                }
+                const Rect work = _app.windowManager().workArea();
+                const Rect s = _desktop->screenRect();
+                const Rect area{uint16_t(work.x - s.x), uint16_t(work.y - s.y), work.width, work.height};
+                if (_desktop->setItems(names.span(), wanted.span(), area).isError())
+                        say("panel: no memory for Home's icons\n");
+                return findDesktopIcons();
+        }
+
         // Where the desktop's entries were put (desktop.conf's [Icons], FILE=COLUMN,ROW), in @p wanted.
         void PanelApp::readPlaces(Span<IconGrid::Cell> wanted) {
                 for (IconGrid::Cell &c : wanted) c = IconGrid::Cell();
@@ -1207,7 +1275,7 @@ namespace {
         // A right press on a desktop icon: its menu (made the first time).
         void PanelApp::iconMenu(void *arg, size_t item, uint16_t x, uint16_t y) {
                 auto *self = static_cast<PanelApp *>(arg);
-                if (item >= self->_desktopCount) return;
+                if (item >= self->_desktopCount || self->_tabletLayout) return;
                 if (self->_iconMenu == nullptr) {
                         void *mem = Memory::alloc(MemSpace::Psram, sizeof(Menu));
                         if (mem == nullptr) return;
@@ -1302,7 +1370,7 @@ namespace {
         // An icon to rename (its menu, a slow second click, a long press): its name edited in place.
         void PanelApp::renameAsked(void *arg, size_t item) {
                 auto *self = static_cast<PanelApp *>(arg);
-                if (item >= self->_desktopCount) return;
+                if (item >= self->_desktopCount || self->_tabletLayout) return;
                 self->startRename(item, self->shownName(self->_desktopEntries[item]));
                 return;
         }
@@ -1395,6 +1463,7 @@ namespace {
         // The selected icons' files dragged.
         bool PanelApp::desktopDragAsked(void *arg, GuiDrag &drag) {
                 auto  *self = static_cast<PanelApp *>(arg);
+                if (self->_tabletLayout) return false;
                 String paths(MemSpace::Psram);
                 for (int i = self->_desktop->nextSelected(0); i >= 0; i = self->_desktop->nextSelected(size_t(i) + 1)) {
                         if (size_t(i) >= self->_desktopCount || self->_desktopEntries[i].path[0] == '\0') continue;
@@ -1422,6 +1491,7 @@ namespace {
 
         DropAction PanelApp::desktopDropAsked(void *arg, int &item, const GuiDropEvent &event) {
                 auto  *self = static_cast<PanelApp *>(arg);
+                if (self->_tabletLayout) return DropAction::None;
                 String target(MemSpace::Psram);
                 if (!self->desktopDropTarget(item, event, target)) return DropAction::None;
                 return self->_actions.dropAction(target.view(), event);
@@ -1429,6 +1499,7 @@ namespace {
 
         bool PanelApp::desktopDropped(void *arg, int item, GuiDropEvent &event) {
                 auto  *self = static_cast<PanelApp *>(arg);
+                if (self->_tabletLayout) return false;
                 String target(MemSpace::Psram);
                 if (!self->desktopDropTarget(item, event, target)) return false;
                 const Point at = self->_desktop->viewToGlobal(event.x(), event.y()); // the view's point
@@ -1543,7 +1614,7 @@ namespace {
                         if (!self->_settingsPending) self->_settingsPending = self->_app.post(settingsDue, self).isOk();
                 }
                 self->_iconPercent = percent;
-                const uint16_t height = panelHeight();
+                const uint16_t height = self->barHeight();
                 if (self->_panel == nullptr || !self->_panel->isShown() || self->_panel->reserve() == height) return;
                 const uint16_t y = self->_bottom ? uint16_t(self->_screen.height - height) : 0;
                 (void)self->_app.windowManager().resize(self->_panel->id(), self->_screen.width, height);
@@ -1568,7 +1639,7 @@ namespace {
 
         void PanelApp::desktopMoved(void *arg) {
                 auto *self = static_cast<PanelApp *>(arg);
-                if (self->_saveTimer >= 0) return;
+                if (self->_saveTimer >= 0 || self->_tabletLayout) return; // Home's places aren't kept
                 auto [timer, err] = self->_app.startTimer(SaveDelayMs, false, savePlaces, self);
                 if (err.isOk()) self->_saveTimer = timer;
                 return;
@@ -1703,10 +1774,127 @@ namespace {
                         if (self->_notify != nullptr && self->_panel != nullptr)
                                 self->_notify->setPanel(self->_bottom, self->_panel->reserve());
                 }
-                if (self->_windows == nullptr) return;
+                // Tablet mode came or went (devplan/tablet-shell.md §4.3): the bar and Home made again,
+                // posted (the row's widgets may be what is running).
+                if (self->_app.windowManager().isTablet() != self->_tabletLayout && !self->_layoutPending)
+                        self->_layoutPending = self->_app.post(layoutDue, self).isOk();
+                if (self->_windows == nullptr && self->_title == nullptr) return;
                 // Without the memory for the list, as it was (the next change tries again).
                 auto [infos, err] = self->_app.windowManager().windows();
-                if (err.isOk()) self->_windows->refresh(infos.span());
+                if (err.isError()) return;
+                if (self->_windows != nullptr) self->_windows->refresh(infos.span());
+                if (self->_title != nullptr) {
+                        StringView title;
+                        for (const WindowManager::Info &w : infos.span())
+                                if (w.focused && !w.minimized && WindowStack::isApplication(w.level))
+                                        title = StringView(w.title);
+                        self->_title->setText(title);
+                }
+                return;
+        }
+
+        void PanelApp::layoutDue(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                self->_layoutPending = false;
+                self->applyLayout();
+                return;
+        }
+
+        // Tablet mode's layout, or the desktop's again (devplan/tablet-shell.md §4.3): the bar's
+        // items and height, the work area it reserves, Home's applications or the desktop's icons.
+        void PanelApp::applyLayout() {
+                const bool tablet = _app.windowManager().isTablet();
+                if (tablet == _tabletLayout || _panel == nullptr || _row == nullptr) return;
+                _tabletLayout = tablet;
+                if (_shade != nullptr) _shade->dismiss(); // the bar it hangs from goes
+                for (Menu *m : {_menu, _desktopMenu, _iconMenu, _newMenu, _openWithMenu, _panelMenu})
+                        if (m != nullptr && m->isShown()) m->dismiss();
+                _launcher = nullptr;
+                while (Widget *w = _row->firstChild()) w->destroy();
+                _launcherButton = nullptr;
+                _windows = nullptr;
+                _title = nullptr;
+                if (buildItems(_row).isError()) say("panel: out of memory for its items\n");
+                const uint16_t height = barHeight();
+                const uint16_t y = _bottom ? uint16_t(_screen.height - height) : 0;
+                (void)_app.windowManager().resize(_panel->id(), _screen.width, height);
+                (void)_panel->move(0, y);
+                (void)_panel->setReserve(height);
+                _row->relayout();
+                if (_notify != nullptr) _notify->setPanel(_bottom, height);
+                applyTray();
+                windowsChanged(this);
+                if (_desktop != nullptr) {
+                        _desktop->setHome(tablet);
+                        (void)loadDesktop();
+                }
+                return;
+        }
+
+        // Home: every application's window minimized, the desktop (its applications) showing.
+        void PanelApp::homeClicked(void *arg, Button &) {
+                auto          *self = static_cast<PanelApp *>(arg);
+                WindowManager &wm = self->_app.windowManager();
+                auto [infos, err] = wm.windows();
+                if (err.isError()) return;
+                for (const WindowManager::Info &w : infos.span())
+                        if (!w.minimized && WindowStack::isApplication(w.level)) (void)wm.minimize(w.id);
+                if (self->_desktop != nullptr) self->focusDesktop();
+                return;
+        }
+
+        void PanelApp::overviewClicked(void *arg, Button &) {
+                (void)static_cast<PanelApp *>(arg)->_app.windowManager().openSwitcher();
+                return;
+        }
+
+        // The shade (devplan/tablet-shell.md §4.4): over the work area, under the bar; pulled again,
+        // it closes.
+        void PanelApp::shadePulled(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                if (self->_shade == nullptr) {
+                        ShadeWindow::Actions a;
+                        a.openSettings = shadeSettings;
+                        a.shutDown = askShutDown;
+                        a.screenshot = shadeScreenshot;
+                        a.notifications = shadeNotifications;
+                        a.arg = self;
+                        void *mem = Memory::alloc(MemSpace::Psram, sizeof(ShadeWindow));
+                        if (mem == nullptr) return;
+                        self->_shade = ::new (mem) ShadeWindow(self->_app, a);
+                }
+                if (self->_shade->isShown()) {
+                        self->_shade->dismiss();
+                        return;
+                }
+                (void)self->_shade->open(self->_app.windowManager().workArea());
+                return;
+        }
+
+        void PanelApp::shadeSettings(void *arg) {
+                openSettings(arg, nullptr);
+                return;
+        }
+
+        // A moment after the shade closed: it isn't in the picture.
+        void PanelApp::shadeScreenshot(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                (void)self->_app.startTimer(300, false, shadeScreenshotDue, self);
+                return;
+        }
+
+        void PanelApp::shadeScreenshotDue(void *arg) {
+                static_cast<PanelApp *>(arg)->_screenshots.take();
+                return;
+        }
+
+        // The centre under the bar, at the screen's right (where the tray's icon would be).
+        void PanelApp::shadeNotifications(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                if (self->_notify == nullptr) return;
+                const Rect work = self->_app.windowManager().workArea();
+                self->_notify->openCentre(
+                        Rect{uint16_t(work.right() - 1), uint16_t(work.y > 0 ? work.y - 1 : 0), 1, 1});
                 return;
         }
 
@@ -1716,7 +1904,7 @@ namespace {
         // and a clock side by side share one sunken box, as the classic notification areas.
         Error PanelApp::buildItems(BoxLayout *row) {
                 char             list[128];
-                const StringView value = setting(bmdsConf_panelItems);
+                const StringView value = _tabletLayout ? StringView(TabletItems) : setting(bmdsConf_panelItems);
                 std::snprintf(list, sizeof(list), "%.*s", int(value.size()), value.data());
                 // The kinds, in lower case, first: an item's neighbours decide where it goes.
                 char       types[MaxItems][16] = {};
@@ -1753,6 +1941,17 @@ namespace {
                                 b->setIcon(_app.icons().find(StringView(_launcherIcon), GuiStyle::IconSize));
                                 _launcherButton = b;
                                 b->setPressed(launcherPressed, this);
+                        } else if (type == "home" || type == "overview") {
+                                // Tablet mode's (§4.3): icons alone, the status bar's height.
+                                auto *b = Widget::create<Button>(row, StringView());
+                                if (b == nullptr) return Error::NoMem;
+                                b->setIcon(_app.icons().find(StringView(type == "home" ? "go-home" : "view-overview"),
+                                                             GuiStyle::IconSize));
+                                b->setClicked(type == "home" ? homeClicked : overviewClicked, this);
+                        } else if (type == "title") {
+                                _title = Widget::create<ShadeHandle>(row, shadePulled, this);
+                                if (_title == nullptr) return Error::NoMem;
+                                _title->setStretch(1);
                         } else if (type == "windows") {
                                 _windows = Widget::create<WindowList>(row, *this);
                                 if (_windows == nullptr) return Error::NoMem;
@@ -1842,7 +2041,7 @@ namespace {
                 targets.launch = notifyLaunch;
                 targets.arg = this;
                 _notify = ::new (mem) NotificationServer(_app, targets);
-                _notify->setPanel(_bottom, panelHeight());
+                _notify->setPanel(_bottom, barHeight());
                 if (Error e = _notify->start(); e.isError()) {
                         say("panel: another server shows notifications (", e.desc(), ")\n");
                         _notify->~NotificationServer();
@@ -2005,7 +2204,7 @@ namespace {
                 (void)menu.addSeparator();
                 (void)menu.addItem("&Date && Time Settings...", ChooseTimeSettings);
                 (void)menu.addItem("Panel &Settings...", ChoosePanelSettings);
-                const int top = self->_bottom ? self->_screen.height - panelHeight() : 0;
+                const int top = self->_bottom ? self->_screen.height - self->barHeight() : 0;
                 (void)menu.popup(Rect{uint16_t(x), uint16_t(top + y), 0, 0});
                 return;
         }
@@ -2183,13 +2382,15 @@ namespace {
                                 if (_desktop->show().isError()) say("panel: no desktop window\n");
                         }
                 }
+                _tabletLayout = _app.windowManager().isTablet(); // the layout from the start (§4.3)
+                if (_desktop != nullptr) _desktop->setHome(_tabletLayout);
                 GuiWindow::Config pc;
-                pc.rect = Rect{0, static_cast<uint16_t>(_bottom ? _screen.height - panelHeight() : 0), _screen.width,
-                               panelHeight()};
+                pc.rect = Rect{0, static_cast<uint16_t>(_bottom ? _screen.height - barHeight() : 0), _screen.width,
+                               barHeight()};
                 pc.title = "Panel";
                 pc.decorations = WindowFrame::None;
                 pc.level = WindowManager::Level::Panel;
-                pc.reserve = panelHeight();
+                pc.reserve = barHeight();
                 pc.focusOnPress = false; // the keys only by Tab: a press on a window's button keeps its focus
                 pc.kind = "panel";
                 void *mem = Memory::alloc(MemSpace::Psram, sizeof(PanelWindow));
@@ -2272,8 +2473,8 @@ namespace {
                 const bool moved = bottom != _bottom;
                 if (moved) {
                         _bottom = bottom;
-                        (void)_panel->move(0, static_cast<uint16_t>(bottom ? _screen.height - panelHeight() : 0));
-                        if (_notify != nullptr) _notify->setPanel(_bottom, panelHeight()); // the balloons by it
+                        (void)_panel->move(0, static_cast<uint16_t>(bottom ? _screen.height - barHeight() : 0));
+                        if (_notify != nullptr) _notify->setPanel(_bottom, barHeight()); // the balloons by it
                 }
                 // A new theme drops the old one's icons: whatever holds them is made again.
                 const StringView theme = setting(bmdsConf_panelIconTheme);
@@ -2304,6 +2505,7 @@ namespace {
                 while (Widget *w = _row->firstChild()) w->destroy();
                 _launcherButton = nullptr;
                 _windows = nullptr;
+                _title = nullptr;
                 if (buildItems(_row).isError()) say("panel: out of memory for its items\n");
                 _row->relayout();
                 applyTray();

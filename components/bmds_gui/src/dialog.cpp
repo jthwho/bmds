@@ -80,7 +80,7 @@ Error Dialog::open() {
         // work area. The width stays the caller's: wrapping text would otherwise ask for its unwrapped width.
         const uint16_t buttons = static_cast<uint16_t>(_count > 0 ? Gap + buttonHeight() : 0);
         const uint16_t frameHeight =
-                static_cast<uint16_t>(WindowFrame::outerHeight(0, Decorations) + 2 * Margin + buttons);
+                static_cast<uint16_t>(WindowFrame::outerHeight(0, Decorations) + 2 * Margin + buttons + heading());
         uint32_t wanted = 0;
         size_t   rows = 0;
         for (Widget *c = _content != nullptr ? _content->firstChild() : nullptr; c != nullptr; c = c->next()) {
@@ -94,7 +94,7 @@ Error Dialog::open() {
         uint16_t clientWidth = static_cast<uint16_t>(_width + 2 * Margin);
         if (clientWidth < row + 2 * Margin) clientWidth = static_cast<uint16_t>(row + 2 * Margin);
         clientWidth = static_cast<uint16_t>((clientWidth + 3u) & ~3u);
-        const uint16_t clientHeight = static_cast<uint16_t>(Margin + contentHeight + buttons + Margin);
+        const uint16_t clientHeight = static_cast<uint16_t>(Margin + heading() + contentHeight + buttons + Margin);
         const uint16_t width = WindowFrame::outerWidth(clientWidth, Decorations);
         const uint16_t height = WindowFrame::outerHeight(clientHeight, Decorations);
         const Rect     at{uint16_t((area.x + (area.width > width ? (area.width - width) / 2 : 0)) & ~3u),
@@ -105,16 +105,28 @@ Error Dialog::open() {
         return err;
 }
 
+// In tablet mode a dialog is a sheet without a title bar (the window manager's, devplan/tablet-shell.md
+// §4.2): its title a row at its top instead.
+uint16_t Dialog::heading() const {
+        return application().windowManager().isTablet() ? uint16_t(buttonHeight() + Gap / 2) : 0;
+}
+
+void Dialog::screenChanged() {
+        resized();
+        return;
+}
+
 void Dialog::resized() {
         const Rect &g = rect();
         if (g.width < 2 * Margin || g.height < 2 * Margin) return;
+        const uint16_t top = uint16_t(Margin + heading()); // the content's
         const uint16_t buttonsTop =
                 static_cast<uint16_t>(g.height > Margin + buttonHeight() ? g.height - Margin - buttonHeight() : 0);
         const uint16_t contentBottom =
                 _count > 0 && buttonsTop > Gap ? uint16_t(buttonsTop - Gap) : uint16_t(g.height - Margin);
         if (_content != nullptr)
-                _content->setGeometry(Rect{Margin, Margin, uint16_t(g.width - 2 * Margin),
-                                           uint16_t(contentBottom > Margin ? contentBottom - Margin : 0)});
+                _content->setGeometry(Rect{Margin, top, uint16_t(g.width - 2 * Margin),
+                                           uint16_t(contentBottom > top ? contentBottom - top : 0)});
         uint16_t widths[MaxButtons];
         Rect     places[MaxButtons];
         for (size_t i = 0; i < _count; ++i) widths[i] = textWidthOf(*_buttons[i]);
@@ -163,7 +175,14 @@ bool Dialog::keyPressed(const KeyEvent &event) {
 }
 
 void Dialog::paint(Painter &painter) {
-        (void)painter.fill(rect(), painter.palette().color(Role::Face));
+        const WindowPalette &p = painter.palette();
+        (void)painter.fill(rect(), p.color(Role::Face));
+        // A sheet's title (no title bar shows it).
+        if (const uint16_t h = heading(); h != 0 && rect().width > 2 * Margin) {
+                const uint16_t room = uint16_t(rect().width - 2 * Margin);
+                (void)painter.text(Margin, GuiStyle::textTop(Rect{Margin, Margin, room, buttonHeight()}, font()),
+                                   title(), font(), p.color(Role::FaceText), p.color(Role::Face), room);
+        }
         return;
 }
 
