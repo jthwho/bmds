@@ -29,6 +29,7 @@
 #include "sdhostpatch.h"
 
 extern "C" {
+#include <esp_private/esp_gpio_reserve.h>
 #include <esp_private/sdmmc_common.h>
 }
 
@@ -188,6 +189,9 @@ namespace {
                 if (!hostRunning) return;
                 // Removing the last slot deletes the controller too.
                 (void)sdmmc_host_deinit_slot(board().sdCard.slot);
+                // IDF's slot init reserves D3 (driven high for SD mode) and its removal leaves it
+                // reserved: the next init warned of a conflict on it.
+                if (board().sdCard.d3 != NoGpio) (void)esp_gpio_revoke(BIT64(board().sdCard.d3));
                 SdHostPatch::forget();
                 hostRunning = false;
                 return;

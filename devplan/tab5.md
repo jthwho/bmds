@@ -476,8 +476,13 @@ RS-485 half-duplex mode with GPIO34 as DE), the Tab5X on v3 silicon.
   stages failed, the serial shell, programs from `/rom`, `/flash` formatted at first boot, the
   expanders set, the keyboard answering on LP I²C; §2.6 solved (charging at 0.5 A). SD: no UHS-I
   on this board (`BoardSdCard::uhs`: its pull-ups are on the fixed 3.3 V), `sd rescan`, and a card
-  that stops answering a failed request's status taken as pulled out. Not yet run with a card in
-  the slot (none to hand): `sd rescan`, mounting and pulling it out are to check when one is.)
+  that stops answering a failed request's status taken as pulled out. 2026-11-29, with a card
+  (SDXC 64 GB, 4-bit at 40 MHz): mounted at boot; pulled out, noticed at the first write that
+  reached it (a listing in the cache doesn't), unmounted and /home back on /flash; `sd rescan` on
+  the empty slot says no card, with it back mounts it again and /home and the apps return. IDF
+  left D3 reserved after the slot's removal (a GPIO conflict warning at each init after the
+  first): `stopHost()` gives it back. The controller staying up for slot 1 logs an E line at each
+  removal (`host controller with slot registered`), as expected.)
 - [x] 5. DSI commands, `DsiPanel`; the ST7121 panel and backlight; the other panels' entries.
   (2026-11-23: the probe finds the ST7121 at boot; `display start` at 720×1280, 64.6 Hz, lanes at
   1280 Mbps, the portrait desktop up and right by eye; no underruns or DSI errors in the scan;
