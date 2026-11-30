@@ -80,6 +80,11 @@ areas can place their children at any pixel, a row partly above the viewport inc
   are the surface's. Widgets keep aligning text in their own coordinates as they did in the
   window's (`(Pad + 3) & ~3`); a widget placed off a column loses its text (`Invalid`), as today.
 - `fillOutsideChildren()` works in the widget's own coordinates (its children at `pos()`).
+- **A pattern shared across widgets is anchored to the window**, not to each widget: the desktop's
+  wallpaper is drawn by the window around its icon view and by the view inside it, and each
+  tiling from its own corner tore it at the view's edges (seen on the Tab5 in landscape, a seam
+  top to bottom at x = 720, 2026-11-29). `Backdrop::paint()` and `paintIcon()` take where the
+  painter is in the pattern's coordinates (`at`: a widget's `mapToWindow()`).
 
 ### 2.5 Events
 

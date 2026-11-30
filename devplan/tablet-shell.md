@@ -148,7 +148,19 @@ touch), some of which it uses. Planned 2026-11-29 with the user (§3).
    the largest win of space across every application.
 2. **Overlay scroll indicators in touch mode:** thin bars over the content while it scrolls, and a
    short while after, instead of 44 px scroll bars; dragging one still moves the view. The finger
-   drags the content itself.
+   drags the content itself. Built (2026-11-29): in touch mode a `ScrollArea` shows no bars (its
+   viewport all of it); a scroll shows a thumb 4 logical pixels thick, 2 in from the viewport's
+   right (bottom: across) edge, at least 24 long, in the face's dark colour, for `IndicatorMs`
+   (800 ms) after the last scroll. It is drawn over the children (`Widget::paintOverChildren()`,
+   new), and its strip is redrawn at each scroll, not moved with the pixels. A finger's drag
+   starting within 28 logical pixels of the edge and 12 of the shown thumb takes the thumb
+   (`Widget::touchDragStarted()`, `Moved()`, `Ended()`, new; asked by `GuiWindow` before a finger
+   scrolls), which then moves the view as a bar's thumb does. A mouse's move (touch mode off)
+   brings the bars back.
+   **Not over a backdrop:** a scroll area whose content scrolls over something that doesn't (the
+   desktop's icons over its wallpaper) can't move its pixels: the wallpaper would move with them
+   and tear against what is drawn after. `ScrollArea::scrollsPixels()` (true by default; the icon
+   view's false while it has a backdrop) redraws its viewport instead (2026-11-29).
 3. **Scrolling by moving pixels:** the viewport's pixels moved in the window's buffer and only the
    uncovered strip painted, where nothing else in the viewport changed; the window manager told
    the damage as usual. Built (2026-11-29): `ScrollArea::scrollTo()` asks its window to move its
@@ -239,7 +251,7 @@ Either
   by name, as Shut Down's, so another theme's serve too; the bmds theme lacked education and
   science: appended, flat-color's `graduation_cap` and `biotech` (a DNA strand). Host tests pass;
   seen on the Tab5: System, Utility, Office, Graphics, AudioVideo and Game, each with its icon.)
-- [~] 2. Scrolling (only the overlay indicators left): measure a step (paint, compose, turn, present) and a coast's frame rate on the
+- [x] 2. Scrolling: measure a step (paint, compose, turn, present) and a coast's frame rate on the
   Tab5; coasting in real time (§4.6 item 4); `ScrollView` by pixels (item 6, its design to
   decide, §4.7); moving pixels (item 3); overlay indicators (item 2). (2026-11-29: measured,
   §4.7; `win swipe` and `touch0.reads`, `.reports`, `.read_us`; coasting in real time;
@@ -247,7 +259,11 @@ Either
   finger, ~17 frames a second, the page's paint and turn each frame. The content lagged the
   finger: the application's queue merged a finger's moves by keeping the last one's motion only,
   so moves made while it painted were lost; merged moves now add their motion, and a finger's
-  scroll follows its place, not the sum of its motions: a 300 px drag moves the page 300 px.)
+  scroll follows its place, not the sum of its motions: a 300 px drag moves the page 300 px.
+  Pixels moved and the 2D-DMA's upright copy: 30-39 frames a second; coasting like phones'.
+  Overlay indicators: §4.6 item 2. Checked on the Tab5: Settings' pages full width in touch mode,
+  the thumb shown while scrolling and gone after, dragged to move the page; `display compare` 0
+  differ; the bars back with a mouse.)
 - [ ] 3. Tablet mode's state: `Input::mice()`, `wm/tablet-mode` with `auto` (§4.1), the setting in
   Settings, `WindowManager::tablet()` and its listener; `win` showing it.
 - [ ] 4. The window manager in tablet mode (§4.2): filling the work area frameless, placements

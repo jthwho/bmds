@@ -13,8 +13,8 @@
 #include <bmds/config.h>
 #include <bmds/list.h>
 #include <bmds/scrollmodel.h>
-#include <bmds/widget.h>
 #include <bmds/uiscale.h>
+#include <bmds/widget.h>
 
 BMDS_NAMESPACE_BEGIN
 
@@ -117,7 +117,10 @@ class ScrollBar : public Widget {
  * three lines a notch; the bars, their arrows and track as `ScrollBar`. A
  * scroll down or up moves the viewport's pixels at the window's next round
  * and redraws only what that uncovers (`GuiWindow::scheduleScroll()`); one
- * across redraws the viewport.
+ * across redraws the viewport. In touch mode it has no bars: the viewport is
+ * all of it, and thin indicators show over the content's edges while it
+ * scrolls and `IndicatorMs` after; a finger's drag starting on one's thumb
+ * moves the view as a bar's thumb does (devplan/tablet-shell.md §4.6 item 2).
  *
  * @par Thread Safety
  * As `Widget`.
@@ -125,6 +128,10 @@ class ScrollBar : public Widget {
 class ScrollArea : public Widget {
         public:
                 explicit ScrollArea(Widget *parent);
+                ~ScrollArea() override;
+
+                /** @brief How long an indicator stays after a scroll, in touch mode. */
+                static constexpr uint32_t IndicatorMs = 800;
 
                 /** @brief Sets the content's size (the bars and the offset follow). */
                 void setContentSize(uint32_t width, uint32_t height);
@@ -172,8 +179,22 @@ class ScrollArea : public Widget {
                 bool canTouchScroll() const override;
                 bool touchScroll(int dx, int dy) override;
                 void paint(Painter &painter) override;
+                void paintOverChildren(Painter &painter) override;
+                bool touchDragStarted(int x, int y) override;
+                void touchDragMoved(int x, int y) override;
+                void touchDragEnded() override;
+
+                /** @brief Returns true if its bars are indicators over the content (touch mode). */
+                static bool hasIndicators() { return UiScale::touch(); }
 
         protected:
+                /**
+                 * @brief Returns true if a scroll may move the viewport's pixels and draw only what
+                 *        that uncovers (the default): false where what is drawn under the content
+                 *        doesn't scroll with it (a wallpaper behind icons), which a move would tear.
+                 */
+                virtual bool scrollsPixels() const { return true; }
+
                 /** @brief Draws the content (the viewport's damage) through @p painter, clipped to @p viewport. */
                 virtual void paintContent(Painter &painter, const Rect &viewport);
 
@@ -198,6 +219,12 @@ class ScrollArea : public Widget {
                 void        layoutBars();
                 void        follow(); // the offset from the bars
                 static void barChanged(void *arg, ScrollBar &bar, uint32_t value);
+                Rect        indicatorColumn() const; // the vertical indicator's strip, redrawn not moved
+                Rect        indicatorThumb() const;  // the vertical indicator's thumb (empty: none)
+                Rect        indicatorRow() const;    // the horizontal one's strip
+                Rect        indicatorThumbAcross() const;
+                void        showIndicators();
+                static void hideIndicators(void *arg);
 
                 ScrollBar *_vertical = nullptr;
                 ScrollBar *_horizontal = nullptr;
@@ -208,6 +235,11 @@ class ScrollArea : public Widget {
                 uint16_t   _lineX = 16;
                 uint16_t   _lineY = 16;
                 uint16_t   _topMargin = 0;
+                // Touch mode's indicators (devplan/tablet-shell.md §4.6 item 2).
+                GuiApplication *_indicatorApp = nullptr; // its timer's
+                int             _indicatorTimer = -1;
+                bool            _indicators = false; // shown
+                int             _thumbGrab = -1;     // a finger's drag of the thumb: where on it
 };
 
 BMDS_NAMESPACE_END

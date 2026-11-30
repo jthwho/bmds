@@ -430,6 +430,30 @@ class Widget {
                 /** @brief Draws it (and the window draws its children after). */
                 virtual void paint(Painter &painter) { (void)painter; }
 
+                /** @brief Draws over its children, after them (a scroll indicator); nothing by default. */
+                virtual void paintOverChildren(Painter &painter) { (void)painter; }
+
+                /**
+                 * @brief A finger's drag starts at (@p x, @p y) (its own coordinates) over it, which
+                 *        scrolls (`canTouchScroll()`): returns true if it is its own to follow (a scroll
+                 *        indicator's thumb, dragged), not a scroll of its content. Then `touchDragMoved()`
+                 *        until `touchDragEnded()`. False by default.
+                 */
+                virtual bool touchDragStarted(int x, int y) {
+                        (void)x;
+                        (void)y;
+                        return false;
+                }
+
+                /** @brief The drag `touchDragStarted()` took moved to (@p x, @p y) (its own coordinates). */
+                virtual void touchDragMoved(int x, int y) {
+                        (void)x;
+                        (void)y;
+                }
+
+                /** @brief The drag `touchDragStarted()` took ended. */
+                virtual void touchDragEnded() {}
+
                 /** @brief Makes it take drags (`dragMoved()`, `dropped()`), or not (the default). */
                 void setAcceptsDrops(bool on) { _acceptsDrops = on; }
 

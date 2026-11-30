@@ -32,7 +32,8 @@ class Backdrop {
                 /**
                  * @brief A picture repeated across and down (`tile()`): @p width × @p height
                  *        B, G, R pixels, @p stride bytes a row, each row shown @p repeat times
-                 *        down, its top-left pixel at (@p x, @p y) (the coordinates of the widget drawing it).
+                 *        down, its top-left pixel at (@p x, @p y) (the pattern's coordinates: the
+                 *        window's where a widget paints it, `paint()`'s @p at).
                  */
                 struct Tile {
                                 const uint8_t *pixels = nullptr;
@@ -46,7 +47,7 @@ class Backdrop {
 
                 /**
                  * @brief Makes @p width × @p height B, G, R pixels of what is at (@p x, @p y) (the
-                 *        drawing widget's coordinates) into @p out, @p stride bytes a row.
+                 *        pattern's coordinates) into @p out, @p stride bytes a row.
                  * @hotpath
                  */
                 virtual void make(int x, int y, uint16_t width, uint16_t height, uint8_t *out, size_t stride) const = 0;
@@ -62,22 +63,24 @@ class Backdrop {
                 }
 
                 /**
-                 * @brief Draws @p rect (the painter's coordinates, the window's) with it, widened to
-                 *        4-pixel columns (the window at a column): its `tile()` copied by the
-                 *        2D-DMA if it has one whose columns fall on the window's, else made a band
-                 *        at a time in the strip.
+                 * @brief Draws @p rect (the painter's coordinates) with it, widened to 4-pixel
+                 *        columns: its `tile()` copied by the 2D-DMA if it has one whose columns fall
+                 *        on the painter's, else made a band at a time in the strip. @p at is where
+                 *        the painter's (0, 0) is in the pattern's coordinates: a widget painting a
+                 *        window's wallpaper gives its own place in the window (`mapToWindow()`), so
+                 *        the window and every widget in it tile the pattern from the same corner.
                  * @return The painter's first error.
                  * @blocking The copies.
                  */
-                Error paint(Painter &painter, const Rect &rect) const;
+                Error paint(Painter &painter, const Rect &rect, Point at = Point{}) const;
 
                 /**
                  * @brief Draws @p icon at (@p x, @p y) (x on a 4-pixel column, as `Painter::image()`),
-                 *        its alpha blended over this.
+                 *        its alpha blended over this; @p at as `paint()`'s.
                  * @return The painter's first error.
                  * @blocking The copies.
                  */
-                Error paintIcon(Painter &painter, int x, int y, const Icon &icon) const;
+                Error paintIcon(Painter &painter, int x, int y, const Icon &icon, Point at = Point{}) const;
 
         protected:
                 ~Backdrop() = default;

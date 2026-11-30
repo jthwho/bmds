@@ -23,6 +23,13 @@ namespace {
         constexpr uint32_t RepeatMs = 50;
         constexpr int      WheelLines = 3;
 
+        // Touch mode's indicators (devplan/tablet-shell.md §4.6 item 2): logical pixels.
+        constexpr UiScale::Px IndicatorBreadth{4}; // the thumb's
+        constexpr UiScale::Px IndicatorInset{2};   // from the viewport's edge
+        constexpr UiScale::Px IndicatorLeast{24};  // the shortest thumb
+        constexpr UiScale::Px IndicatorReach{28};  // a finger's drag this near the edge may take the thumb
+        constexpr UiScale::Px IndicatorSlop{12};   // or this far past its ends
+
 } // namespace
 
 // ---- ScrollBar
@@ -211,6 +218,10 @@ ScrollArea::ScrollArea(Widget *parent) : Widget(parent) {
         setLineSteps(uint16_t(UiScale::pxColumn(16)), uint16_t(UiScale::px(16)));
 }
 
+ScrollArea::~ScrollArea() {
+        if (_indicatorApp != nullptr && _indicatorTimer >= 0) _indicatorApp->stopTimer(_indicatorTimer);
+}
+
 void ScrollArea::setLineSteps(uint16_t x, uint16_t y) {
         _lineX = static_cast<uint16_t>(x < 4 ? 4 : (x + 3u) & ~3u);
         _lineY = y > 0 ? y : 1;
@@ -276,6 +287,8 @@ void ScrollArea::layoutBars() {
         if (_horizontal == nullptr) needH = false;
         if (needV && (r.width < b || r.height < (needH ? b : 0))) needV = false;
         if (needH && r.height < b) needH = false;
+        // Touch mode: no bars, indicators over the content instead (it has all the room).
+        if (hasIndicators()) needV = needH = false;
         if (_vertical != nullptr) _vertical->setVisible(needV);
         if (_horizontal != nullptr) _horizontal->setVisible(needH);
         const Rect v = viewport();
@@ -310,7 +323,9 @@ void ScrollArea::scrollTo(int64_t x, int64_t y) {
         _scrollX = nx;
         _scrollY = ny;
         GuiWindow *w = window();
-        if (w != nullptr && (across || !isVisible() || !w->scheduleScroll(*this, int32_t(dy)))) update(v);
+        if (w != nullptr && (across || !isVisible() || !scrollsPixels() || !w->scheduleScroll(*this, int32_t(dy))))
+                update(v);
+        if (hasIndicators()) showIndicators();
         scrolled();
         return;
 }
@@ -372,6 +387,122 @@ void ScrollArea::paint(Painter &painter) {
                         painter.palette().color(Role::Face));
         // The content through a painter of its own, clipped to the viewport.
         drawClipped(painter, v, [this, &v](Painter &clipped) { paintContent(clipped, v); });
+        return;
+}
+
+// ---- Touch mode's indicators
+
+// The vertical indicator's strip at the viewport's right edge: redrawn at each scroll (as damage it
+// isn't moved with the rest, which would leave thumbs behind) and when it hides.
+Rect ScrollArea::indicatorColumn() const {
+        const Rect     v = viewport();
+        const uint16_t w = uint16_t(UiScale::px(IndicatorBreadth.logical) + UiScale::px(IndicatorInset.logical));
+        if (_contentHeight <= v.height || v.width <= w) return Rect{};
+        return Rect{uint16_t(v.right() - w), v.y, w, v.height};
+}
+
+Rect ScrollArea::indicatorThumb() const {
+        const Rect column = indicatorColumn();
+        if (column.isEmpty()) return Rect{};
+        const uint32_t page = column.height, total = _contentHeight;
+        const uint32_t least = uint32_t(UiScale::px(IndicatorLeast.logical));
+        uint32_t       length = uint32_t(uint64_t(page) * page / total);
+        if (length < least) length = least < page ? least : page;
+        const uint32_t room = page - length, most = total - page;
+        const uint32_t at = most > 0 ? uint32_t(uint64_t(room) * (_scrollY < most ? _scrollY : most) / most) : 0;
+        return Rect{column.x, uint16_t(column.y + at), uint16_t(UiScale::px(IndicatorBreadth.logical)),
+                    uint16_t(length)};
+}
+
+Rect ScrollArea::indicatorRow() const {
+        const Rect     v = viewport();
+        const uint16_t h = uint16_t(UiScale::px(IndicatorBreadth.logical) + UiScale::px(IndicatorInset.logical));
+        if (_contentWidth <= v.width || v.height <= h) return Rect{};
+        return Rect{v.x, uint16_t(v.bottom() - h), v.width, h};
+}
+
+Rect ScrollArea::indicatorThumbAcross() const {
+        const Rect row = indicatorRow();
+        if (row.isEmpty()) return Rect{};
+        const uint32_t page = row.width, total = _contentWidth;
+        const uint32_t least = uint32_t(UiScale::px(IndicatorLeast.logical));
+        uint32_t       length = uint32_t(uint64_t(page) * page / total);
+        if (length < least) length = least < page ? least : page;
+        const uint32_t room = page - length, most = total - page;
+        const uint32_t at = most > 0 ? uint32_t(uint64_t(room) * (_scrollX < most ? _scrollX : most) / most) : 0;
+        return Rect{uint16_t(row.x + at), row.y, uint16_t(length), uint16_t(UiScale::px(IndicatorBreadth.logical))};
+}
+
+// Shown (their strips redrawn), hidden IndicatorMs after the last scroll.
+void ScrollArea::showIndicators() {
+        GuiWindow *w = window();
+        if (w == nullptr) return;
+        _indicators = true;
+        update(indicatorColumn());
+        update(indicatorRow());
+        GuiApplication &app = w->application();
+        if (_indicatorApp != nullptr && _indicatorTimer >= 0) _indicatorApp->stopTimer(_indicatorTimer);
+        auto [id, err] = app.startTimer(IndicatorMs, false, hideIndicators, this);
+        _indicatorApp = &app;
+        _indicatorTimer = err.isOk() ? id : -1;
+        return;
+}
+
+void ScrollArea::hideIndicators(void *arg) {
+        auto *self = static_cast<ScrollArea *>(arg);
+        self->_indicatorTimer = -1;
+        if (self->_thumbGrab >= 0) { // held: shown until it is let go
+                self->showIndicators();
+                return;
+        }
+        self->_indicators = false;
+        self->update(self->indicatorColumn());
+        self->update(self->indicatorRow());
+        return;
+}
+
+void ScrollArea::paintOverChildren(Painter &painter) {
+        if (!_indicators || !hasIndicators()) return;
+        const uint32_t color = painter.palette().color(Role::FaceDark);
+        const Rect     thumbs[] = {indicatorThumb(), indicatorThumbAcross()};
+        for (const Rect &t : thumbs)
+                if (!t.isEmpty()) (void)painter.fill(t, color);
+        return;
+}
+
+// A finger's drag starting on the shown thumb (or near it, at the edge) moves the view as a bar's
+// thumb does: where on the thumb it took it stays under the finger.
+bool ScrollArea::touchDragStarted(int x, int y) {
+        if (!hasIndicators() || !_indicators) return false;
+        const Rect t = indicatorThumb();
+        if (t.isEmpty()) return false;
+        const Rect v = viewport();
+        const int  reach = UiScale::px(IndicatorReach.logical), slop = UiScale::px(IndicatorSlop.logical);
+        if (x < int(v.right()) - reach || x >= int(v.right()) || y < int(t.y) - slop || y >= int(t.bottom()) + slop)
+                return false;
+        const int at = y - int(t.y);
+        _thumbGrab = at < 0 ? 0 : at >= int(t.height) ? int(t.height) - 1 : at;
+        showIndicators();
+        return true;
+}
+
+void ScrollArea::touchDragMoved(int x, int y) {
+        (void)x;
+        if (_thumbGrab < 0) return;
+        const Rect t = indicatorThumb(), column = indicatorColumn();
+        if (t.isEmpty()) return;
+        const int      room = int(column.height) - int(t.height);
+        const int      top = y - _thumbGrab - int(column.y);
+        const uint32_t most = _contentHeight - column.height;
+        if (room <= 0) return;
+        const int64_t value = int64_t(top < 0 ? 0 : top > room ? room : top) * most / room;
+        scrollTo(scrollX(), value);
+        return;
+}
+
+void ScrollArea::touchDragEnded() {
+        _thumbGrab = -1;
+        showIndicators(); // its time again from the lift
         return;
 }
 

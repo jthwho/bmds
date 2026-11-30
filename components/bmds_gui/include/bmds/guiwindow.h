@@ -426,6 +426,7 @@ class GuiWindow : public Widget {
                 float                  _flickRestX = 0, _flickRestY = 0;
                 uint64_t               _flickUs = 0;          // the last motion's
                 int                    _flickX = 0, _flickY = 0; // the finger's last place (client coordinates)
+                Widget                *_thumbDrag = nullptr;     // a scroll indicator's thumb a finger drags
                 struct FlickSample {
                                 int      x = 0, y = 0; // the finger's place (client coordinates)
                                 uint64_t us = 0;

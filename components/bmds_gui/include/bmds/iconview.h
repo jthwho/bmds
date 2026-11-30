@@ -99,6 +99,11 @@ class IconView : public ItemView {
 
                 Rect nameRect(size_t row) const override;
 
+        protected:
+                /** @brief Not over a backdrop: it stays where it is as the icons scroll. */
+                bool scrollsPixels() const override { return _backdrop == nullptr; }
+
+        public:
                 /**
                  * @brief Draws what the view shows into @p pixels (B, G, R; a window's
                  *        reference picture for `win check`, the view's place in it).

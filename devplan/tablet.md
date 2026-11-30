@@ -147,6 +147,12 @@ The questions as they were asked:
   for it (at most 2 s): made on the caller's, a program surface's task (4 KB), laying every window
   out again overflowed its stack and restarted the board as Doom went full screen with the Tab5
   held portrait (2026-11-29).
+- **Maximized windows across a turn** (fixed 2026-11-29, the user: a window stuck under the panel
+  after turning): `screenChangedLocked()` fitted the windows in stack order; the panel's resize,
+  before a maximized window in the loop, gave that window the new work area, then its own old
+  place clamped to the screen (720×720 at the top, under the panel) took it back, and the closing
+  `workAreaChanged()` found the area unchanged and left it. Maximized windows are skipped in the
+  loop and fitted to the work area after it: 720×1200 below the panel, 1280×640, and back.
 - **The ABI** (2026-11-25): `BMDS_SURFACE_MAX_SIDE` (2048: a surface's width and height each at most
   that, room for larger screens than these; the width was at most 1280, the height 720),
   `BMDS_EVENT_SCREEN` (9: the screen's size, its turn, the work area's size) to every open surface,

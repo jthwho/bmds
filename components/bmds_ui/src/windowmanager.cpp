@@ -4358,6 +4358,9 @@ void WindowManager::screenChangedLocked() {
         _stack.setScreen(width, height);
         const uint16_t maxWidth = uint16_t(width & ~(Align - 1u));
         for (size_t i = 0; i < n; ++i) {
+                // Maximized: the new work area's, below (fitted here, a panel's resize before it in
+                // the loop gave it the area and then its clamped old place took it back).
+                if (_windows[was[i].id - 1].maximized) continue;
                 Rect r = was[i].rect;
                 if (r == old) {
                         r = screen;
@@ -4376,8 +4379,8 @@ void WindowManager::screenChangedLocked() {
         }
         if (_pointerX >= width) _pointerX = uint16_t(width - 1);
         if (_pointerY >= height) _pointerY = uint16_t(height - 1);
-        workAreaChanged(); // maximized windows to the new area
-        _workArea = workAreaLocked();
+        _workArea = Rect(); // compared with the new: maximized windows to it, whatever was fitted before
+        workAreaChanged();
         _listChanged = true; // the watchers told: a shell's panel and desktop follow the screen
         _screenTold = true;  // and each window
         _stack.invalidateScreen(screen);

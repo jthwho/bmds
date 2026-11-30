@@ -68,7 +68,9 @@ namespace {
         // The window manager's painter (already clipped to the viewport).
         class PainterCanvas final : public IconView::Canvas {
                 public:
-                        PainterCanvas(Painter &painter, const Rect &clip) : _painter(painter), _clip(clip) {
+                        // @p at: the view's place in its window, where a backdrop is tiled from.
+                        PainterCanvas(Painter &painter, const Rect &clip, Point at)
+                            : _painter(painter), _clip(clip), _at(at) {
                                 palette = &painter.palette();
                         }
 
@@ -90,18 +92,19 @@ namespace {
 
                         void backdrop(const Backdrop &backdrop, int x, int y, int w, int h) override {
                                 const Rect r = cut(x, y, w, h, _clip);
-                                if (!r.isEmpty()) (void)backdrop.paint(_painter, r);
+                                if (!r.isEmpty()) (void)backdrop.paint(_painter, r, _at);
                                 return;
                         }
 
                         void imageOver(const Backdrop &backdrop, int x, int y, const Icon &icon) override {
-                                (void)backdrop.paintIcon(_painter, x, y, icon);
+                                (void)backdrop.paintIcon(_painter, x, y, icon, _at);
                                 return;
                         }
 
                 private:
                         Painter &_painter;
                         Rect     _clip;
+                        Point    _at;
         };
 
         // A reference picture (B, G, R), drawn by the scalar kernels.
@@ -547,7 +550,7 @@ void IconView::drawAll(Canvas &canvas, const Rect &viewport) const {
 }
 
 void IconView::paintRows(Painter &painter, const Rect &viewport) {
-        PainterCanvas canvas(painter, viewport);
+        PainterCanvas canvas(painter, viewport, mapToWindow(Point{}));
         canvas.font = font();
         drawAll(canvas, viewport);
         return;

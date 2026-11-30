@@ -480,7 +480,7 @@ void GuiWindow::forget(Widget *widget) {
                         ++i;
                 }
         }
-        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab}) {
+        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab, &_thumbDrag}) {
                 for (Widget *p = *w; p != nullptr; p = p->parent()) {
                         if (p == widget) {
                                 *w = nullptr;
@@ -521,6 +521,7 @@ void GuiWindow::paintTree(Widget &widget, Painter &painter) {
                         paintTree(*c, clipped);
                 });
         }
+        widget.paintOverChildren(painter); // over its children (a scroll indicator)
         return;
 }
 
@@ -895,6 +896,12 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                 for (Widget *c = widgetAt(event.x, event.y); c != nullptr; c = c->parent())
                         if (c->isVisible() && c->isEnabled() && c->canTouchScroll()) {
                                 _app.hideToolTip();
+                                // On its scroll indicator's thumb: the thumb is dragged, not the content.
+                                const Point p = c->mapFromWindow(Point{event.x, event.y});
+                                if (c->touchDragStarted(p.x, p.y)) {
+                                        _thumbDrag = c;
+                                        return;
+                                }
                                 _flick = c;
                                 _flickVx = _flickVy = 0;
                                 _flickUs = System::uptimeUs();
@@ -904,6 +911,18 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                 flickSample(event.x, event.y, _flickUs);
                                 return; // the press isn't the widget's
                         }
+        }
+        if (_thumbDrag != nullptr) {
+                if (event.type == MType::Motion) {
+                        const Point p = _thumbDrag->mapFromWindow(Point{event.x, event.y});
+                        _thumbDrag->touchDragMoved(p.x, p.y);
+                        return;
+                }
+                if (event.type == MType::Release || event.type == MType::Leave) {
+                        _thumbDrag->touchDragEnded();
+                        _thumbDrag = nullptr;
+                        return;
+                }
         }
         if (_flick != nullptr && _flickTimer < 0) {
                 if (event.type == MType::Motion) {
