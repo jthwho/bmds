@@ -68,6 +68,9 @@ class Painter {
                                 uint16_t             stripColumn = 0; ///< And its first free column there.
                                 bool                 smooth = true;   ///< TrueType text smoothed (`font/smooth`).
                                 TextDraw::Scratch   *textScratch = nullptr; ///< `TextDraw`'s memory (not the stack).
+                                Rect    *clipScratch = nullptr; ///< Clipped painters' pieces (not the stack).
+                                uint16_t clipScratchSize = 0;   ///< Its rectangles.
+                                uint16_t clipScratchUsed = 0;   ///< Taken by the painters nested now.
                 };
 
                 /**
@@ -114,6 +117,27 @@ class Painter {
 
                 /** @brief Returns its origin on the surface (`translate()` moves it). */
                 Point origin() const { return Point{_originX, _originY}; }
+
+                /**
+                 * @brief Takes @p count rectangles of the tools' clip scratch for a clipped painter's
+                 *        storage (`GuiStyle::drawClipped()`: as painters nest, off the task's stack),
+                 *        given back by `giveClipScratch()`, the last taken first.
+                 * @return They, or an empty span (none, or not enough left: nothing taken).
+                 */
+                Span<Rect> takeClipScratch(size_t count) {
+                        if (_tools.clipScratch == nullptr || count == 0 ||
+                            count > size_t(_tools.clipScratchSize - _tools.clipScratchUsed))
+                                return Span<Rect>();
+                        Rect *at = _tools.clipScratch + _tools.clipScratchUsed;
+                        _tools.clipScratchUsed = static_cast<uint16_t>(_tools.clipScratchUsed + count);
+                        return Span<Rect>(at, count);
+                }
+
+                /** @brief Gives back the last @p count rectangles `takeClipScratch()` took. */
+                void giveClipScratch(size_t count) {
+                        _tools.clipScratchUsed = static_cast<uint16_t>(_tools.clipScratchUsed - count);
+                        return;
+                }
 
                 /** @brief Returns the storage a clipped painter of this one needs at most, in rectangles. */
                 size_t clippedStorage() const { return _clip.size() + _damage.size(); }
@@ -299,6 +323,14 @@ class Painter {
                  * @return The pixels to redraw, in the painter's coordinates.
                  */
                 Region scroll(const Rect &area, int dy);
+
+                /**
+                 * @brief Moves what shows of @p area by @p dx columns (right if positive,
+                 *        a multiple of 4) or @p dy rows, as `scroll()` (one of them 0;
+                 *        else nothing moves and all of it is returned).
+                 * @return The pixels to redraw, in the painter's coordinates.
+                 */
+                Region move(const Rect &area, int dx, int dy);
 
                 /** @brief Returns the window manager's colors. */
                 const WindowPalette &palette() const { return *_tools.palette; }

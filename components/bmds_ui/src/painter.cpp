@@ -633,11 +633,15 @@ Error Painter::cells(int x, int y, Span<const TextCell> cells, const BitmapFont 
 }
 
 Region Painter::scroll(const Rect &area, int dy) {
+        return move(area, 0, dy);
+}
+
+Region Painter::move(const Rect &area, int dx, int dy) {
         Region exposed;
         if (area.isEmpty()) return exposed;
         const Rect a = surfaceRect(area);
         // Where pixels go: what shows of the area. Where they may come from:
-        // that, less the damage.
+        // that, less the damage. Along one axis only, across by whole columns.
         Rect   dests[MaxList], valid[MaxList];
         size_t nd = 0, nv = 0;
         for (const Rect &piece : _clip) {
@@ -649,20 +653,22 @@ Region Painter::scroll(const Rect &area, int dy) {
                 }
                 dests[nd++] = d;
         }
-        if (dy == 0 || !subtractAll(Span<const Rect>(dests, nd), _damage, valid, nv)) nv = 0;
+        const bool moves = (dx == 0) != (dy == 0) && dx % int(Surface::Align) == 0;
+        if (!moves || !subtractAll(Span<const Rect>(dests, nd), _damage, valid, nv)) nv = 0;
 
         // Each destination's parts whose source is valid.
         Surface::Copy copies[MaxList];
         size_t        nc = 0;
         for (size_t i = 0; i < nd; ++i) {
                 for (size_t j = 0; j < nv && nc < MaxList; ++j) {
-                        const int32_t  top = int32_t(valid[j].y) + dy, bottom = top + valid[j].height;
-                        const int32_t  t = top > dests[i].y ? top : int32_t(dests[i].y);
-                        const int32_t  b = bottom < int32_t(dests[i].bottom()) ? bottom : int32_t(dests[i].bottom());
-                        const uint32_t l = valid[j].x > dests[i].x ? valid[j].x : dests[i].x;
-                        const uint32_t r = valid[j].right() < dests[i].right() ? valid[j].right() : dests[i].right();
+                        const int32_t l0 = int32_t(valid[j].x) + dx, r0 = l0 + valid[j].width;
+                        const int32_t t0 = int32_t(valid[j].y) + dy, b0 = t0 + valid[j].height;
+                        const int32_t l = l0 > dests[i].x ? l0 : int32_t(dests[i].x);
+                        const int32_t r = r0 < int32_t(dests[i].right()) ? r0 : int32_t(dests[i].right());
+                        const int32_t t = t0 > dests[i].y ? t0 : int32_t(dests[i].y);
+                        const int32_t b = b0 < int32_t(dests[i].bottom()) ? b0 : int32_t(dests[i].bottom());
                         if (t >= b || l >= r) continue;
-                        copies[nc++] = Surface::Copy{Rect{static_cast<uint16_t>(l), static_cast<uint16_t>(t - dy),
+                        copies[nc++] = Surface::Copy{Rect{static_cast<uint16_t>(l - dx), static_cast<uint16_t>(t - dy),
                                                           static_cast<uint16_t>(r - l), static_cast<uint16_t>(b - t)},
                                                      static_cast<uint16_t>(l), static_cast<uint16_t>(t)};
                 }
@@ -683,38 +689,47 @@ Region Painter::scroll(const Rect &area, int dy) {
         }
         if (nc == 0) return exposed;
 
-        // In an order that never reads a row already written: moving up, the
-        // highest first; moving down, the lowest first, in bands no taller
-        // than the move.
+        // In an order that never reads what a copy before it wrote (a job's reads run ahead of its
+        // writes, never behind): moving up or left, the nearest that way first, each copy whole;
+        // moving down or right, the farthest first, in bands no deeper than the move.
+        const bool    across = dx != 0;
+        const int32_t by = across ? dx : dy;
+        const auto    at = [across](const Surface::Copy &c) {
+                return across ? int32_t(c.toX) : int32_t(c.toY);
+        };
         for (size_t i = 1; i < nc; ++i) {
                 const Surface::Copy c = copies[i];
                 size_t              k = i;
-                for (; k > 0 && (dy < 0 ? copies[k - 1].toY > c.toY : copies[k - 1].toY < c.toY); --k)
+                for (; k > 0 && (by < 0 ? at(copies[k - 1]) > at(c) : at(copies[k - 1]) < at(c)); --k)
                         copies[k] = copies[k - 1];
                 copies[k] = c;
         }
-        if (dy < 0) {
+        if (by < 0) {
                 ++_calls;
                 note(_surface.copy(Span<const Surface::Copy>(copies, nc), _timeoutMs));
                 return exposed;
         }
         Surface::Copy bands[MaxList];
         size_t        nb = 0;
-        const auto    band = static_cast<uint16_t>(dy);
+        const auto    band = static_cast<uint16_t>(by);
         for (size_t i = 0; i < nc; ++i) {
                 const Surface::Copy &c = copies[i];
-                for (uint32_t done = 0; done < c.from.height;) {
-                        const auto h = static_cast<uint16_t>(c.from.height - done < band ? c.from.height - done : band);
-                        done += h;
-                        const auto off = static_cast<uint16_t>(c.from.height - done); // from the bottom up
+                const uint16_t       depth = across ? c.from.width : c.from.height;
+                for (uint32_t done = 0; done < depth;) {
+                        const auto d = static_cast<uint16_t>(depth - done < band ? depth - done : band);
+                        done += d;
+                        const auto off = static_cast<uint16_t>(depth - done); // from the far edge back
                         if (nb == MaxList) {
                                 ++_calls;
                                 note(_surface.copy(Span<const Surface::Copy>(bands, nb), _timeoutMs));
                                 nb = 0;
                         }
-                        bands[nb++] =
-                                Surface::Copy{Rect{c.from.x, static_cast<uint16_t>(c.from.y + off), c.from.width, h},
-                                              c.toX, static_cast<uint16_t>(c.toY + off)};
+                        bands[nb++] = across ? Surface::Copy{Rect{static_cast<uint16_t>(c.from.x + off), c.from.y, d,
+                                                                  c.from.height},
+                                                             static_cast<uint16_t>(c.toX + off), c.toY}
+                                             : Surface::Copy{Rect{c.from.x, static_cast<uint16_t>(c.from.y + off),
+                                                                  c.from.width, d},
+                                                             c.toX, static_cast<uint16_t>(c.toY + off)};
                 }
         }
         ++_calls;

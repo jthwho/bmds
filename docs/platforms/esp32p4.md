@@ -297,6 +297,19 @@ until silicon v3; then test again.
 - **In one 2D-DMA job, the transmit side can read ahead of the receive side's writes:** a piece that
   reads what an earlier piece of the same job writes (a read-modify-write of an edge, a scroll)
   may read the old pixels. Run the job before.
+- **Stack frames over 2 KB don't show in `addi sp,sp,-N`** (2026-11-30): RISC-V's immediate
+  stops at 2048, so a larger frame is made with `lui`/`li` and `sub sp,sp,t0`; a scan of the
+  disassembly for `addi sp` alone misses the biggest (`drawOnStack`'s 5 KB). To find what a
+  task's stack really holds at its deepest, give it a larger stack, run the case, and read the
+  stale return addresses left below the high-water mark (FreeRTOS fills stacks with 0xa5): the
+  wm task's overflow (10.8 KB of 10) was found that way (`devplan/tablet-shell.md` step 8).
+- **Moving pixels isn't free: a slide costs what it moves** (2026-11-30, `devplan/tablet-shell.md`
+  step 8). A drawer 392 × 1231 slid by the 2D-DMA (`Painter::move()`, its pixels moved in the
+  buffer, only the strip uncovered drawn) ran ~22 ms a round on the Tab5, the same as painting
+  Settings' mostly white list each step: every pixel of a slide moves, ~1.4 MB read and written.
+  A scroll moves pixels that would otherwise be drawn again at a cost; a plain list is cheap to
+  draw. A sideways move to the right is banded from the right, no band wider than the step (the
+  read-ahead below).
 - **Copies into the display's PSRAM buffers take x and widths in 4-pixel columns** (rows of RGB888
   start and end on 4 bytes; `Surface::Align`). A picture off the columns isn't copied at all:
   `Painter::pixels()` refused it with `Invalid`, so a canvas in a window's 6-pixel margin showed

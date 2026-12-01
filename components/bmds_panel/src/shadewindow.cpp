@@ -16,6 +16,7 @@
 #include <bmds/guiapplication.h>
 #include <bmds/power.h>
 #include <bmds/sysconf.h>
+#include <bmds/system.h>
 #include <bmds/uiscale.h>
 
 #include "shadewindow.h"
@@ -37,7 +38,6 @@ namespace {
         constexpr const char *MuteKey = "audio/dsp0/mute";
         constexpr int32_t     QuietestDb = -60; // the volume setting's least
 
-        constexpr UiScale::Px       PullDistance{12}; // a drag down this far on the title asks for the shade
         constexpr UiScale::Px       Gap{8};
         constexpr UiScale::PxColumn Margin{12};
         constexpr uint32_t          TickMs = 10'000;
@@ -174,6 +174,7 @@ ShadeWindow::ShadeWindow(GuiApplication &app, const Actions &actions)
 
 ShadeWindow::~ShadeWindow() {
         if (_timer >= 0) application().stopTimer(_timer);
+        if (_slideTimer >= 0) application().stopTimer(_slideTimer);
 }
 
 uint16_t ShadeWindow::contentHeight() const {
@@ -182,12 +183,13 @@ uint16_t ShadeWindow::contentHeight() const {
         return h < rect().height ? h : rect().height;
 }
 
-Error ShadeWindow::open(const Rect &area) {
+// Shown over the area with none of its contents yet (they come down from above), read again.
+Error ShadeWindow::showAt(const Rect &area) {
+        if (isShown()) return Error::Ok;
         refresh();
-        if (!isShown()) {
-                const Error err = show(area);
-                if (err.isError()) return err;
-        }
+        _shown = 0;
+        const Error err = show(area);
+        if (err.isError()) return err;
         activate();
         if (_timer < 0) {
                 auto [id, terr] = application().startTimer(TickMs, true, tick, this);
@@ -196,30 +198,114 @@ Error ShadeWindow::open(const Rect &area) {
         return Error::Ok;
 }
 
+Error ShadeWindow::open(const Rect &area) {
+        if (Error err = showAt(area); err.isError()) return err;
+        slideTo(true);
+        return Error::Ok;
+}
+
+Error ShadeWindow::follow(const Rect &area, int reach) {
+        if (Error err = showAt(area); err.isError()) return err;
+        if (_slideTimer >= 0) application().stopTimer(_slideTimer); // the finger has it
+        _slideTimer = -1;
+        setShown(static_cast<uint16_t>(reach < 0 ? 0 : reach > int(_contentH) ? _contentH : reach));
+        return Error::Ok;
+}
+
+void ShadeWindow::release() {
+        if (!isShown()) return;
+        slideTo(uint32_t(_shown) * 3 >= _contentH);
+        return;
+}
+
 void ShadeWindow::dismiss() {
-        if (_timer >= 0) application().stopTimer(_timer);
-        _timer = -1;
+        for (int *t : {&_timer, &_slideTimer}) {
+                if (*t >= 0) application().stopTimer(*t);
+                *t = -1;
+        }
         if (isShown()) close();
+        _shown = 0;
+        return;
+}
+
+void ShadeWindow::slideTo(bool open) {
+        _opening = open;
+        if (_slideTimer >= 0) return;
+        auto [id, err] = application().startTimer(16, true, slideTick, this);
+        if (err.isError()) { // no timer: there at once
+                setShown(open ? _contentH : 0);
+                if (!open) dismiss();
+                return;
+        }
+        _slideTimer = id;
+        _slideUs = System::uptimeUs();
+        return;
+}
+
+// A step of the slide: as far as the time since the last one goes (a slow frame doesn't slow it).
+void ShadeWindow::slideTick(void *arg) {
+        auto          *self = static_cast<ShadeWindow *>(arg);
+        const uint64_t now = System::uptimeUs();
+        const uint32_t full = self->_contentH;
+        const uint64_t step = uint64_t(full) * (now - self->_slideUs) / (uint64_t(SlideMs) * 1000u);
+        self->_slideUs = now;
+        const uint32_t by = step > 0 ? uint32_t(step > full ? full : step) : 1u;
+        const uint32_t at = self->_shown;
+        const uint32_t to = self->_opening ? (at + by < full ? at + by : full) : (at > by ? at - by : 0);
+        self->setShown(static_cast<uint16_t>(to));
+        if (to != (self->_opening ? full : 0)) return;
+        self->application().stopTimer(self->_slideTimer);
+        self->_slideTimer = -1;
+        if (!self->_opening) self->dismiss(); // back up under the bar: gone
+        return;
+}
+
+// Its contents' bottom @p shown below the top: their pixels moved by the step (the 2D-DMA at the
+// next round), only the strip it uncovers drawn (their top coming down, or the darkened area
+// going up).
+void ShadeWindow::setShown(uint16_t shown) {
+        if (shown == _shown) return;
+        const uint16_t was = _shown;
+        _shown = shown;
+        const uint16_t reach = was > shown ? was : shown;
+        if (was > 0 && shown > 0 &&
+            scheduleMove(*this, Rect{0, 0, rect().width, reach}, 0, int32_t(shown) - int32_t(was)))
+                return;
+        update(Rect{0, 0, rect().width, reach});
         return;
 }
 
 void ShadeWindow::resized() {
-        if (_column != nullptr) _column->setGeometry(Rect{0, 0, rect().width, contentHeight()});
+        _contentH = contentHeight();
+        if (_column != nullptr) _column->setGeometry(Rect{0, 0, rect().width, _contentH});
+        // Open (not sliding): as tall as its contents now; sliding or pulled: no further than them.
+        if (_slideTimer < 0 && _shown > 0) _shown = _contentH;
+        if (_shown > _contentH) _shown = _contentH;
         update();
         return;
 }
 
+// The contents slid down from above the top as far as they show, cut off there.
+Point ShadeWindow::childOffset(const Widget &child) const {
+        return &child == _column ? Point{0, int(_shown) - int(_contentH)} : Point{};
+}
+
+bool ShadeWindow::childClip(const Widget &child, Rect &clip) const {
+        if (&child != _column) return false;
+        clip = Rect{0, 0, rect().width, _shown};
+        return true;
+}
+
 // The work area under its contents darkened: a tap there closes it.
 void ShadeWindow::paint(Painter &painter) {
-        const uint16_t top = contentHeight();
-        if (top < rect().height)
-                (void)painter.fill(Rect{0, top, rect().width, uint16_t(rect().height - top)},
+        if (_shown < rect().height)
+                (void)painter.fill(Rect{0, _shown, rect().width, uint16_t(rect().height - _shown)},
                                    painter.palette().color(Role::FaceDark));
         return;
 }
 
 void ShadeWindow::mousePressed(const WindowManager::MouseEvent &event) {
-        if (event.y >= int(contentHeight())) dismiss();
+        if (event.y >= int(_shown)) dismiss();
         return;
 }
 

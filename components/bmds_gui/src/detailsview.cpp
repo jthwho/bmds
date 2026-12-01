@@ -41,6 +41,13 @@ DetailsView::DetailsView(Widget *parent) : ItemView(parent) {
         setLineSteps(16, rowHeight());
 }
 
+void DetailsView::setTouchRows(bool on) {
+        if (on == _touchRows) return;
+        _touchRows = on;
+        styleChanged(); // the rows' height, the steps and the content's size again
+        return;
+}
+
 void DetailsView::styleChanged() {
         if (topMargin() != 0) setTopMargin(headerHeight());
         setLineSteps(16, rowHeight());
@@ -152,7 +159,7 @@ Rect DetailsView::nameRect(size_t row) const {
         const Rect v = viewport();
         const int  x = int(v.x) + TextX - int(scrollX()) - CellPad;
         const int  u = UiScale::textWhole();
-        const int  y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + u;
+        const int   y = int(v.y) + int(row) * rowHeight() - int(scrollY()) + labelInset() + u;
         const int  width = _widths[0] > TextX ? _widths[0] - TextX + CellPad : UiScale::px(64);
         return Rect{uint16_t(s.x + (x > 0 ? x : 0)), uint16_t(s.y + y), uint16_t(width), uint16_t(rowHeight() - 2 * u)};
 }
@@ -215,6 +222,7 @@ void DetailsView::paintRows(Painter &painter, const Rect &viewport) {
         char         buffer[64];
         for (size_t row = first; row <= last && row < count(); ++row) {
                 const int                 y = int(viewport.y) + int(row) * rowHeight() - int(scrollY());
+                const int                 ly = y + labelInset(); // the name's box, in a finger's row
                 int        x = int(viewport.x) - int(scrollX());
                 const int                 ty = y + (rowHeight() - textHeight()) / 2;
                 const bool selected = selection().isSelected(row);
@@ -239,7 +247,7 @@ void DetailsView::paintRows(Painter &painter, const Rect &viewport) {
                                                         width - TextX - CellPad > 0 ? width - TextX - CellPad : 0;
                                                 const int  shown = tw < room ? tw : room;
                                                 const int  bx = x + TextX - UiScale::px(2), bw = shown + UiScale::px(4);
-                                                const uint32_t bg = drawLabel(painter, viewport, bx, y, bw, selected,
+                                                const uint32_t bg = drawLabel(painter, viewport, bx, ly, bw, selected,
                                                                               focus, int(row) == current(), background);
                                                 const uint32_t fg =
                                                         selected && focus ? p.color(Role::HighlightText) : text;
@@ -261,7 +269,7 @@ void DetailsView::paintRows(Painter &painter, const Rect &viewport) {
                                                         });
                                                 }
                                                 if (!selected && focus && int(row) == current())
-                                                        focusRect(painter, viewport, bx, y, bw);
+                                                        focusRect(painter, viewport, bx, ly, bw);
                                         }
                                 } else {
                                         const StringView cell = model()->columnText(row, c, Span<char>(buffer));

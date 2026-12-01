@@ -173,8 +173,19 @@ void FormRow::setLabelWidth(uint16_t width) {
         return;
 }
 
+void FormRow::setStacked(bool stacked) {
+        if (stacked == _stacked) return;
+        _stacked = stacked;
+        layout();
+        return;
+}
+
+uint16_t FormRow::labelAbove() const {
+        return _stacked && labelHint() > 0 ? static_cast<uint16_t>(textHeight() + HelpGap) : 0;
+}
+
 uint16_t FormRow::fieldX(uint16_t width) const {
-        const uint32_t x = _labelWidth > 0 ? uint32_t(_labelWidth) + Gap : 0;
+        const uint32_t x = _labelWidth > 0 && !_stacked ? uint32_t(_labelWidth) + Gap : 0;
         return static_cast<uint16_t>(x < width ? columnUp(x) : width);
 }
 
@@ -190,7 +201,7 @@ GuiSize FormRow::sizeHint() const {
 }
 
 uint16_t FormRow::heightForWidth(uint16_t width) const {
-        uint32_t h = fieldHeight();
+        uint32_t h = uint32_t(labelAbove()) + fieldHeight();
         if (_help != nullptr && _help->isVisible()) {
                 const uint16_t lines = _help->heightForWidth(static_cast<uint16_t>(width - fieldX(width)));
                 if (lines > 0) h += HelpGap + lines;
@@ -203,12 +214,15 @@ void FormRow::layout() {
         const uint16_t fx = fieldX(r.width);
         const uint16_t fh = fieldHeight();
         const uint16_t fw = static_cast<uint16_t>(r.width - fx);
-        if (_label != nullptr)
+        const uint16_t above = labelAbove(); // stacked: the label's line, the field under it
+        if (_label != nullptr && above > 0)
+                _label->setGeometry(Rect{r.x, r.y, r.width, textHeight()});
+        else if (_label != nullptr)
                 _label->setGeometry(Rect{r.x, r.y, _labelWidth < r.width ? _labelWidth : r.width,
                                          fh < buttonHeight() ? fh : buttonHeight()});
-        if (_field != nullptr) _field->setGeometry(Rect{uint16_t(r.x + fx), r.y, fw, fh});
+        if (_field != nullptr) _field->setGeometry(Rect{uint16_t(r.x + fx), uint16_t(r.y + above), fw, fh});
         if (_help != nullptr && _help->isVisible()) {
-                const uint32_t y = uint32_t(r.y) + fh + HelpGap;
+                const uint32_t y = uint32_t(r.y) + above + fh + HelpGap;
                 const uint32_t h = y < r.bottom() ? r.bottom() - y : 0;
                 _help->setGeometry(Rect{uint16_t(r.x + fx), uint16_t(y), fw, uint16_t(h)});
         }
@@ -261,16 +275,19 @@ void FormLayout::forget(FormRow *row) {
 }
 
 void FormLayout::layingOut(uint16_t width) {
-        // The label column: the widest label shown, at most two fifths of the width.
+        // The label column: the widest label shown; stacked where that is more than half the width
+        // or leaves the fields too little, so no label is cut nor field squeezed.
         uint16_t widest = 0;
         for (size_t i = 0; i < _rowCount; ++i) {
                 if (!_rows[i]->isVisible()) continue;
                 const uint16_t w = _rows[i]->labelHint();
                 if (w > widest) widest = w;
         }
-        const auto most = static_cast<uint16_t>(uint32_t(width) * 2 / 5);
-        if (widest > most) widest = most;
-        for (size_t i = 0; i < _rowCount; ++i) _rows[i]->setLabelWidth(widest);
+        _stacked = FormLabels::stacked(widest, width);
+        for (size_t i = 0; i < _rowCount; ++i) {
+                _rows[i]->setLabelWidth(widest);
+                _rows[i]->setStacked(_stacked);
+        }
         return;
 }
 

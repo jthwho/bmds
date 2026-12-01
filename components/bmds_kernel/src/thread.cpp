@@ -111,9 +111,12 @@ Error Thread::start(const Config &config, Entry entry, void *arg) {
         }
         _impl = rec;
         TaskList::add(rec->listed, &rec->tcb);
+        // Its handle (its TCB) set before it can run: its first act may be detach(), which checks it
+        // (the updater's Wi-Fi thread asserted at boot, the new task run before this line's store).
+        rec->handle = reinterpret_cast<TaskHandle_t>(&rec->tcb);
         // ESP-IDF stack depth is in bytes (StackType_t is uint8_t).
-        rec->handle = xTaskCreateStaticPinnedToCore(trampoline, config.name, config.stackBytes / sizeof(StackType_t),
-                                                    rec, config.priority, stack, &rec->tcb, tskNO_AFFINITY);
+        (void)xTaskCreateStaticPinnedToCore(trampoline, config.name, config.stackBytes / sizeof(StackType_t), rec,
+                                            config.priority, stack, &rec->tcb, tskNO_AFFINITY);
         TaskList::setLive(rec->listed);
         bmdsDebug("Thread(%p '%s'): started, %u-byte stack in %s", this, config.name,
                   static_cast<unsigned>(config.stackBytes), memSpaceName(config.stackSpace));

@@ -29,6 +29,9 @@ class ShadeHandle final : public Label {
                 /** @brief Told the shade was asked for. */
                 using Pulled = void (*)(void *arg);
 
+                /** @brief A drag down this far asks for the shade (here, or anywhere on the bar by a finger). */
+                static constexpr UiScale::Px PullDistance{12};
+
                 ShadeHandle(Widget *parent, Pulled fn, void *arg)
                     : Label(parent, StringView()), _pulled(fn), _arg(arg) {}
 
@@ -68,15 +71,32 @@ class ShadeWindow final : public GuiWindow {
                 ShadeWindow(GuiApplication &app, const Actions &actions);
                 ~ShadeWindow() override;
 
-                /** @brief Shows it over @p area (the work area: under the bar), its contents read again. */
+                static constexpr uint32_t SlideMs = 200; ///< Its whole height, slid in or out.
+
+                /**
+                 * @brief Shows it over @p area (the work area: under the bar), its contents read
+                 *        again, sliding down from the bar.
+                 */
                 Error open(const Rect &area);
 
-                /** @brief Closes it. */
+                /**
+                 * @brief A finger pulling it down (devplan/tablet-shell.md §4.4): shown over @p area
+                 *        (as `open()`) at the first, its contents' bottom @p reach pixels below the
+                 *        area's top, as far as they go.
+                 */
+                Error follow(const Rect &area, int reach);
+
+                /** @brief The finger let go: it slides on open past a third of the way, else back and closes. */
+                void release();
+
+                /** @brief Closes it, at once. */
                 void dismiss();
 
-                bool keyPressed(const KeyEvent &event) override;
-                void mousePressed(const WindowManager::MouseEvent &event) override;
-                void paint(Painter &painter) override;
+                bool  keyPressed(const KeyEvent &event) override;
+                void  mousePressed(const WindowManager::MouseEvent &event) override;
+                void  paint(Painter &painter) override;
+                Point childOffset(const Widget &child) const override;
+                bool  childClip(const Widget &child, Rect &clip) const override;
 
         protected:
                 void resized() override;
@@ -95,10 +115,14 @@ class ShadeWindow final : public GuiWindow {
                 static void buttonClicked(void *arg, Button &button);
                 static void sliderChanged(void *arg, Slider &slider, int32_t value);
                 static void sliderReleased(void *arg, Slider &slider, int32_t value);
-                static void tick(void *arg); // the clock and the battery, while it shows
-                void        refresh();       // everything from the settings and the system
+                static void tick(void *arg);      // the clock and the battery, while it shows
+                static void slideTick(void *arg); // a step of the slide, by the time since the last
+                void        refresh();            // everything from the settings and the system
                 void        act(void (*fn)(void *arg));
                 uint16_t    contentHeight() const;
+                Error       showAt(const Rect &area); // shown (if not), its contents above the area
+                void        setShown(uint16_t shown); // its contents' height showing, the pixels moved
+                void        slideTo(bool open);
 
                 Actions    _actions;
                 BoxLayout *_column = nullptr;
@@ -111,6 +135,11 @@ class ShadeWindow final : public GuiWindow {
                 Button    *_settings = nullptr;
                 Button    *_shutDown = nullptr;
                 int        _timer = -1;
+                int        _slideTimer = -1;
+                uint64_t   _slideUs = 0;
+                uint16_t   _shown = 0;       // the contents' height showing (the rest: the darkened work area)
+                uint16_t   _contentH = 0;    // contentHeight(), as last laid out
+                bool       _opening = false; // the slide's way
 };
 
 BMDS_NAMESPACE_END

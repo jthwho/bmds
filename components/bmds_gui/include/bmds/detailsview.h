@@ -33,11 +33,26 @@ class DetailsView : public ItemView {
                 /** @brief Told that column @p column was clicked (the owner sorts, then shows it). */
                 using SortAsked = void (*)(void *arg, DetailsView &view, size_t column);
 
+                /** @brief A finger's row's least height in touch mode (`setTouchRows()`). */
+                static constexpr UiScale::PxTouch TouchRow{0, 28};
+
                 /**
                  * @brief Returns a row's height: its font's ink box and 2 (18 for unscii), the 2 at the
-                 *        UI scale's text factor (devplan/uiscale.md).
+                 *        UI scale's text factor (devplan/uiscale.md); with touch rows in touch mode, at
+                 *        least `TouchRow`.
                  */
-                uint16_t rowHeight() const { return uint16_t(textHeight() + 2 * UiScale::textWhole()); }
+                uint16_t rowHeight() const {
+                        const auto     text = uint16_t(textHeight() + 2 * UiScale::textWhole());
+                        const uint16_t finger = _touchRows ? uint16_t(TouchRow) : 0;
+                        return finger > text ? finger : text;
+                }
+
+                /**
+                 * @brief Makes its rows a finger's height in touch mode (a list picked from by a
+                 *        tap, as Settings' groups: devplan/tablet-shell.md), or the text's (as by
+                 *        default: a folder's files, dense).
+                 */
+                void setTouchRows(bool on);
 
                 /**
                  * @brief Returns the header's height: its font's ink box and its buttons' bevels (4 for
@@ -96,6 +111,10 @@ class DetailsView : public ItemView {
 
                 uint16_t  _widths[MaxColumns] = {};
                 size_t    _columns = 0;
+                bool      _touchRows = false; // setTouchRows()
+
+                // The text's row (its box, its focus ring) from a row's top: centred in a finger's.
+                int labelInset() const { return (int(rowHeight()) - int(textHeight()) - 2 * UiScale::textWhole()) / 2; }
                 int       _sortColumn = -1;
                 bool      _descending = false;
                 int       _pressColumn = -1; // its button pressed

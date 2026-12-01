@@ -1548,6 +1548,8 @@ class WindowManager {
                 List<uint8_t>     _bandUnder{MemSpace::Psram};  // what they covered
                 Painter::Tools    _tools;
                 void             *_textScratch = nullptr; // TextDraw's memory (internal RAM)
+                static constexpr uint16_t ClipScratchRects = 256; // clipped painters' pieces, nested (2 KB)
+                Rect                     *_clipScratch = nullptr; // the tools' clipScratch (PSRAM)
                 Font              _titleFont;             // the title role's: window titles
                 uint16_t          _framePercent = 100;    // the UI scale the frames are at (rescaleLocked())
                 Font              _uiFont;                // the ui role's: menus, the switcher

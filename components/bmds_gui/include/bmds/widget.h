@@ -162,13 +162,12 @@ namespace GuiStyle {
         constexpr size_t LocalPieces = 64;
 
         /**
-         * @brief Calls @p draw(painter) with a painter clipped to @p limit (window
-         *        coordinates): its storage on the stack for up to `LocalPieces`
-         *        pieces, in PSRAM past that (not drawn without it). Nothing is
-         *        drawn if none of @p limit shows.
+         * @brief `drawClipped()` without the tools' clip scratch: its storage on the stack for up
+         *        to `LocalPieces` pieces, in PSRAM past that (not drawn without it). Not inlined:
+         *        its 512 bytes are on the stack only when it runs.
          */
-        template <typename Draw> void drawClipped(Painter &painter, const Rect &limit, Draw draw) {
-                if (limit.isEmpty() || !painter.isVisible(limit)) return;
+        template <typename Draw>
+        __attribute__((noinline)) void drawClippedAside(Painter &painter, const Rect &limit, Draw &draw) {
                 const size_t need = painter.clippedStorage();
                 Rect         local[LocalPieces];
                 List<Rect>   more(MemSpace::Psram);
@@ -180,6 +179,28 @@ namespace GuiStyle {
                 }
                 Painter clipped(painter, limit, storage);
                 draw(clipped);
+                return;
+        }
+
+        /**
+         * @brief Calls @p draw(painter) with a painter clipped to @p limit (window
+         *        coordinates): its storage the tools' clip scratch (`Painter::takeClipScratch()`),
+         *        off the stack, as painters nest in a widget's tree under a glyph's rendering;
+         *        else `drawClippedAside()`'s. Nothing is drawn if none of @p limit shows.
+         */
+        template <typename Draw> void drawClipped(Painter &painter, const Rect &limit, Draw draw) {
+                if (limit.isEmpty() || !painter.isVisible(limit)) return;
+                const size_t     need = painter.clippedStorage();
+                const Span<Rect> storage = painter.takeClipScratch(need);
+                if (storage.size() != need || need == 0) {
+                        drawClippedAside(painter, limit, draw);
+                        return;
+                }
+                {
+                        Painter clipped(painter, limit, storage);
+                        draw(clipped);
+                }
+                painter.giveClipScratch(need);
                 return;
         }
 } // namespace GuiStyle
@@ -411,7 +432,8 @@ class Widget {
                 /**
                  * @brief Returns the deepest visible child at (@p x, @p y) (its own
                  *        coordinates), or itself; a child is found only inside its
-                 *        clip (`childClip()`).
+                 *        clip (`childClip()`), and of children over each other, the last
+                 *        made (drawn over the others: a drawer over a page).
                  */
                 Widget *widgetAt(int x, int y);
 

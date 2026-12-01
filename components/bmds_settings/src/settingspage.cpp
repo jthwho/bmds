@@ -654,9 +654,9 @@ SettingsPage::~SettingsPage() = default;
 
 Error SettingsPage::build() {
         const SettingsTable::Page &page = SettingsTable::pages()[_page];
-        auto                      *title = Widget::create<Label>(this, page.title);
+        _heading = Widget::create<Label>(this, page.title);
         _form = Widget::create<FormLayout>(this);
-        if (title == nullptr || _form == nullptr) return Error::NoMem;
+        if (_heading == nullptr || _form == nullptr) return Error::NoMem;
         _form->setStretch(1);
         _form->setMargins(12, 4, 12, 12);
         _form->setSpacing(6);
@@ -976,9 +976,9 @@ AllSettingsPage::~AllSettingsPage() = default;
 Error AllSettingsPage::build() {
         setMargins(8, 8, 8, 8);
         setSpacing(8);
-        auto *title = Widget::create<Label>(this, "All Settings");
+        _heading = Widget::create<Label>(this, "All Settings");
         _view = Widget::create<DetailsView>(this);
-        if (title == nullptr || _view == nullptr) return Error::NoMem;
+        if (_heading == nullptr || _view == nullptr) return Error::NoMem;
         const StringView       titles[] = {"Key", "Value", "State"};
         const uint16_t         widths[] = {260, 180, 72};
         const ItemModel::Align aligns[] = {ItemModel::Align::Left, ItemModel::Align::Left, ItemModel::Align::Left};

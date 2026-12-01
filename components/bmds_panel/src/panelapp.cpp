@@ -312,10 +312,55 @@ namespace {
                                 return false;
                         }
 
+                        // Told of a finger pulling down from the bar: where it is (the screen's y).
+                        using Pulling = void (*)(void *arg, int screenY);
+
+                        // Tablet mode's bar (devplan/tablet-shell.md §4.4): a finger's drag down from
+                        // anywhere on it pulls the shade, its buttons, tray and clock included (their
+                        // taps stay theirs): told where the finger is once it has gone down
+                        // `ShadeHandle::PullDistance`, then as it moves, and when it lets go. Null:
+                        // none (the desktop's panel).
+                        void setPull(Pulling moved, Escaped released) {
+                                _pullMoved = moved;
+                                _pullReleased = released;
+                                _pulling = _pulled = false;
+                                return;
+                        }
+
+                        // Every widget's drag reaches the window last, as nothing on the bar scrolls.
+                        bool canTouchScroll() const override { return _pullMoved != nullptr; }
+
+                        bool touchDragStarted(int x, int y) override {
+                                (void)x;
+                                _pullY = y;
+                                _pulling = _pullMoved != nullptr;
+                                _pulled = false;
+                                return _pulling;
+                        }
+
+                        void touchDragMoved(int x, int y) override {
+                                if (!_pulling) return;
+                                if (!_pulled && y - _pullY < UiScale::px(ShadeHandle::PullDistance.logical)) return;
+                                _pulled = true;
+                                _pullMoved(_escapedArg, mapToGlobal(Point{x, y}).y);
+                                return;
+                        }
+
+                        void touchDragEnded() override {
+                                if (_pulled && _pullReleased != nullptr) _pullReleased(_escapedArg);
+                                _pulling = _pulled = false;
+                                return;
+                        }
+
                 private:
                         Escaped _escaped;
                         Escaped _restyled;
-                        void   *_escapedArg; // both's
+                        void   *_escapedArg; // all four's
+                        Pulling _pullMoved = nullptr;
+                        Escaped _pullReleased = nullptr;
+                        int     _pullY = 0;
+                        bool    _pulling = false; // a finger's drag on the bar
+                        bool    _pulled = false;  // and down far enough: the shade's
         };
 
         // A window's button: they share the room equally.
@@ -528,6 +573,9 @@ namespace {
                         static void homeClicked(void *arg, Button &button);
                         static void overviewClicked(void *arg, Button &button);
                         static void shadePulled(void *arg); // the bar's title tapped or pulled down
+                        static void shadeFollow(void *arg, int screenY); // a finger pulling it down
+                        static void shadeLetGo(void *arg);               // and letting go
+                        bool        makeShade();                         // made at its first pull: false (no memory)
                         static void shadeSettings(void *arg);
                         static void shadeScreenshot(void *arg);
                         static void shadeScreenshotDue(void *arg);
@@ -595,6 +643,7 @@ namespace {
                         Button                        *_launcherButton = nullptr; // the launcher item's
                         Label                         *_title = nullptr;          // tablet mode's: the focus's title
                         ShadeWindow                   *_shade = nullptr;      // tablet mode's (§4.4): PSRAM, made once
+                        bool                           _shadeFollowing = false; // a finger pulling it down
                         bool                           _tabletLayout = false; // the status bar and Home (§4.3)
                         bool                           _layoutPending = false;    // applyLayout() posted
                         char                           _applications[256] = {};   // panel/launcher/applications
@@ -1815,6 +1864,7 @@ namespace {
                 _windows = nullptr;
                 _title = nullptr;
                 if (buildItems(_row).isError()) say("panel: out of memory for its items\n");
+                _panel->setPull(tablet ? shadeFollow : nullptr, tablet ? shadeLetGo : nullptr);
                 const uint16_t height = barHeight();
                 const uint16_t y = _bottom ? uint16_t(_screen.height - height) : 0;
                 (void)_app.windowManager().resize(_panel->id(), _screen.width, height);
@@ -1850,19 +1900,45 @@ namespace {
 
         // The shade (devplan/tablet-shell.md §4.4): over the work area, under the bar; pulled again,
         // it closes.
+        // A finger pulling it down from the bar: it follows, its bottom under the finger. A pull
+        // starting with it open leaves it be.
+        void PanelApp::shadeFollow(void *arg, int screenY) {
+                auto *self = static_cast<PanelApp *>(arg);
+                if (!self->_shadeFollowing) {
+                        if (self->_shade != nullptr && self->_shade->isShown()) return;
+                        if (!self->makeShade()) return;
+                        self->_shadeFollowing = true;
+                }
+                const Rect area = self->_app.windowManager().workArea();
+                (void)self->_shade->follow(area, screenY - int(area.y));
+                return;
+        }
+
+        void PanelApp::shadeLetGo(void *arg) {
+                auto *self = static_cast<PanelApp *>(arg);
+                if (!self->_shadeFollowing) return;
+                self->_shadeFollowing = false;
+                if (self->_shade != nullptr) self->_shade->release();
+                return;
+        }
+
+        bool PanelApp::makeShade() {
+                if (_shade != nullptr) return true;
+                ShadeWindow::Actions a;
+                a.openSettings = shadeSettings;
+                a.shutDown = askShutDown;
+                a.screenshot = shadeScreenshot;
+                a.notifications = shadeNotifications;
+                a.arg = this;
+                void *mem = Memory::alloc(MemSpace::Psram, sizeof(ShadeWindow));
+                if (mem == nullptr) return false;
+                _shade = ::new (mem) ShadeWindow(_app, a);
+                return true;
+        }
+
         void PanelApp::shadePulled(void *arg) {
                 auto *self = static_cast<PanelApp *>(arg);
-                if (self->_shade == nullptr) {
-                        ShadeWindow::Actions a;
-                        a.openSettings = shadeSettings;
-                        a.shutDown = askShutDown;
-                        a.screenshot = shadeScreenshot;
-                        a.notifications = shadeNotifications;
-                        a.arg = self;
-                        void *mem = Memory::alloc(MemSpace::Psram, sizeof(ShadeWindow));
-                        if (mem == nullptr) return;
-                        self->_shade = ::new (mem) ShadeWindow(self->_app, a);
-                }
+                if (!self->makeShade()) return;
                 if (self->_shade->isShown()) {
                         self->_shade->dismiss();
                         return;
@@ -2403,6 +2479,7 @@ namespace {
                 if (row != nullptr) row->setMenuAsked(panelMenu, this); // its gaps
                 _row = row;
                 Error err = _row == nullptr ? Error(Error::NoMem) : buildItems(_row);
+                _panel->setPull(_tabletLayout ? shadeFollow : nullptr, _tabletLayout ? shadeLetGo : nullptr);
                 if (err.isOk()) {
                         _row->setSpacing(Spacing);
                         _row->setMargins(MarginX, MarginY, MarginX, MarginY);

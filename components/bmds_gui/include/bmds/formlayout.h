@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <bmds/config.h>
+#include <bmds/furniturelayout.h>
 #include <bmds/scrollview.h>
 #include <bmds/widget.h>
 #include <bmds/windowpalette.h>
@@ -92,13 +93,15 @@ class FormSection : public Widget {
  * Made by `FormLayout::addRow()`. Make the editors in `field()` (a row, each
  * its hint wide unless it stretches). A row without a label (a check box,
  * whose text is its label) starts its field in the same column as the rest.
+ * Stacked (a narrow form), its label is over its field and both start at
+ * the left.
  *
  * @par Thread Safety
  * As `Widget`.
  */
 class FormRow : public Widget {
         public:
-                static constexpr UiScale::PxColumn Gap{8};     ///< The label column to the field.
+                static constexpr UiScale::PxColumn Gap = FormLabels::Gap; ///< The label column to the field.
                 static constexpr UiScale::Px       HelpGap{2}; ///< The field to its help.
 
                 FormRow(Widget *parent, StringView label, StringView help);
@@ -122,6 +125,12 @@ class FormRow : public Widget {
                 /** @brief Sets the label column's width (the form's: its widest label). */
                 void setLabelWidth(uint16_t width);
 
+                /** @brief Puts its label over its field (true), or beside it. */
+                void setStacked(bool stacked);
+
+                /** @brief Returns true if its label is over its field. */
+                bool isStacked() const { return _stacked; }
+
                 GuiSize  sizeHint() const override;
                 uint16_t heightForWidth(uint16_t width) const override;
                 void     paint(Painter &painter) override;
@@ -134,6 +143,7 @@ class FormRow : public Widget {
 
                 uint16_t fieldX(uint16_t width) const; // the field's start, from the row's left
                 uint16_t fieldHeight() const;
+                uint16_t labelAbove() const; // the label's line over the field (0: beside it, or none)
                 void     layout();
 
                 FormLayout *_form = nullptr; // told when it goes
@@ -141,6 +151,7 @@ class FormRow : public Widget {
                 BoxLayout  *_field = nullptr;
                 TextBlock  *_help = nullptr;
                 uint16_t    _labelWidth = 0;
+                bool        _stacked = false;
 };
 
 /**
@@ -149,8 +160,10 @@ class FormRow : public Widget {
  *
  * `addSection()` and `addRow()` add rows in order; any other widget made in
  * it is a row too, as wide as the rows (a page's status). The label column
- * is as wide as the widest label, at most two fifths of the width. As a
- * `ScrollView`, call `relayout()` after adding rows once it is shown.
+ * is as wide as the widest label. Where that is more than half the width,
+ * or leaves the fields too little (`FormLabels`), each label goes over its
+ * field instead (`devplan/tablet-shell.md` §4.6 item 5: a narrow screen).
+ * As a `ScrollView`, call `relayout()` after adding rows once it is shown.
  *
  * @par Thread Safety
  * As `Widget`.
@@ -159,6 +172,9 @@ class FormLayout : public ScrollView {
         public:
                 explicit FormLayout(Widget *parent);
                 ~FormLayout() override;
+
+                /** @brief Returns true if its labels are over their fields (too narrow beside them). */
+                bool isStacked() const { return _stacked; }
 
                 /** @brief Adds a heading. @return It, or null (no memory). */
                 FormSection *addSection(StringView title);
@@ -183,6 +199,7 @@ class FormLayout : public ScrollView {
 
                 FormRow *_rows[MaxRows] = {}; // the rows made by addRow(), for the label column
                 size_t   _rowCount = 0;
+                bool     _stacked = false;
 };
 
 BMDS_NAMESPACE_END

@@ -269,6 +269,17 @@ class GuiWindow : public Widget {
                 bool scheduleScroll(ScrollArea &area, int32_t dy);
 
                 /**
+                 * @brief Moves the pixels of @p widget's @p area (its own coordinates) @p dx
+                 *        columns (right if positive, a multiple of 4) or @p dy rows at the next
+                 *        round, as `scheduleScroll()`: added to what it asked already (its area
+                 *        grown to hold both), and only what that uncovers redrawn (a drawer's
+                 *        slide, `MasterDetail`).
+                 * @return False if it can't (full, or the other axis asked already: the caller
+                 *         redraws instead).
+                 */
+                bool scheduleMove(Widget &widget, const Rect &area, int32_t dx, int32_t dy);
+
+                /**
                  * @brief Moves the gathered redraws into @p out (the application's,
                  *        after events, to give them to the window manager once its
                  *        lock is released).
@@ -399,6 +410,7 @@ class GuiWindow : public Widget {
                 void        queue(GuiApplication::Event event);
                 void        paintTree(Widget &widget, Painter &painter);
                 void        paintScrolled(Painter &painter); // the scrolls made, then what they uncovered
+                void        moveScrolled(Painter &painter);  // its moves, what to draw into _scrollTodo
                 static WindowManager::MouseEvent localTo(const Widget &widget, const WindowManager::MouseEvent &event);
                 static int16_t                   clampCoordinate(int32_t v);
                 void        mouse(const WindowManager::MouseEvent &event);
@@ -448,13 +460,18 @@ class GuiWindow : public Widget {
                 Rect                   _touchAreas[WindowManager::MaxTouchAreas]; // as last taken
                 uint8_t                _touchAreaCount = 0;
                 Widget                *_touchGrab = nullptr; // a gesture's widget (§6)
-                struct PendingScroll {
-                                ScrollArea *area = nullptr;
-                                int32_t     dy = 0;
+                struct PendingMove {
+                                Widget *widget = nullptr;
+                                Rect    area; // the widget's own coordinates
+                                int32_t dx = 0;
+                                int32_t dy = 0;
                 };
-                PendingScroll          _scrolls[MaxScrolls]; // pixels to move at the next round
+                PendingMove            _scrolls[MaxScrolls]; // pixels to move at the next round
                 uint8_t                _scrollCount = 0;
                 Region                 _scrollFresh; // drawn after a scroll was asked, before its round: not moved
+                // paintScrolled()'s, off the wm task's stack (its deepest paints render glyphs there): what
+                // the moves uncovered and the damage.
+                Region                 _scrollTodo;
                 static void            touchEntry(void *arg, const WindowManager::TouchEvent &event);
                 void                   touch(const WindowManager::TouchEvent &event);
                 Closed               _closed = nullptr;

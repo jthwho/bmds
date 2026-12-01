@@ -82,13 +82,14 @@ Error SettingsWindow::build() {
         auto *column = Widget::create<BoxLayout>(this, BoxLayout::Direction::Vertical);
         if (column == nullptr) return Error::NoMem;
         setCentral(column);
-        auto *split = Widget::create<Splitter>(column, Splitter::Orientation::Horizontal);
+        // The groups beside the page, or (narrow: a portrait tablet) the page, the groups a drawer.
+        _split = Widget::create<MasterDetail>(column);
         _status = Widget::create<StatusBar>(column);
-        if (split == nullptr || _status == nullptr) return Error::NoMem;
-        split->setStretch(1);
+        if (_split == nullptr || _status == nullptr) return Error::NoMem;
+        _split->setStretch(1);
         (void)_status->addField(0);
-        auto *side = Widget::create<BoxLayout>(split, BoxLayout::Direction::Vertical);
-        _host = Widget::create<BoxLayout>(split, BoxLayout::Direction::Vertical);
+        BoxLayout *side = _split->master();
+        _host = _split->detail();
         if (side == nullptr || _host == nullptr) return Error::NoMem;
         side->setMargins(4, 4, 4, 4); // logical (GuiLength): the toolkit scales them
         side->setSpacing(4);
@@ -100,12 +101,13 @@ Error SettingsWindow::build() {
         _search->setCancelled(searchDone, this);
         _sidebar->setStretch(1);
         _sidebar->setHeaderVisible(false);
+        _sidebar->setTouchRows(true); // tapped with a finger
         _sidebar->setSingleSelection(true);
         _sidebar->setChanged(sidebarChanged, this);
         _sidebar->setActivated(sidebarActivated, this);
-        split->setLeast(UiScale::PxColumn{160}, UiScale::PxColumn{320});
-        split->setPosition(SidebarWidth);
-        split->setWidgets(side, _host);
+        _split->setChanged(splitChanged, this);
+        _split->setSizes(SidebarWidth, UiScale::PxColumn{160}, UiScale::PxColumn{320});
+        splitChanged(this, *_split); // as it starts (told of changes only)
 
         // The groups, each with its icon (copied: the theme's cache may drop its own).
         IconTheme                            &theme = application().icons();
@@ -190,6 +192,10 @@ void SettingsWindow::showPage(size_t page) {
                         err = _page->build();
                 }
         }
+        // Where the page is alone, the bar over it says its title.
+        _split->setTitle(pageTitle(page));
+        if (_page != nullptr) _page->setHeadingShown(_split->isSplit());
+        if (_all != nullptr) _all->setHeadingShown(_split->isSplit());
         _host->relayout();
         if (err.isError()) say("Not enough memory for the page");
         // A status that changes by itself is read each second while the page shows.
@@ -219,6 +225,7 @@ void SettingsWindow::raise(int page) {
                         showGroups(page);
                 }
                 showPage(size_t(page));
+                _split->closeMaster();
         }
         return;
 }
@@ -657,9 +664,33 @@ void SettingsWindow::sidebarChanged(void *arg, ItemView &view) {
 void SettingsWindow::sidebarActivated(void *arg, ItemView &view, size_t row) {
         auto *self = static_cast<SettingsWindow *>(arg);
         (void)view;
+        if (!self->_split->isSplit()) {
+                // A drawer: closed over the page chosen (a match shown and lit, not focused).
+                self->_split->closeMaster();
+                if (self->_searching && row < self->_hits.size() && self->_hits[row].key[0] != '\0') {
+                        const StringView key(self->_hits[row].key);
+                        if (self->_page != nullptr) (void)self->_page->reveal(key, false);
+                        if (self->_all != nullptr) (void)self->_all->reveal(key, false);
+                }
+                return;
+        }
         if (!self->_searching || row >= self->_hits.size() || self->_hits[row].key[0] == '\0') return;
         if (self->_page != nullptr) (void)self->_page->reveal(StringView(self->_hits[row].key), true);
         if (self->_all != nullptr) (void)self->_all->reveal(StringView(self->_hits[row].key), true);
+        return;
+}
+
+void SettingsWindow::splitChanged(void *arg, MasterDetail &view) {
+        auto *self = static_cast<SettingsWindow *>(arg);
+        // A drawer: a tap on a group opens it (and closes the drawer); opened, it has the keys.
+        // Side by side, the pages' titles are their own.
+        self->_sidebar->setOpensOnClick(!view.isSplit());
+        if (self->_page != nullptr) self->_page->setHeadingShown(view.isSplit());
+        if (self->_all != nullptr) self->_all->setHeadingShown(view.isSplit());
+        if (view.isSplit() || !view.isMasterShown()) return;
+        for (const Widget *w = self->focusWidget(); w != nullptr; w = w->parent())
+                if (w == self->_sidebar || w == self->_search) return; // there already
+        self->_sidebar->setFocus();
         return;
 }
 
@@ -769,6 +800,7 @@ void SettingsWindow::closedByManager() {
 
 bool SettingsWindow::keyUnused(const KeyEvent &event) {
         if (event.hasCtrl() && !event.hasAlt() && event.usage == HidKey::A + ('f' - 'a')) {
+                _split->openMaster(); // a drawer: the search is in it
                 _search->setFocus();
                 _search->selectAll();
                 return true;

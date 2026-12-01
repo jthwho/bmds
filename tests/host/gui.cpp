@@ -1979,3 +1979,39 @@ TEST_CASE("TrayRow: added, ordered by category then arrival, updated, removed, p
                 REQUIRE(update("tray.9", 100 + i, TP::Category::Application, true, "many").isOk());
         CHECK(update("tray.9", 999, TP::Category::Application, true, "one more") == bmds::Error::Full);
 }
+
+TEST_CASE("MasterDetail and FormLabels: side by side where both fit, labels over fields where narrow") {
+        using bmds::FormLabels;
+        using bmds::SplitterLayout;
+        namespace UiScale = bmds::UiScale;
+        // At 100 %: the handle 4. Settings' 224-pixel groups and a 320-pixel page need 548.
+        CHECK(SplitterLayout::fits(548, 224, 320));
+        CHECK_FALSE(SplitterLayout::fits(547, 224, 320));
+        CHECK(SplitterLayout::fits(4, 0, 0));
+        CHECK_FALSE(SplitterLayout::fits(0, 0, 0));
+        CHECK_FALSE(SplitterLayout::fits(65535, 65535, 1)); // no wrap past 16 bits
+
+        // Labels beside: at most half the width, and a 160-pixel field after the 8-pixel gap.
+        CHECK_FALSE(FormLabels::stacked(0, 10));    // no labels: nothing to stack
+        CHECK_FALSE(FormLabels::stacked(160, 400)); // 160 + 8 + 160 = 328
+        CHECK_FALSE(FormLabels::stacked(200, 400)); // half exactly
+        CHECK(FormLabels::stacked(201, 400));       // more than half
+        CHECK(FormLabels::stacked(120, 287));       // 120 + 8 + 160 = 288
+        CHECK_FALSE(FormLabels::stacked(120, 288));
+        CHECK(FormLabels::stacked(117, 287)); // 117 goes to the 120 column
+        CHECK(FormLabels::stacked(1, 1));
+
+        // The Tab5 at 175 %: the groups 392 and a page 560; a portrait 720 shows one at a time.
+        UiScale::set(175);
+        const uint16_t groups = UiScale::PxColumn{224};
+        const uint16_t page = UiScale::PxColumn{320};
+        CHECK(groups == 392);
+        CHECK(page == 560);
+        CHECK_FALSE(SplitterLayout::fits(720, groups, page));
+        CHECK(SplitterLayout::fits(1280, groups, page));
+        // Display's widest label (28 characters, 392 pixels): stacked in a 678-pixel portrait
+        // page, beside its fields in the 838 of a landscape one.
+        CHECK(FormLabels::stacked(392, 678));
+        CHECK_FALSE(FormLabels::stacked(392, 838));
+        UiScale::set(100);
+}

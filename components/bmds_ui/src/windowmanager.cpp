@@ -187,18 +187,24 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         _pieces = static_cast<ComposePiece *>(Memory::alloc(MemSpace::Internal, MaxPieces * sizeof(ComposePiece)));
         _scratch = static_cast<Rect *>(Memory::alloc(MemSpace::Internal, 3 * MaxPieces * sizeof(Rect)));
         _under = static_cast<uint8_t *>(Memory::alloc(MemSpace::Psram, UnderBytes));
-        // TextDraw's memory (5 KB): the task's stack is too short for it.
+        // TextDraw's memory (5 KB) and clipped painters' pieces (2 KB, PSRAM: read through the
+        // cache as the stack's were): the task's stack is too short for them under a glyph's
+        // rendering (devplan/tablet-shell.md step 8).
         _textScratch = Memory::allocAligned(MemSpace::Internal, TextDraw::scratchBytes(), 8);
+        _clipScratch = static_cast<Rect *>(Memory::alloc(MemSpace::Psram, ClipScratchRects * sizeof(Rect)));
         Error err = _tools.strip == nullptr || _pieces == nullptr || _scratch == nullptr || _under == nullptr ||
-                                    _textScratch == nullptr
+                                    _textScratch == nullptr || _clipScratch == nullptr
                             ? Error(Error::NoMem)
                             : display.claim("desktop");
         if (err.isOk() && !_task.isRunning()) {
                 Task::Config tc;
                 tc.name = "wm";
                 // Widgets paint here, and a glyph is rendered here the first time it is drawn:
-                // 8 KB left 1.5 KB with the toolkit in TrueType (devplan/fonts.md §6i).
-                tc.stackBytes = 10240;
+                // 8 KB left 1.5 KB with the toolkit in TrueType (devplan/fonts.md §6i); 10 KB
+                // overflowed (2026-11-30, devplan/tablet-shell.md step 8): Settings' Appearance
+                // scrolled on a portrait Tab5 took 10.8 KB, a new glyph rasterized under a round
+                // (2.2 KB), a page's widgets and a scroll area's clip. 12 KB leaves 1.5 KB again.
+                tc.stackBytes = 12288;
                 tc.priority = 5;
                 tc.core = 0;
                 err = _task.start(tc, entry, this);
@@ -208,6 +214,8 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
                 Memory::free(_tools.strip);
                 Memory::free(_textScratch);
                 _textScratch = nullptr;
+                Memory::free(_clipScratch);
+                _clipScratch = nullptr;
                 Memory::free(_pieces);
                 Memory::free(_scratch);
                 Memory::free(_under);
@@ -224,6 +232,9 @@ Error WindowManager::start(Display &display, const WindowPalette &palette) {
         _tools.stripHalf = 0;
         _tools.stripColumn = 0;
         _tools.textScratch = TextDraw::makeScratch(_textScratch);
+        _tools.clipScratch = _clipScratch;
+        _tools.clipScratchSize = ClipScratchRects;
+        _tools.clipScratchUsed = 0;
         openFontsLocked();
         rescaleLocked();             // the frames at the UI scale
         if (_snapshots == nullptr) { // kept for good: queries may read it while the window manager stops
@@ -343,6 +354,8 @@ void WindowManager::stop() {
         Memory::free(_tools.strip);
         Memory::free(_textScratch);
         _textScratch = nullptr;
+        Memory::free(_clipScratch);
+        _clipScratch = nullptr;
         Memory::free(_pieces);
         Memory::free(_scratch);
         Memory::free(_under);

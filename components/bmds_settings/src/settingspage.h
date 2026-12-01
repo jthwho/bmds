@@ -165,6 +165,14 @@ class SettingsPage final : public BoxLayout {
                 /** @brief Makes the rows of the keys there are. @return `Ok` or `NoMem`. */
                 Error build();
 
+                /** @brief Shows its title (false: the window's bar shows it instead). */
+                void setHeadingShown(bool shown) {
+                        if (_heading == nullptr || _heading->isVisible() == shown) return;
+                        _heading->setVisible(shown);
+                        relayout();
+                        return;
+                }
+
                 /**
                  * @brief Writes an `Each` heading's title for @p star into @p out: its `%s` the
                  *        interface's kind and name ("Wi-Fi (wlan0)"), else @p star. @return Its length.
@@ -198,6 +206,7 @@ class SettingsPage final : public BoxLayout {
 
                 SettingsWindow    &_window;
                 EditorSet          _editors;
+                Label              *_heading = nullptr;
                 const Themes::Set *_themes = nullptr; // Appearance's or Terminal's
                 ComboBox          *_themeBox = nullptr;
                 Widget            *_preview = nullptr; // a PalettePreview or a TerminalPreview
@@ -228,6 +237,14 @@ class AllSettingsPage final : public BoxLayout {
                 /** @brief Makes it. @return `Ok` or `NoMem`. */
                 Error build();
 
+                /** @brief Shows its title (false: the window's bar shows it instead). */
+                void setHeadingShown(bool shown) {
+                        if (_heading == nullptr || _heading->isVisible() == shown) return;
+                        _heading->setVisible(shown);
+                        relayout();
+                        return;
+                }
+
                 /** @brief A key changed (`NoId`: any). */
                 void changed(SysConf::Id id);
 
@@ -243,6 +260,7 @@ class AllSettingsPage final : public BoxLayout {
 
                 SettingsWindow   &_window;
                 EditorSet         _editors;
+                Label            *_heading = nullptr;
                 ListItemModel     _model;
                 List<SysConf::Id> _ids{MemSpace::Psram}; // each row's
                 DetailsView      *_view = nullptr;

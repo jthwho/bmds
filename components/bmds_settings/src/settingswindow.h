@@ -30,6 +30,7 @@ class AllSettingsPage;
 class DetailsView;
 class ItemView;
 class LineEdit;
+class MasterDetail;
 class SettingsPage;
 class StatusBar;
 class TextBlock;
@@ -37,7 +38,9 @@ class TextBlock;
 /**
  * @brief Settings' window (`devplan/controlpanel.md` §4): the groups down the
  *        left under a search field, the chosen group's page on the right, a
- *        status bar under both.
+ *        status bar under both; where both don't fit (a portrait tablet), the
+ *        page alone, the groups a drawer over it from its bar's ≡
+ *        (`MasterDetail`).
  *
  * Every change applies and saves at once (§6.2); the window says what was
  * refused and why, and what couldn't be saved. It follows the registry
@@ -148,6 +151,7 @@ class SettingsWindow final : public GuiWindow {
 
                 static void sidebarChanged(void *arg, ItemView &view);
                 static void sidebarActivated(void *arg, ItemView &view, size_t row);
+                static void splitChanged(void *arg, MasterDetail &view);
                 static void searchEdited(void *arg, LineEdit &edit);
                 static void searchDone(void *arg, LineEdit &edit);
                 static void configChanged(void *arg, SysConf::Id id);
@@ -194,6 +198,7 @@ class SettingsWindow final : public GuiWindow {
                 bool                           _syncing = false; // the sidebar set by the window: not followed
                 LineEdit                      *_search = nullptr;
                 DetailsView                   *_sidebar = nullptr;
+                MasterDetail                  *_split = nullptr;
                 BoxLayout                     *_host = nullptr;
                 StatusBar                     *_status = nullptr;
                 SettingsPage                  *_page = nullptr;

@@ -366,7 +366,75 @@ Either
   cell put them 18 pixels in, off the 4-pixel columns pictures need: the inset is on a column
   now); a `MessageBox` sheet's heading was empty (its title went to the window manager only).
   **Not yet:** a swipe up from the bottom edge to open it (`devplan/tablet.md` phase 6).)
-- [ ] 8. Adaptive layouts (§4.6 item 5): the master-detail view and `FormLayout`; Settings on it.
+- [x] 8. Adaptive layouts (§4.6 item 5): the master-detail view and `FormLayout`; Settings on it.
+  (2026-11-30: `MasterDetail` (the toolkit, a `Splitter`): a list in `master()` and a page in
+  `detail()`, side by side where the list's width and the page's least fit with the handle
+  (`SplitterLayout::fits()`); else the page alone under a bar (≡, drawn, and the page's title)
+  whose tap slides the list in over the page from the left as a drawer (the user, 2026-11-30: a
+  hamburger menu rather than the list first and a Back row, as first built). The drawer is the
+  list's own layer, made after the page: drawn over it, its children offset and clipped as it
+  slides (`SlideMs`, 160 ms, each step by the time since the last), the rest of the layer
+  unpainted (the page shows) and a tap there closing it; a dark edge beside it, no dimming (a
+  blend of the page at each redraw). Esc (outside a text field) or `closeMaster()` closes it too;
+  turned side by side, it goes. `Widget::widgetAt()` takes the last child made where children
+  overlap (drawn over the others; it took the first). `Splitter::setAlone()` (protected) gives one
+  side all the room. `FormLayout` puts each label over its field (`FormRow::setStacked()`) where
+  the widest label would take more than half the width or leave the fields less than 160 logical
+  pixels (`FormLabels::stacked()`, pure); the label column was cut at two fifths before.
+  Settings on it: in a portrait Tab5 (392 + 560 at 175 % don't fit 720) the page alone, "≡
+  General" over it (the page's own heading hidden), the groups and the search in the drawer; a
+  group chosen closes it onto its page, a search's match onto its page with the setting lit;
+  Ctrl+F opens it. Checked on the Tab5: the drawer opened over General, Display chosen in it,
+  closed by a tap beside it and by Esc; landscape side by side with the pages' headings, turned
+  with the drawer open; Display's form stacked in portrait and beside its labels in landscape
+  (stacked there at first with the two-fifths rule: changed to half). **The slide moves the
+  drawer's pixels** (the user, 2026-11-30): `GuiWindow::scheduleMove()` (any widget's area,
+  across or down; `scheduleScroll()` is one now) and `Painter::move()` (`scroll()` across too:
+  moving left one copy, right in bands no wider than the step from the right, as a job's reads
+  run ahead of its writes); steps in whole columns, and only the edges and what a step uncovers
+  drawn. Checked on the Tab5: the page the same to the pixel before and after a slide in and out,
+  and beside the open drawer; the drawer the same as the list drawn side by side (only the
+  focus's colour differs). Measured: 8 presents a slide (4 to 8 painting it each step), ~22 ms
+  a round either way: moving the 392 × 1231 drawer reads and writes ~1.4 MB, which costs about
+  what painting Settings' list (white, a few icons and lines) does; the move wins as the
+  drawer's content costs more. **Not yet:** the folder windows (the files are the page there, the tree optional: a drawer of the tree by
+  View > Folders).
+  **Finger rows** (the user, 2026-11-30: the groups were small for a finger, 25-50 % larger):
+  `DetailsView::setTouchRows()`, rows at least `TouchRow` (28 logical pixels) in touch mode, the
+  name's box and focus ring centred in them; Settings' groups use it (35 px to 49 at 175 %, 40 %
+  more), the folder windows' dense lists don't. Checked on the Tab5: the drawer's and the side by
+  side list's rows 49 px, a tap on Display opening Display.
+  **The wm task's stack overflowed** (the user, 2026-11-30: a crash scrolling Appearance): its
+  10 KB held a round (2.2 KB), a page's widgets and clipped painters, and at the bottom a glyph
+  rendered the first time it is drawn (`stb_truetype` and its allocations). The pixel-moving
+  round cost 2 KB more than a plain one (`paintScrolled()`'s 1168-byte frame and a clipped
+  painter's 880 under every glyph). Now: the moves made in `moveScrolled()`, which returns before
+  drawing, what to draw kept in the window; clipped painters' rectangles in the tools' clip
+  scratch (`Painter::takeClipScratch()`, 256 in PSRAM; 352 bytes a level, not ~900); and the
+  stack 12 KB. Measured with a 16 KB stack and its stale frames read back: 10.8 KB at worst
+  (Appearance through the drawer, scrolled), 1452 bytes left of 12 KB, no crash in three rounds
+  and in landscape. **Later:** glyphs rendered on a worker's stack of their own would take the
+  deepest, least bounded part off the wm task. **Found on the way:** `Thread::start()` stored
+  its handle after creating the task; the updater's Wi-Fi thread, whose first act is `detach()`,
+  asserted at boot three times running and the Tab5 went to recovery (got back by an update
+  sent over the serial console: `rz`, `update apply`). The handle (the TCB) is set first now.
+  **The shade pulled from anywhere on the bar** (the user, 2026-11-30: hard to bring up): only the
+  title took a drag, under half of a portrait bar. Now the bar's window takes every finger's drag
+  in tablet layout (`canTouchScroll()`, nothing on the bar scrolls) and a drag down
+  `ShadeHandle::PullDistance` opens the shade (only opens: a drag down with it open leaves it);
+  taps stay the buttons', the tray's and the clock's. Checked on the Tab5: drags from Home, the
+  overview's button, the title, two tray icons and the clock each opened it; a tap on Home
+  didn't, one on the title did.
+  **The shade follows the finger** (the user, 2026-11-30): once a drag on the bar has gone down
+  `PullDistance`, the shade shows and its contents' bottom stays under the finger
+  (`ShadeWindow::follow()`, the bar's window telling the panel where the finger is); let go past
+  a third of their height, it slides on open, else back up and closes (`release()`, `SlideMs`
+  200 ms by real time); a tap on the title slides it down. Its column is offset and clipped as it
+  slides (as `MasterDetail`'s drawer), each step's pixels moved (`scheduleMove()`, down or up), the
+  work area under it darkened at once (a fill, not a blend). Checked on the Tab5: halfway and
+  further down under a slow pull; let go at 400 px it opened, at 200 it closed; open after a pull
+  the same to the pixel as after a tap (only the tray's CPU graph differs). `win touch` alone
+  makes no finger drag: `win swipe` does (run in the background to screenshot mid-pull).)
 - [ ] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.
 - [ ] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
   Keyboard and a USB mouse; bmds0 unchanged.

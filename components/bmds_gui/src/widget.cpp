@@ -298,15 +298,19 @@ namespace {
 } // namespace
 
 Widget *Widget::widgetAt(int x, int y) {
+        // The last child there: drawn after the others, it is over them (a drawer over a page).
+        Widget *hit = nullptr;
+        Point   at;
         for (Widget *c = _first; c != nullptr; c = c->_next) {
                 if (!c->_visible) continue;
                 const Point p = c->mapFromParent(Point{x, y});
                 if (!hits(c->rect(), p.x, p.y)) continue;
                 Rect clip;
                 if (childClip(*c, clip) && !hits(clip, x, y)) continue;
-                return c->widgetAt(p.x, p.y);
+                hit = c;
+                at = p;
         }
-        return this;
+        return hit != nullptr ? hit->widgetAt(at.x, at.y) : this;
 }
 
 void Widget::fillOutsideChildren(Painter &painter, const Rect &area, uint32_t rgb) const {

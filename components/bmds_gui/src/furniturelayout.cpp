@@ -47,6 +47,15 @@ size_t MenuBarLayout::neighbour(size_t from, int step, size_t count) {
         return size_t(to);
 }
 
+bool SplitterLayout::fits(uint16_t length, uint16_t first, uint16_t second) {
+        return uint32_t(length) >= uint32_t(first) + Handle + second;
+}
+
+bool FormLabels::stacked(uint16_t widest, uint16_t width) {
+        const uint32_t column = (uint32_t(widest) + 3u) & ~3u; // the label column, on a 4-pixel column
+        return widest > 0 && (uint32_t(widest) * 2 > width || column + Gap + FieldLeast > width);
+}
+
 uint16_t SplitterLayout::firstSize(int wanted, uint16_t length, uint16_t firstLeast, uint16_t secondLeast,
                                    uint16_t unit) {
         const int u = unit > 0 ? unit : 1;

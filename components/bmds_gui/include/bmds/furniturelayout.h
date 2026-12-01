@@ -58,6 +58,32 @@ struct SplitterLayout {
                  */
                 static uint16_t firstSize(int wanted, uint16_t length, uint16_t firstLeast, uint16_t secondLeast,
                                           uint16_t unit);
+
+                /**
+                 * @brief Returns true if @p first and @p second fit side by side in
+                 *        @p length with the handle between (a `MasterDetail` split).
+                 */
+                static bool fits(uint16_t length, uint16_t first, uint16_t second);
+};
+
+/**
+ * @brief Where a form's labels go, pure (`FormLayout`; `devplan/tablet-shell.md`
+ *        §4.6 item 5): beside their fields, or over them where that doesn't fit.
+ *
+ * @par Thread Safety
+ * Reentrant.
+ */
+struct FormLabels {
+                static constexpr UiScale::PxColumn Gap{8};          ///< The label column to the fields.
+                static constexpr UiScale::PxColumn FieldLeast{160}; ///< The fields' least beside the labels.
+
+                /**
+                 * @brief Returns true if labels @p widest wide go over their fields in a
+                 *        form @p width wide: they would take more than half of it, or leave
+                 *        the fields (from the next 4-pixel column after the gap) less than
+                 *        `FieldLeast`.
+                 */
+                static bool stacked(uint16_t widest, uint16_t width);
 };
 
 /**

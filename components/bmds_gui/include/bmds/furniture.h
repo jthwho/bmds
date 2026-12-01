@@ -123,6 +123,9 @@ class Splitter : public Widget {
         protected:
                 void resized() override;
 
+                /** @brief Gives @p only (one of its sides) all the room, no handle (null: both, as set). */
+                void setAlone(Widget *only);
+
         private:
                 Rect     handle() const;
                 uint16_t length() const;
@@ -136,7 +139,106 @@ class Splitter : public Widget {
                 uint16_t    _wanted = 0; // the size asked for (kept as the room changes)
                 uint16_t    _leastFirst = 0;
                 uint16_t    _leastSecond = 0;
+                Widget     *_only = nullptr; // setAlone()'s
                 int         _grab = -1; // the press on the handle, from the first side's start
+};
+
+/**
+ * @brief A list and its page (`devplan/tablet-shell.md` §4.6 item 5): side by
+ *        side where both fit, a splitter's handle between; else the page alone
+ *        under a bar (≡ and its title), the list a drawer sliding in over the
+ *        page from the left at the bar's tap.
+ *
+ * Make the list in `master()` and the page in `detail()`, each a column; the
+ * bar is `detail()`'s first child. Side by side when its width is at least
+ * the list's width and the page's least with the handle between
+ * (`setSizes()`). The drawer closes at a tap beside it, Esc (outside a text
+ * field), or `closeMaster()` (a choice made in it). `Changed` hears each
+ * change of either (to give the list the focus as it opens, or close it at a
+ * choice where it is a drawer).
+ *
+ * @par Thread Safety
+ * As `Widget`.
+ */
+class MasterDetail : public Splitter {
+        public:
+                /** @brief Told it went side by side or not, or its drawer opened or closed. */
+                using Changed = void (*)(void *arg, MasterDetail &view);
+
+                static constexpr uint32_t SlideMs = 160; ///< The drawer's slide, in or out.
+
+                explicit MasterDetail(Widget *parent);
+                ~MasterDetail() override;
+
+                /** @brief Returns the column to make the list in, or null (no memory). */
+                BoxLayout *master() const { return _master; }
+
+                /** @brief Returns the column to make the page in (after the bar), or null (no memory). */
+                BoxLayout *detail() const { return _detail; }
+
+                /**
+                 * @brief Sets the list's width (side by side, as `setPosition()`, and the
+                 *        drawer's) and the least each side keeps (as `setLeast()`): side by
+                 *        side from @p masterWidth and @p detailLeast with the handle.
+                 */
+                void setSizes(uint16_t masterWidth, uint16_t masterLeast, uint16_t detailLeast);
+
+                /** @brief Returns true if the list and the page are side by side. */
+                bool isSplit() const { return _split; }
+
+                /** @brief Returns true if the list shows: side by side, or its drawer open (or opening). */
+                bool isMasterShown() const { return _split || _open; }
+
+                /** @brief Slides the drawer in over the page, where the page is alone. */
+                void openMaster();
+
+                /** @brief Slides the drawer out (the bar's button focused if the focus was in it). */
+                void closeMaster();
+
+                /** @brief Sets the bar's title (the page's, where the page is alone). */
+                void setTitle(StringView text);
+
+                /** @brief Has @p fn told of changes (`Changed`). */
+                void setChanged(Changed fn, void *arg) {
+                        _changed = fn;
+                        _changedArg = arg;
+                        return;
+                }
+
+                bool keyBeforeChild(const KeyEvent &event) override;
+
+        protected:
+                void resized() override;
+                void styleChanged() override;
+
+        private:
+                class Layer;
+                class MenuButton;
+
+                static void menuClicked(void *arg, Button &button);
+                static void slideTick(void *arg);
+                void        arrange(); // side by side or not, the sides placed, told if changed
+                void        slideTo(bool open);
+                void        setShown(uint16_t shown); // the drawer's width showing
+                uint16_t    drawerWidth() const;
+                bool        holds(const Widget *widget, const Widget *in) const;
+                void        tell();
+
+                Layer      *_layer = nullptr; // the list's: the first side, or the drawer over the page
+                BoxLayout  *_master = nullptr;
+                BoxLayout  *_detail = nullptr;
+                BoxLayout  *_bar = nullptr;
+                MenuButton *_menu = nullptr;
+                Changed     _changed = nullptr;
+                void       *_changedArg = nullptr;
+                uint64_t    _slideUs = 0; // the slide's last step
+                int         _timer = -1;  // while it slides
+                uint16_t    _masterWidth = 0;
+                uint16_t    _detailLeast = 0;
+                uint16_t    _shown = 0; // the drawer's width showing (0: closed)
+                bool        _split = false;
+                bool        _open = false; // the drawer open or opening
+                bool        _arranged = false;
 };
 
 /**

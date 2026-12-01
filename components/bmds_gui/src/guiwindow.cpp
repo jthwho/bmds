@@ -473,7 +473,7 @@ void GuiWindow::forget(Widget *widget) {
         // Scrolls of a scroll area inside it: dropped (what it covered is redrawn with it).
         for (size_t i = 0; i < _scrollCount;) {
                 bool inside = false;
-                for (Widget *p = _scrolls[i].area; p != nullptr && !inside; p = p->parent()) inside = p == widget;
+                for (Widget *p = _scrolls[i].widget; p != nullptr && !inside; p = p->parent()) inside = p == widget;
                 if (inside) {
                         _scrolls[i] = _scrolls[--_scrollCount];
                 } else {
@@ -553,9 +553,18 @@ void GuiWindow::redraw(void *arg, Painter &painter) {
 }
 
 bool GuiWindow::scheduleScroll(ScrollArea &area, int32_t dy) {
+        return scheduleMove(area, area.viewport(), 0, dy);
+}
+
+bool GuiWindow::scheduleMove(Widget &widget, const Rect &area, int32_t dx, int32_t dy) {
+        if ((dx != 0) == (dy != 0)) return dx == 0; // nothing to move, or both ways (not done)
         for (size_t i = 0; i < _scrollCount; ++i) {
-                if (_scrolls[i].area != &area) continue;
-                _scrolls[i].dy += dy;
+                PendingMove &m = _scrolls[i];
+                if (m.widget != &widget) continue;
+                if ((dx != 0 && m.dy != 0) || (dy != 0 && m.dx != 0)) return false;
+                m.dx += dx;
+                m.dy += dy;
+                m.area = m.area.united(area);
                 return true;
         }
         if (_scrollCount == MaxScrolls) return false;
@@ -563,39 +572,53 @@ bool GuiWindow::scheduleScroll(ScrollArea &area, int32_t dy) {
         // the application's lock held, so no redraw of it comes between (the request takes no lock).
         const uint8_t id = this->id();
         if (id == 0 || _app.windowManager().update(id).isError()) return false;
-        _scrolls[_scrollCount++] = PendingScroll{&area, dy};
+        _scrolls[_scrollCount++] = PendingMove{&widget, area, dx, dy};
         return true;
 }
 
 // An update round (the clip all of the window that shows): each scroll's pixels moved, then the
 // tree drawn only where they uncovered and where it was asked (the damage), not over the moved
 // pixels (devplan/tablet-shell.md §4.6 item 3). A scroll that doesn't show, or moves further than
-// its viewport, uncovers all of it.
+// its viewport, uncovers all of it. The moving's frame (and what to draw, kept in the window) is
+// gone before the drawing starts: a glyph rendered the first time it is drawn (a page scrolled to
+// new text, Settings' Appearance) is the wm task's deepest call, and with both on its stack it
+// overflowed (2026-11-30).
 void GuiWindow::paintScrolled(Painter &painter) {
-        Region todo;
+        moveScrolled(painter);
+        for (size_t i = 0; i < _scrollTodo.rects().size(); ++i) {
+                const Rect r = _scrollTodo.rects()[i];
+                GuiStyle::drawClipped(painter, r, [this](Painter &clipped) { paintTree(*this, clipped); });
+        }
+        _scrollTodo.clear();
+        return;
+}
+
+__attribute__((noinline)) void GuiWindow::moveScrolled(Painter &painter) {
+        Region &todo = _scrollTodo;
+        todo.clear();
         for (size_t i = 0; i < _scrollCount; ++i) {
-                ScrollArea &area = *_scrolls[i].area;
-                const Rect  shown = area.visibleRect(area.viewport()); // in the window: the root's coordinates
+                const PendingMove &m = _scrolls[i];
+                const Rect         shown = m.widget->visibleRect(m.area); // in the window: the root's coordinates
                 if (shown.isEmpty()) continue;
-                const int32_t dy = _scrolls[i].dy;
-                if (dy <= -int32_t(shown.height) || dy >= int32_t(shown.height)) {
+                const int32_t dx = m.dx, dy = m.dy;
+                if (dy <= -int32_t(shown.height) || dy >= int32_t(shown.height) || dx <= -int32_t(shown.width) ||
+                    dx >= int32_t(shown.width)) {
                         todo.add(shown);
                 } else {
-                        todo.add(painter.scroll(shown, int(dy)));
+                        todo.add(painter.move(shown, int(dx), int(dy)));
                 }
                 // Drawn since it was asked: wrong where the move took it, and where it was.
                 for (const Rect &f : _scrollFresh.rects()) {
                         todo.add(f);
-                        const Rect moved =
-                                SignedRect(f.x, f.y + dy, f.width, f.height).intersected(SignedRect(shown)).clipped();
+                        const Rect moved = SignedRect(f.x + dx, f.y + dy, f.width, f.height)
+                                                   .intersected(SignedRect(shown))
+                                                   .clipped();
                         if (!moved.isEmpty()) todo.add(moved);
                 }
         }
         _scrollCount = 0;
         _scrollFresh.clear();
         for (size_t i = 0; i < painter.damageCount(); ++i) todo.add(painter.damageAt(i));
-        for (const Rect &r : todo.rects())
-                GuiStyle::drawClipped(painter, r, [this](Painter &clipped) { paintTree(*this, clipped); });
         return;
 }
 

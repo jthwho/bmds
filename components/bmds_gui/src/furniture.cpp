@@ -5,13 +5,17 @@
  * SPDX-License-Identifier: MIT
  * See LICENSE file in the project root folder for license information.
  *
- * Tool bars, status bars, splitters and progress bars (devplan/filebrowser.md §4e).
+ * Tool bars, status bars, splitters and progress bars (devplan/filebrowser.md §4e); the master-detail
+ * view (devplan/tablet-shell.md §4.6).
  */
 
+#include <cstring>
 #include <bmds/bevel.h>
 #include <bmds/furniture.h>
 #include <bmds/furniturelayout.h>
+#include <bmds/guiapplication.h>
 #include <bmds/guiwindow.h>
+#include <bmds/system.h>
 #include <bmds/uiscale.h>
 
 BMDS_NAMESPACE_BEGIN
@@ -153,6 +157,12 @@ void Splitter::setPosition(uint16_t firstSize) {
         return;
 }
 
+void Splitter::setAlone(Widget *only) {
+        _only = only;
+        place();
+        return;
+}
+
 uint16_t Splitter::length() const {
         return _orientation == Orientation::Horizontal ? rect().width : rect().height;
 }
@@ -173,6 +183,7 @@ void Splitter::resized() {
 // The sides where the position puts them: the one asked for, as the room allows.
 // The side shown alone when the other is hidden (all the room, no handle), or null.
 Widget *Splitter::alone() const {
+        if (_only != nullptr) return _only;
         if (_first != nullptr && !_first->isVisible()) return _second;
         if (_second != nullptr && !_second->isVisible()) return _first;
         return nullptr;
@@ -253,6 +264,309 @@ WindowManager::Pointer Splitter::pointerAt(int x, int y) const {
                 return _orientation == Orientation::Horizontal ? WindowManager::Pointer::Horizontal
                                                                : WindowManager::Pointer::Vertical;
         return Widget::pointerAt(x, y);
+}
+
+// ---- MasterDetail
+
+// The list's layer: side by side, the first side, the list filling it; else over the page, the
+// drawer at its left slid in by its width showing (its children offset and clipped to it), the
+// rest unpainted (the page shows) and taken by a tap that closes it.
+class MasterDetail::Layer final : public Widget {
+        public:
+                Layer(Widget *parent, MasterDetail &owner) : Widget(parent), _owner(owner) {}
+
+                Point childOffset(const Widget &child) const override {
+                        (void)child;
+                        if (_owner._split) return Point{};
+                        return Point{int(_owner._shown) - int(_owner.drawerWidth()), 0};
+                }
+
+                bool childClip(const Widget &child, Rect &clip) const override {
+                        (void)child;
+                        if (_owner._split) return false;
+                        clip = Rect{0, 0, _owner._shown, rect().height};
+                        return true;
+                }
+
+                void paint(Painter &painter) override {
+                        if (_owner._split || _owner._shown == 0) return;
+                        // The drawer's edge: a dark line and a shadow beside it, over the page.
+                        const WindowPalette &p = painter.palette();
+                        const uint16_t       u = GuiStyle::unit();
+                        const uint16_t       h = rect().height;
+                        (void)painter.fill(Rect{_owner._shown, 0, u, h}, p.color(Role::FaceDark));
+                        (void)painter.fill(Rect{uint16_t(_owner._shown + u), 0, u, h}, p.color(Role::FaceShadow));
+                        return;
+                }
+
+                void mousePressed(const WindowManager::MouseEvent &event) override {
+                        (void)event;
+                        if (!_owner._split) _owner.closeMaster(); // beside the drawer
+                        return;
+                }
+
+        protected:
+                void resized() override {
+                        if (_owner._master == nullptr) return;
+                        _owner._master->setGeometry(_owner._split ? rect()
+                                                                  : Rect{0, 0, _owner.drawerWidth(), rect().height});
+                        return;
+                }
+
+        private:
+                MasterDetail &_owner;
+};
+
+// The bar's button: ≡ drawn where its (blank) icon leaves room, the page's title after it.
+class MasterDetail::MenuButton final : public Button {
+        public:
+                explicit MenuButton(Widget *parent) : Button(parent) { blank(); }
+
+                ~MenuButton() override { Memory::free(_pixels); }
+
+                void styleChanged() override {
+                        blank();
+                        Button::styleChanged();
+                        return;
+                }
+
+                void paint(Painter &painter) override {
+                        Button::paint(painter);
+                        if (_pixels == nullptr) return;
+                        // Three bars across the icon's room, as Button places an icon.
+                        const uint16_t side = _icon.width;
+                        const uint16_t ix = static_cast<uint16_t>((GuiStyle::ButtonPad / 2 + 3u) & ~3u);
+                        const uint16_t iy =
+                                static_cast<uint16_t>(GuiStyle::textTop(rect(), font()) + (textHeight() - side) / 2);
+                        const uint16_t t = side / 8 > 2 * GuiStyle::unit() ? side / 8 : 2 * GuiStyle::unit();
+                        const uint32_t fg = painter.palette().color(isEnabled() ? Role::FaceText : Role::DisabledText);
+                        const Rect     bars[3] = {
+                                Rect{uint16_t(ix + side / 8), uint16_t(iy + side / 4 - t / 2), uint16_t(side * 3 / 4),
+                                     t},
+                                Rect{uint16_t(ix + side / 8), uint16_t(iy + side / 2 - t / 2), uint16_t(side * 3 / 4),
+                                     t},
+                                Rect{uint16_t(ix + side / 8), uint16_t(iy + side * 3 / 4 - t / 2),
+                                     uint16_t(side * 3 / 4), t},
+                        };
+                        (void)painter.fill(Span<const Rect>(bars), fg);
+                        return;
+                }
+
+        private:
+                // A clear icon of the icon size: the room Button keeps for it.
+                void blank() {
+                        const uint16_t side = GuiStyle::IconSize;
+                        if (_pixels != nullptr && _icon.width == side) return;
+                        Memory::free(_pixels);
+                        _pixels = static_cast<uint32_t *>(
+                                Memory::alloc(MemSpace::Psram, size_t(side) * side * sizeof(uint32_t)));
+                        if (_pixels == nullptr) {
+                                setIcon(nullptr);
+                                return;
+                        }
+                        std::memset(_pixels, 0, size_t(side) * side * sizeof(uint32_t));
+                        _icon = Icon{side, side, _pixels};
+                        setIcon(&_icon);
+                        return;
+                }
+
+                Icon      _icon{};
+                uint32_t *_pixels = nullptr;
+};
+
+MasterDetail::MasterDetail(Widget *parent) : Splitter(parent, Orientation::Horizontal) {
+        // The page first, the list's layer after: drawn over it, and hit first.
+        _detail = Widget::create<BoxLayout>(this, BoxLayout::Direction::Vertical);
+        _layer = Widget::create<Layer>(this, *this);
+        if (_layer != nullptr) _master = Widget::create<BoxLayout>(_layer, BoxLayout::Direction::Vertical);
+        if (_detail != nullptr) _bar = Widget::create<BoxLayout>(_detail, BoxLayout::Direction::Horizontal);
+        if (_bar != nullptr) _menu = Widget::create<MenuButton>(_bar);
+        if (_menu != nullptr) {
+                _bar->setMargins(4, 4, 4, 0);
+                _menu->setLook(Button::Look::Flat);
+                _menu->setStretch(1);
+                _menu->setClicked(menuClicked, this);
+        }
+        arrange();
+}
+
+MasterDetail::~MasterDetail() {
+        GuiWindow *w = window();
+        if (_timer >= 0 && w != nullptr) w->application().stopTimer(_timer);
+}
+
+void MasterDetail::setSizes(uint16_t masterWidth, uint16_t masterLeast, uint16_t detailLeast) {
+        _masterWidth = masterWidth;
+        _detailLeast = detailLeast;
+        Splitter::setLeast(masterLeast, detailLeast);
+        Splitter::setPosition(masterWidth);
+        arrange();
+        return;
+}
+
+uint16_t MasterDetail::drawerWidth() const {
+        // The list's width, leaving a strip of the page beside it to tap.
+        const uint16_t width = rect().width;
+        const uint16_t beside = UiScale::pxColumn(48);
+        const uint16_t most = width > beside ? uint16_t(width - beside) : width;
+        return static_cast<uint16_t>((_masterWidth < most ? _masterWidth : most) & ~3u);
+}
+
+void MasterDetail::openMaster() {
+        if (_split || _open) return;
+        slideTo(true);
+        return;
+}
+
+void MasterDetail::closeMaster() {
+        if (_split || !_open) return;
+        const GuiWindow *w = window();
+        if (w != nullptr && holds(w->focusWidget(), _layer) && _menu != nullptr) _menu->setFocus();
+        slideTo(false);
+        return;
+}
+
+void MasterDetail::setTitle(StringView text) {
+        if (_menu == nullptr) return;
+        // Its '&'s doubled: a title's, not a mnemonic's.
+        char   escaped[Button::MaxText + 1];
+        size_t n = 0;
+        for (size_t i = 0; i < text.size() && n + 2 < sizeof(escaped); ++i) {
+                escaped[n++] = text[i];
+                if (text[i] == '&') escaped[n++] = '&';
+        }
+        _menu->setText(StringView(escaped, n));
+        return;
+}
+
+void MasterDetail::menuClicked(void *arg, Button &button) {
+        (void)button;
+        auto *self = static_cast<MasterDetail *>(arg);
+        if (self->_open)
+                self->closeMaster();
+        else
+                self->openMaster();
+        return;
+}
+
+bool MasterDetail::holds(const Widget *widget, const Widget *in) const {
+        for (; widget != nullptr; widget = widget->parent())
+                if (widget == in) return true;
+        return false;
+}
+
+bool MasterDetail::keyBeforeChild(const KeyEvent &event) {
+        if (_split || !_open || event.usage != HidKey::Escape || event.modifiers != 0) return false;
+        const GuiWindow *w = window();
+        const Widget    *focus = w != nullptr ? w->focusWidget() : nullptr;
+        if (focus != nullptr && focus->acceptsText()) return false;
+        closeMaster();
+        return true;
+}
+
+void MasterDetail::resized() {
+        arrange();
+        return;
+}
+
+void MasterDetail::styleChanged() {
+        arrange();
+        return;
+}
+
+void MasterDetail::tell() {
+        if (_changed != nullptr) _changed(_changedArg, *this);
+        return;
+}
+
+void MasterDetail::arrange() {
+        const bool split = SplitterLayout::fits(rect().width, _masterWidth, _detailLeast);
+        const bool changed = !_arranged || split != _split;
+        _arranged = true;
+        _split = split;
+        if (_split || changed) {
+                // Side by side (or newly not): no drawer, nor its slide.
+                GuiWindow *w = window();
+                if (_timer >= 0 && w != nullptr) w->application().stopTimer(_timer);
+                _timer = -1;
+                _open = false;
+                _shown = 0;
+        }
+        if (_bar != nullptr && _bar->isVisible() == _split) {
+                _bar->setVisible(!_split);
+                if (_detail != nullptr) _detail->relayout();
+        }
+        if (_layer != nullptr) _layer->setVisible(_split || _shown > 0);
+        setWidgets(_layer, _detail);
+        setAlone(_split ? nullptr : _detail); // placed: side by side, or the page all of it
+        if (!_split && _layer != nullptr) _layer->setGeometry(rect());
+        update();
+        if (changed) tell();
+        return;
+}
+
+void MasterDetail::slideTo(bool open) {
+        _open = open;
+        GuiWindow *w = window();
+        if (w == nullptr) {
+                setShown(open ? drawerWidth() : 0);
+        } else if (_timer < 0) {
+                auto [timer, err] = w->application().startTimer(16, true, slideTick, this);
+                _timer = err.isOk() ? timer : -1;
+                _slideUs = System::uptimeUs();
+                if (_timer < 0) setShown(open ? drawerWidth() : 0); // no timer: at once
+        }
+        tell();
+        return;
+}
+
+// A step of the slide: as far as the time since the last one goes (a slow frame doesn't slow it).
+void MasterDetail::slideTick(void *arg) {
+        auto          *self = static_cast<MasterDetail *>(arg);
+        const uint64_t now = System::uptimeUs();
+        const uint16_t full = self->drawerWidth();
+        const uint64_t step = uint64_t(full) * (now - self->_slideUs) / (uint64_t(SlideMs) * 1000u);
+        self->_slideUs = now;
+        // Whole columns: the pixels moved by the 2D-DMA keep to them (as text does).
+        const uint32_t by = step >= 4 ? uint32_t(step > full ? full : step) & ~3u : 4u;
+        uint16_t       to = self->_shown;
+        if (self->_open)
+                to = static_cast<uint16_t>(uint32_t(to) + by < full ? to + by : full);
+        else
+                to = static_cast<uint16_t>(to > by ? to - by : 0);
+        self->setShown(to);
+        if (to == (self->_open ? full : 0)) {
+                GuiWindow *w = self->window();
+                if (w != nullptr) w->application().stopTimer(self->_timer);
+                self->_timer = -1;
+        }
+        return;
+}
+
+void MasterDetail::setShown(uint16_t shown) {
+        if (shown == _shown || _layer == nullptr) return;
+        const uint16_t was = _shown;
+        _shown = shown;
+        const bool visible = _shown > 0;
+        if (_layer->isVisible() != visible) {
+                _layer->setVisible(visible);
+                if (visible) _layer->setGeometry(rect());
+        }
+        // The drawer's pixels moved by the step (the 2D-DMA at the next round: only the strip it
+        // uncovers drawn, the list's or the page's), and its edge drawn where it was and is now.
+        // Coming or going (nothing to move), or no move to be had: drawn as far as it reaches.
+        const uint16_t edge = static_cast<uint16_t>(2 * GuiStyle::unit());
+        const uint16_t h = rect().height;
+        const uint16_t reach = was > shown ? was : shown;
+        GuiWindow     *w = window();
+        if (was > 0 && shown > 0 && w != nullptr &&
+            w->scheduleMove(*this, Rect{0, 0, reach, h}, int32_t(shown) - int32_t(was), 0)) {
+                update(Rect{was, 0, edge, h});
+                update(Rect{shown, 0, edge, h});
+                return;
+        }
+        update(Rect{0, 0, uint16_t(reach + edge), h});
+        return;
 }
 
 // ---- ProgressBar

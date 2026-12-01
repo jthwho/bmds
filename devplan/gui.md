@@ -882,8 +882,10 @@ and editors the toolkit lacked. All are ordinary public widgets, tried in `widge
   - `addSection()` adds a `FormSection`: a title and an etched line.
   - `addRow(label, help)` adds a `FormRow`: a label, a field to make the editors in, and help
     under the field (`TextBlock`, new: text wrapped at its width, up to 511 bytes).
-  - The label column is the widest label, at most two fifths of the width. A row without a label
-    starts its field in the same column.
+  - The label column is the widest label. A row without a label starts its field in the same
+    column. Where the labels would take more than half the width or leave the fields less than
+    160 logical pixels, each label goes over its field (`FormLabels`, `devplan/tablet-shell.md`
+    §4.6 item 5; until 2026-11-30 the column was cut at two fifths of the width).
 - **`NumberField`:** a field with up and down arrows.
   - **Typed text** is taken at Enter or when the field loses the focus: kept at the range's end,
     or put back if it isn't a number; Esc puts it back.
