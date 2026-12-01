@@ -151,6 +151,7 @@ touch), some of which it uses. Planned 2026-11-29 with the user (§3).
    draws, to the touch size, where its neighbours leave room (the nearest target wins). Then
    touch mode's drawn sizes can come back down towards the desktop's, measured on the Tab5:
    the largest win of space across every application.
+   Built (2026-11-30, step 9): targets 40 logical px, buttons and fields drawn 30.
 2. **Overlay scroll indicators in touch mode:** thin bars over the content while it scrolls, and a
    short while after, instead of 44 px scroll bars; dragging one still moves the view. The finger
    drags the content itself. Built (2026-11-29): in touch mode a `ScrollArea` shows no bars (its
@@ -435,7 +436,23 @@ Either
   further down under a slow pull; let go at 400 px it opened, at 200 it closed; open after a pull
   the same to the pixel as after a tap (only the tray's CPU graph differs). `win touch` alone
   makes no finger drag: `win swipe` does (run in the background to screenshot mid-pull).)
-- [ ] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.
+- [x] 9. Hit areas apart from drawn sizes (§4.6 item 1), then touch mode's sizes revisited.
+  (2026-11-30: a widget that takes presses says so (`Widget::isTouchTarget()`: buttons, check
+  boxes, fields, combo boxes, sliders, lists, text views, swatches, a label with a click; the
+  panel's and keyboard's own), and `ownsTouchAt()` answers for parts beside children (a tab
+  row, a splitter's handle, the open drawer's strip, below the shade). In touch mode a finger's
+  press that lands on nothing owning it goes to the nearest target within reach
+  (`GuiWindow::aimTouch()`): one drawn smaller than `GuiStyle::TouchTarget` (40 logical px)
+  reaches half the shortfall past each edge (`TouchReach`, pure, host-tested), measured from what
+  of it shows, and only where nothing covers it (a page under the drawer isn't reached). The
+  target holds the press: the finger's places within its reach are clamped onto it, so a finger
+  rolling off the edge still clicks. A drag still scrolls whatever is under it. Sizes revisited:
+  buttons, fields, combo boxes and swatches are drawn 30 logical px high in touch mode (40
+  before; Material's 36 in 48), 52 px at 175 %, their reach 9 px above and below. Menu items,
+  list rows and title bars stay as they were: their neighbours touch, so there is no room to
+  reach into. On the Tab5: a tap 6 px below Settings' Choose… opened its dialog, 12 px below
+  did nothing; the General page is ~110 px shorter; a tap beside the open drawer still closes
+  it.)
 - [ ] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
   Keyboard and a USB mouse; bmds0 unchanged.
 

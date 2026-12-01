@@ -29,6 +29,7 @@ namespace {
 } // namespace
 
 ItemView::ItemView(Widget *parent) : ScrollArea(parent) {
+        setTouchTarget(true);
         setFocusable(true);
 }
 

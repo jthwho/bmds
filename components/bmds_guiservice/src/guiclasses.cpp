@@ -3141,6 +3141,7 @@ namespace {
         class CanvasWidget final : public Widget {
                 public:
                         CanvasWidget(Widget *parent, GuiObject &object) : Widget(parent), _object(object) {
+                                setTouchTarget(true);
                                 setFocusable(true);
                                 setStretch(1);
                         }

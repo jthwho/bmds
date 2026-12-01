@@ -31,6 +31,7 @@ class MenuTitle final : public Widget {
         public:
                 MenuTitle(Widget *parent, MenuBar &bar, size_t index, StringView text)
                     : Widget(parent), _bar(bar), _index(index) {
+                        setTouchTarget(true);
                         setText(text);
                 }
 

@@ -171,6 +171,7 @@ void PatternSettings::openFolder(SettingsWindow &window) {
 
 PatternChooser::PatternChooser(Widget *parent, ScrollView *form, SettingsWindow &window)
     : Widget(parent), _form(form), _window(window) {
+        setTouchTarget(true);
         setFocusable(true);
         reload();
 }

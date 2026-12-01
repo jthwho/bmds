@@ -157,7 +157,9 @@ namespace {
 // ---- NotificationBalloon
 
 NotificationBalloon::NotificationBalloon(GuiApplication &app, NotificationServer &server)
-    : GuiWindow(app, balloonConfig()), _server(server) {}
+    : GuiWindow(app, balloonConfig()), _server(server) {
+        setTouchTarget(true);
+}
 
 uint16_t NotificationBalloon::setNotification(const Notification &n) {
         _n = n;
@@ -296,6 +298,7 @@ void NotificationBalloon::actionClicked(void *arg, Button &button) {
 
 NotificationCentre::NotificationCentre(GuiApplication &app, NotificationServer &server)
     : GuiWindow(app, centreConfig()), _server(server) {
+        setTouchTarget(true);
         _clear = Widget::create<Button>(this, StringView("C&lear All"));
         if (_clear != nullptr) {
                 _clear->setCentered(true);

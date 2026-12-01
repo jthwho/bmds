@@ -61,6 +61,7 @@ namespace {
 // ---- PictureView
 
 PictureView::PictureView(Widget *parent, ImageWindow &window) : Widget(parent), _window(window) {
+        setTouchTarget(true);
         setStretch(1);
         setAcceptsDrops(true);
 }

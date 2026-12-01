@@ -69,6 +69,7 @@ namespace {
                 public:
                         KeyboardWindow(GuiApplication &app, bool always)
                             : GuiWindow(app, windowConfig()), _always(always) {
+                                setTouchTarget(true);
                                 (void)setTouchWidget(*this, true); // fingers as contacts (tablet.md §6)
                         }
 

@@ -71,6 +71,22 @@ uint16_t SplitterLayout::firstSize(int wanted, uint16_t length, uint16_t firstLe
         return static_cast<uint16_t>(size);
 }
 
+int64_t TouchReach::distance(const Rect &shown, uint16_t width, uint16_t height, int x, int y, uint16_t target) {
+        if (shown.width == 0 || shown.height == 0) return -1;
+        // How far outside, along each axis (0: within it).
+        const int dx = x < int(shown.x) ? int(shown.x) - x : (x >= int(shown.right()) ? x - int(shown.right()) + 1 : 0);
+        const int dy =
+                y < int(shown.y) ? int(shown.y) - y : (y >= int(shown.bottom()) ? y - int(shown.bottom()) + 1 : 0);
+        if (dx > reach(width, target) || dy > reach(height, target)) return -1;
+        return int64_t(dx) * dx + int64_t(dy) * dy;
+}
+
+Point TouchReach::nearest(const Rect &r, int x, int y) {
+        const int right = int(r.right()) - 1, bottom = int(r.bottom()) - 1;
+        return Point{x < int(r.x) ? int(r.x) : (x > right ? right : x),
+                     y < int(r.y) ? int(r.y) : (y > bottom ? bottom : y)};
+}
+
 uint16_t ProgressLayout::blocks(uint64_t value, uint64_t maximum, uint16_t width) {
         const uint16_t all = capacity(width);
         if (maximum == 0 || value >= maximum) return maximum == 0 ? 0 : all;

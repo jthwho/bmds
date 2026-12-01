@@ -68,6 +68,7 @@ namespace {
 
 PatchView::PatchView(Widget *parent, GuiApplication &app, PatchSource &source)
     : Widget(parent), _app(app), _source(source), _menu(app) {
+        setTouchTarget(true);
         setFocusable(true);
         _menu.setTriggered(menuChosen, this);
 }

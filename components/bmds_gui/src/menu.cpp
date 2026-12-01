@@ -38,7 +38,9 @@ namespace {
 
 } // namespace
 
-Menu::Menu(GuiApplication &app) : GuiWindow(app, menuConfig()) {}
+Menu::Menu(GuiApplication &app) : GuiWindow(app, menuConfig()) {
+        setTouchTarget(true);
+}
 
 Menu::~Menu() {
         closeSubmenu();

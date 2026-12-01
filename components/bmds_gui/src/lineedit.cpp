@@ -50,6 +50,7 @@ namespace {
 } // namespace
 
 LineEdit::LineEdit(Widget *parent) : Widget(parent) {
+        setTouchTarget(true);
         setFocusable(true); // a click or Tab gives it the keys (gui.md §4r)
         setAcceptsDrops(true);
 }

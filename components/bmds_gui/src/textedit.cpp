@@ -67,6 +67,7 @@ namespace {
 } // namespace
 
 TextEdit::TextEdit(Widget *parent) : ScrollArea(parent) {
+        setTouchTarget(true);
         (void)_document->addObserver(observe, this);
         setFocusable(true);
         setAcceptsDrops(true);

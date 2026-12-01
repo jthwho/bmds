@@ -1980,6 +1980,35 @@ TEST_CASE("TrayRow: added, ordered by category then arrival, updated, removed, p
         CHECK(update("tray.9", 999, TP::Category::Application, true, "one more") == bmds::Error::Full);
 }
 
+TEST_CASE("TouchReach: a small target reaches half its shortfall past each edge") {
+        using bmds::Point;
+        using bmds::Rect;
+        using bmds::TouchReach;
+        CHECK(TouchReach::reach(22, 40) == 9);
+        CHECK(TouchReach::reach(21, 40) == 10); // rounded up: the target at least
+        CHECK(TouchReach::reach(40, 40) == 0);
+        CHECK(TouchReach::reach(200, 40) == 0);
+
+        // A 60 × 22 button at (100, 50): 9 above and below, none beside (it is wider).
+        const Rect b{100, 50, 60, 22};
+        CHECK(TouchReach::distance(b, 60, 22, 120, 60, 40) == 0);
+        CHECK(TouchReach::distance(b, 60, 22, 120, 41, 40) == 81); // 9 above
+        CHECK(TouchReach::distance(b, 60, 22, 120, 40, 40) == -1);
+        CHECK(TouchReach::distance(b, 60, 22, 120, 80, 40) == 81); // 9 below (the last row 71)
+        CHECK(TouchReach::distance(b, 60, 22, 120, 81, 40) == -1);
+        CHECK(TouchReach::distance(b, 60, 22, 99, 60, 40) == -1);  // beside: no reach
+        CHECK(TouchReach::distance(Rect{}, 0, 0, 0, 0, 40) == -1); // nothing shows
+        // A 16 × 16 box at (0, 0): 12 each way, the corner's distance both axes'.
+        CHECK(TouchReach::distance(Rect{20, 20, 16, 16}, 16, 16, 8, 8, 40) == 288);
+        // Partly scrolled out: its whole size's reach, from what shows.
+        CHECK(TouchReach::distance(Rect{100, 0, 60, 10}, 60, 22, 120, 18, 40) == 81);
+        CHECK(TouchReach::distance(Rect{100, 0, 60, 10}, 60, 22, 120, 19, 40) == -1);
+
+        CHECK(TouchReach::nearest(b, 120, 41) == Point{120, 50});
+        CHECK(TouchReach::nearest(b, 170, 90) == Point{159, 71});
+        CHECK(TouchReach::nearest(b, 110, 60) == Point{110, 60});
+}
+
 TEST_CASE("MasterDetail and FormLabels: side by side where both fit, labels over fields where narrow") {
         using bmds::FormLabels;
         using bmds::SplitterLayout;

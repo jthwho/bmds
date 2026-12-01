@@ -472,6 +472,7 @@ void Label::paint(Painter &painter) {
 
 Button::Button(Widget *parent, StringView text) : Widget(parent) {
         setFocusable(true);
+        setTouchTarget(true);
         const Mnemonic::Stripped m = Mnemonic::strip(text, Span<char>(_text, sizeof(_text)));
         _underline = m.at;
         _key = m.key;
@@ -683,6 +684,7 @@ namespace {
 
 CheckBox::CheckBox(Widget *parent, StringView text) : Widget(parent) {
         setFocusable(true);
+        setTouchTarget(true);
         setText(text);
 }
 

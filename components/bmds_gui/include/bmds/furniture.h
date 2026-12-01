@@ -115,6 +115,7 @@ class Splitter : public Widget {
                 void setLeast(uint16_t first, uint16_t second);
 
                 void                   paint(Painter &painter) override;
+                bool                   ownsTouchAt(int x, int y) const override;
                 void                   mousePressed(const WindowManager::MouseEvent &event) override;
                 void                   mouseReleased(const WindowManager::MouseEvent &event) override;
                 void                   mouseMoved(const WindowManager::MouseEvent &event) override;

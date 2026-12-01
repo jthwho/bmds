@@ -87,6 +87,32 @@ struct FormLabels {
 };
 
 /**
+ * @brief Touch mode's hit areas, pure (`devplan/tablet-shell.md` §4.6 item 1): a target drawn
+ *        smaller than a finger's reaches past its edges, half the shortfall each side; the
+ *        nearest target within reach takes a press on nothing else.
+ *
+ * @par Thread Safety
+ * Reentrant.
+ */
+struct TouchReach {
+                /** @brief Returns how far past each edge a side @p drawn long reaches, for @p target. */
+                static constexpr uint16_t reach(uint16_t drawn, uint16_t target) {
+                        return drawn < target ? uint16_t((target - drawn + 1) / 2) : uint16_t(0);
+                }
+
+                /**
+                 * @brief Returns the squared distance from (@p x, @p y) to @p shown (what shows of a
+                 *        target @p width × @p height), or -1 if it is beyond the target's reach for
+                 *        @p target (0: on it).
+                 */
+                static int64_t distance(const Rect &shown, uint16_t width, uint16_t height, int x, int y,
+                                        uint16_t target);
+
+                /** @brief Returns the point of @p r (not empty) nearest (@p x, @p y). */
+                static Point nearest(const Rect &r, int x, int y);
+};
+
+/**
  * @brief A progress bar's blocks, pure (as Windows 95's: blocks with gaps).
  *
  * @par Thread Safety

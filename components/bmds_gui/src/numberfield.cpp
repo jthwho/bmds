@@ -28,6 +28,7 @@ namespace {
 } // namespace
 
 NumberField::NumberField(Widget *parent) : Widget(parent) {
+        setTouchTarget(true);
         _edit = Widget::create<LineEdit>(this);
         if (_edit != nullptr) {
                 _edit->setMaxLength(12);

@@ -197,6 +197,7 @@ void TrayService::moved() {
 
 NotifyArea::NotifyArea(Widget *parent, BoxLayout &row, GuiApplication &app, TrayService &tray, Parts parts)
     : Widget(parent), _row(row), _app(app), _tray(tray), _parts(parts) {
+        setTouchTarget(true);
         if (hasTray()) _tray.setArea(this);
         if (hasClock()) (void)configureClock(StringView(), StringView(), StringView());
 }

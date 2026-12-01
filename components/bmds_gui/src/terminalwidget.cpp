@@ -71,6 +71,7 @@ namespace {
 } // namespace
 
 TerminalWidget::TerminalWidget(Widget *parent) : Widget(parent) {
+        setTouchTarget(true);
         setFocusable(true);
         readColors();
         _cells = static_cast<TextCell *>(Memory::alloc(MemSpace::Internal, sizeof(TextCell) * MaxColumns));

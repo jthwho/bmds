@@ -322,6 +322,12 @@ GuiSize TabWidget::sizeHint() const {
         return s;
 }
 
+// The tab row takes presses (its tabs, closes, arrows); the page is its own widgets'.
+bool TabWidget::ownsTouchAt(int x, int y) const {
+        (void)x;
+        return _barVisible && y >= 0 && y < rowHeight();
+}
+
 TabRow::Hit TabWidget::hitAt(int x, int y) const {
         const Rect &g = rect();
         if (!_barVisible || y < int(g.y) || y >= int(g.y) + rowHeight()) return TabRow::Hit{};

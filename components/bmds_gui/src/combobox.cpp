@@ -32,6 +32,7 @@ namespace {
 } // namespace
 
 ComboBox::ComboBox(Widget *parent) : Widget(parent) {
+        setTouchTarget(true);
         setFocusable(true);
 }
 

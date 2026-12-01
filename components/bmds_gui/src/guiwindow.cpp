@@ -13,6 +13,7 @@
 #include <cstring>
 #include <bmds/guiapplication.h>
 #include <bmds/guiwindow.h>
+#include <bmds/furniturelayout.h>
 #include <bmds/scrollarea.h>
 #include <bmds/uiscale.h>
 #include <bmds/system.h>
@@ -480,7 +481,7 @@ void GuiWindow::forget(Widget *widget) {
                         ++i;
                 }
         }
-        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab, &_thumbDrag}) {
+        for (Widget **w : {&_grab, &_hover, &_focus, &_central, &_dropWidget, &_touchGrab, &_thumbDrag, &_aim}) {
                 for (Widget *p = *w; p != nullptr; p = p->parent()) {
                         if (p == widget) {
                                 *w = nullptr;
@@ -981,6 +982,8 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                 case MType::Press: {
                         _app.hideToolTip();
                         Widget *w = widgetAt(event.x, event.y);
+                        _aim = nullptr;
+                        if (event.touch && UiScale::touch()) w = aimTouch(w, event.x, event.y);
                         if (_grab == nullptr) _grab = w;
                         pressing.store(this, std::memory_order_relaxed); // the focus it gives isn't revealed
                         if (w != this && w->isFocusable() && w->isEnabled()) setFocusWidget(w);
@@ -997,16 +1000,20 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                         taken = c->askInputHook(ask);
                                 }
                         }
-                        if (!taken && w->isEnabled()) w->mousePressed(localTo(*w, event));
+                        if (!taken && w->isEnabled()) w->mousePressed(localTo(*w, aimed(event)));
                         // Compared only: the press may have closed the window.
                         const GuiWindow *self = this;
                         (void)pressing.compare_exchange_strong(self, nullptr, std::memory_order_relaxed);
                         break;
                 }
                 case MType::Release: {
-                        Widget *w = _grab != nullptr ? _grab : widgetAt(event.x, event.y);
-                        if (event.buttons == 0) _grab = nullptr;
-                        if (w->isEnabled()) w->mouseReleased(localTo(*w, event));
+                        Widget                         *w = _grab != nullptr ? _grab : widgetAt(event.x, event.y);
+                        const WindowManager::MouseEvent e = w == _aim ? aimed(event) : event;
+                        if (event.buttons == 0) {
+                                _grab = nullptr;
+                                _aim = nullptr;
+                        }
+                        if (w->isEnabled()) w->mouseReleased(localTo(*w, e));
                         break;
                 }
                 case MType::Motion: {
@@ -1015,7 +1022,8 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                                 pointerEntered();
                         }
                         if (_grab != nullptr) {
-                                const WindowManager::MouseEvent local = localTo(*_grab, event);
+                                const WindowManager::MouseEvent local =
+                                        localTo(*_grab, _grab == _aim ? aimed(event) : event);
                                 pointerOver(_grab, local.x, local.y);
                                 _grab->mouseMoved(local);
                                 break;
@@ -1047,9 +1055,71 @@ void GuiWindow::mouse(const WindowManager::MouseEvent &event) {
                         if (_grab != nullptr && _grab != _hover) _grab->mouseLeft();
                         _hover = nullptr;
                         _grab = nullptr;
+                        _aim = nullptr;
                         break;
         }
         return;
+}
+
+// Touch mode's hit areas (devplan/tablet-shell.md §4.6 item 1): a finger's press on @p hit (the
+// widget under it). Its own if it, or one around it, takes presses there; else the nearest target
+// within its reach, if any (a finger lands near a small button, not on it). The target is held
+// (`_aim`): the finger's places within its reach are on it, so a finger rolling past its edge
+// still clicks it.
+Widget *GuiWindow::aimTouch(Widget *hit, int x, int y) {
+        Widget *target = nullptr;
+        for (Widget *c = hit; c != nullptr && target == nullptr; c = c->parent()) {
+                const Point p = c->mapFromWindow(Point{x, y});
+                if (c->ownsTouchAt(p.x, p.y)) target = hit;
+        }
+        if (target == nullptr) {
+                int64_t best = -1;
+                nearestTarget(*this, x, y, target, best);
+                if (target == nullptr) return hit;
+        }
+        if (target->isTouchTarget()) {
+                _aim = target;
+                _aimShown = target->visibleRect();
+        }
+        return target;
+}
+
+// The target nearest (@p x, @p y) within its reach among @p parent's descendants: shown, enabled,
+// and not covered there by something else (a drawer over a page).
+void GuiWindow::nearestTarget(Widget &parent, int x, int y, Widget *&best, int64_t &bestDistance) {
+        const uint16_t size = GuiStyle::TouchTarget;
+        for (Widget *c = parent.firstChild(); c != nullptr; c = c->next()) {
+                if (!c->isVisible() || !c->isEnabled()) continue;
+                if (c->isTouchTarget()) {
+                        const Rect    shown = c->visibleRect();
+                        const int64_t d = TouchReach::distance(shown, c->size().width, c->size().height, x, y, size);
+                        if (d >= 0 && (bestDistance < 0 || d < bestDistance)) {
+                                const Point at = TouchReach::nearest(shown, x, y);
+                                bool        over = false;
+                                for (Widget *w = widgetAt(at.x, at.y); w != nullptr && !over; w = w->parent())
+                                        over = w == c;
+                                if (over) {
+                                        best = c;
+                                        bestDistance = d;
+                                }
+                        }
+                }
+                nearestTarget(*c, x, y, best, bestDistance);
+        }
+        return;
+}
+
+// @p event on `_aim`: within its reach, at the nearest of it that showed.
+WindowManager::MouseEvent GuiWindow::aimed(const WindowManager::MouseEvent &event) const {
+        if (_aim == nullptr) return event;
+        const GuiSize s = _aim->size();
+        if (TouchReach::distance(_aimShown, s.width, s.height, event.x, event.y, GuiStyle::TouchTarget) < 0)
+                return event;
+        WindowManager::MouseEvent e = event;
+        const Point               at = TouchReach::nearest(_aimShown, event.x, event.y);
+        e.x = clampCoordinate(at.x);
+        e.y = clampCoordinate(at.y);
+        return e;
 }
 
 // @p event (the window's client area) in @p widget's own coordinates.

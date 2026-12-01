@@ -164,6 +164,7 @@ class TabWidget : public Widget {
 
                 GuiSize sizeHint() const override;
                 void    paint(Painter &painter) override;
+                bool    ownsTouchAt(int x, int y) const override;
                 void    mousePressed(const WindowManager::MouseEvent &event) override;
                 void    mouseReleased(const WindowManager::MouseEvent &event) override;
                 void    mouseMoved(const WindowManager::MouseEvent &event) override;

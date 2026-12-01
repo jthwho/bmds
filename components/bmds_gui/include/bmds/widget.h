@@ -73,8 +73,10 @@ struct GuiLength {
 /** @brief The toolkit's sizes (`devplan/gui.md` §4b, §4e). */
 namespace GuiStyle {
         constexpr UiScale::PxColumn ButtonPad{8};         ///< A button's text from its left edge.
-        constexpr UiScale::PxTouch  MinButtonHeight{22,
-                                                   40}; ///< A button's height at least (a panel's row; 40 for fingers).
+        /// A button's height at least (a panel's row); 30 for fingers, its hit area reaching
+        /// `TouchTarget` (devplan/tablet-shell.md §4.6 item 1).
+        constexpr UiScale::PxTouch  MinButtonHeight{22, 30};
+        constexpr UiScale::Px       TouchTarget{40};      ///< A finger's target at least (touch mode's hit areas).
         constexpr UiScale::Px       ButtonInk{6};         ///< A button's height past its font's ink box.
         constexpr uint16_t Column = 4;           ///< Text starts on a multiple of this.
         constexpr UiScale::PxIcon   IconSize{16};         ///< A button's or a menu item's icon (at the UI scale).
@@ -626,11 +628,34 @@ class Widget {
                         return false;
                 }
 
+                /**
+                 * @brief Returns true if it takes presses (a button, a field, a list): in touch
+                 *        mode a finger's press near it, on nothing else that takes them, is its
+                 *        own when it is drawn smaller than a finger's target (`GuiStyle::
+                 *        TouchTarget`; `devplan/tablet-shell.md` §4.6 item 1). False by default.
+                 */
+                bool isTouchTarget() const { return _touchTarget; }
+
+                /**
+                 * @brief Returns true if a finger's press at (@p x, @p y) (its own coordinates) is
+                 *        its own, not one a target nearby may take: `isTouchTarget()` by default; a
+                 *        widget drawing parts that take presses beside its children (a tab bar's
+                 *        tabs, a splitter's handle) answers by the part.
+                 */
+                virtual bool ownsTouchAt(int x, int y) const {
+                        (void)x;
+                        (void)y;
+                        return _touchTarget;
+                }
+
                 /** @brief Returns true if Tab stops on it, and a press gives it the focus. */
                 bool isFocusable() const { return _focusable; }
 
                 /** @brief Makes Tab stop on it, or not (`devplan/gui.md` §4r; buttons and line edits do). */
                 void setFocusable(bool focusable) { _focusable = focusable; }
+
+                /** @brief Makes it a touch target (`isTouchTarget()`), or not. */
+                void setTouchTarget(bool target) { _touchTarget = target; }
 
                 /**
                  * @brief Returns true if it takes typed text while it has the focus: the window
@@ -730,6 +755,7 @@ class Widget {
                 bool       _enabled = true;
                 bool       _owned = false;
                 bool       _focusable = false;
+                bool       _touchTarget = false;
                 bool       _acceptsDrops = false;
                 DropHook   _dropHook = nullptr;
                 void      *_dropHookArg = nullptr;
@@ -800,6 +826,7 @@ class Label : public Widget {
                 void setClicked(Clicked fn, void *arg) {
                         _clicked = fn;
                         _clickedArg = arg;
+                        setTouchTarget(fn != nullptr); // it takes presses
                         return;
                 }
 

@@ -34,7 +34,9 @@ namespace {
 
 // ---- ScrollBar
 
-ScrollBar::ScrollBar(Widget *parent, Orientation orientation) : Widget(parent), _orientation(orientation) {}
+ScrollBar::ScrollBar(Widget *parent, Orientation orientation) : Widget(parent), _orientation(orientation) {
+        setTouchTarget(true);
+}
 
 ScrollBar::~ScrollBar() {
         stopRepeat();

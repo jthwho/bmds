@@ -309,6 +309,12 @@ void ShadeWindow::mousePressed(const WindowManager::MouseEvent &event) {
         return;
 }
 
+// Below the shade is a press that dismisses it, not one for the tiles nearby.
+bool ShadeWindow::ownsTouchAt(int x, int y) const {
+        (void)x;
+        return y >= int(_shown);
+}
+
 bool ShadeWindow::keyPressed(const KeyEvent &event) {
         if (event.usage != HidKey::Escape) return false;
         dismiss();

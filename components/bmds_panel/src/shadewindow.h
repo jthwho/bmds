@@ -33,7 +33,9 @@ class ShadeHandle final : public Label {
                 static constexpr UiScale::Px PullDistance{12};
 
                 ShadeHandle(Widget *parent, Pulled fn, void *arg)
-                    : Label(parent, StringView()), _pulled(fn), _arg(arg) {}
+                    : Label(parent, StringView()), _pulled(fn), _arg(arg) {
+                        setTouchTarget(true);
+                }
 
                 void mousePressed(const WindowManager::MouseEvent &event) override;
                 void mouseMoved(const WindowManager::MouseEvent &event) override;
@@ -94,6 +96,7 @@ class ShadeWindow final : public GuiWindow {
 
                 bool  keyPressed(const KeyEvent &event) override;
                 void  mousePressed(const WindowManager::MouseEvent &event) override;
+                bool  ownsTouchAt(int x, int y) const override;
                 void  paint(Painter &painter) override;
                 Point childOffset(const Widget &child) const override;
                 bool  childClip(const Widget &child, Rect &clip) const override;

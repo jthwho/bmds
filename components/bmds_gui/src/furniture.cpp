@@ -175,6 +175,12 @@ Rect Splitter::handle() const {
                        : Rect{r.x, uint16_t(r.y + _position), r.width, SplitterLayout::Handle};
 }
 
+// The handle takes presses (a drag), the sides' own children the rest.
+bool Splitter::ownsTouchAt(int x, int y) const {
+        const Rect h = handle();
+        return x >= int(h.x) && y >= int(h.y) && x < int(h.right()) && y < int(h.bottom());
+}
+
 void Splitter::resized() {
         place();
         return;
@@ -303,6 +309,12 @@ class MasterDetail::Layer final : public Widget {
                         (void)event;
                         if (!_owner._split) _owner.closeMaster(); // beside the drawer
                         return;
+                }
+
+                // Beside the open drawer, a press closes it: not one for the drawer's widgets nearby.
+                bool ownsTouchAt(int x, int y) const override {
+                        (void)y;
+                        return !_owner._split && _owner._shown != 0 && x >= int(_owner._shown);
                 }
 
         protected:

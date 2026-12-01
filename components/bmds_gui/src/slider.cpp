@@ -26,6 +26,7 @@ namespace {
 } // namespace
 
 Slider::Slider(Widget *parent, Orientation orientation) : Widget(parent), _orientation(orientation) {
+        setTouchTarget(true);
         _model.setInverted(orientation == Orientation::Vertical);
         setFocusable(true);
 }

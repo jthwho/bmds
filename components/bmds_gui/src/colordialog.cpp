@@ -94,6 +94,7 @@ namespace {
 // ---- ColorSwatch
 
 ColorSwatch::ColorSwatch(Widget *parent, uint32_t rgb) : Widget(parent) {
+        setTouchTarget(true);
         setFocusable(true);
         setColor(rgb);
 }
@@ -165,6 +166,7 @@ namespace detail {
         class ColorPlane final : public Widget {
                 public:
                         ColorPlane(Widget *parent, ColorDialog &dialog) : Widget(parent), _dialog(dialog) {
+                                setTouchTarget(true);
                                 setFocusable(true);
                         }
 
@@ -279,6 +281,7 @@ namespace detail {
         class ColorBar final : public Widget {
                 public:
                         ColorBar(Widget *parent, ColorDialog &dialog) : Widget(parent), _dialog(dialog) {
+                                setTouchTarget(true);
                                 setFocusable(true);
                         }
 

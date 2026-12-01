@@ -61,6 +61,7 @@ namespace {
 } // namespace
 
 ChatView::ChatView(Widget *parent) : ScrollArea(parent) {
+        setTouchTarget(true);
         void *memory = Memory::alloc(MemSpace::Psram, sizeof(Laid));
         if (memory != nullptr) _laid = ::new (memory) Laid();
         setFocusable(true);

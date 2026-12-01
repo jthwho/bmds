@@ -416,6 +416,9 @@ class GuiWindow : public Widget {
                 void        mouse(const WindowManager::MouseEvent &event);
                 void        wheel(int notches);
                 void        pointerOver(Widget *widget, int x, int y); // its shape, if it changed
+                Widget *aimTouch(Widget *hit, int x, int y); // touch mode's hit areas: the target
+                void    nearestTarget(Widget &parent, int x, int y, Widget *&best, int64_t &bestDistance);
+                WindowManager::MouseEvent aimed(const WindowManager::MouseEvent &event) const;
 
                 GuiApplication      &_app;
                 Config               _config;
@@ -439,6 +442,8 @@ class GuiWindow : public Widget {
                 uint64_t               _flickUs = 0;          // the last motion's
                 int                    _flickX = 0, _flickY = 0; // the finger's last place (client coordinates)
                 Widget                *_thumbDrag = nullptr;     // a scroll indicator's thumb a finger drags
+                Widget                *_aim = nullptr;           // a finger's press's target: held on it within reach
+                Rect                   _aimShown;                // what of it showed (client coordinates)
                 struct FlickSample {
                                 int      x = 0, y = 0; // the finger's place (client coordinates)
                                 uint64_t us = 0;
