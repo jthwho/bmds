@@ -122,10 +122,10 @@ Error EditWindow::build() {
         _tabs->setChanged(tabChanged, this);
         _findBar->setToggled(findToggled, this);
         (void)_status->addField(0);   // messages
-        (void)_status->addField(UiScale::PxColumn{112}); // the language
-        (void)_status->addField(UiScale::PxColumn{160}); // line and column
-        (void)_status->addField(UiScale::PxColumn{48});  // INS or OVR
-        (void)_status->addField(UiScale::PxColumn{56});  // LF or CRLF
+        (void)_status->addField(112); // the language
+        (void)_status->addField(160); // line and column
+        (void)_status->addField(48);  // INS or OVR
+        (void)_status->addField(56);  // LF or CRLF
 
         for (FileDialog *d : {&_openDialog, &_saveDialog}) {
                 (void)d->addFilter("Text files",

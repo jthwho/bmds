@@ -549,9 +549,20 @@ void Button::setChecked(bool checked) {
 
 GuiSize Button::sizeHint() const {
         const uint32_t icon = _icon != nullptr && _icon->isValid() ? GuiStyle::IconSize + GuiStyle::IconGap : 0;
-        if (_text[0] == '\0' && icon != 0)
+        if ((_text[0] == '\0' || _textHidden) && icon != 0)
                 return GuiSize{columnUp(GuiStyle::IconSize + GuiStyle::ButtonPad), buttonHeight()};
         return GuiSize{columnUp(font().textWidth(StringView(_text)) + 2 * GuiStyle::ButtonPad + icon), buttonHeight()};
+}
+
+void Button::setTextShown(bool shown) {
+        if (shown != _textHidden) return;
+        _textHidden = !shown;
+        update();
+        return;
+}
+
+StringView Button::toolTip() const {
+        return _textHidden && _icon != nullptr && _icon->isValid() ? text() : StringView();
 }
 
 bool Button::inside(int x, int y) const {
@@ -608,8 +619,9 @@ void Button::paint(Painter &painter) {
         uint16_t       x = columnUp(rect().x + GuiStyle::ButtonPad);
         const uint16_t ix = columnUp(r.x + GuiStyle::ButtonPad / 2); // the icon's column
         // Room for the icon where it goes (not where text would: a tool button on an odd column).
-        if (_icon != nullptr && _icon->isValid() && _icon->width <= GuiStyle::IconSize &&
-            _icon->height <= GuiStyle::IconSize && ix + _icon->width <= r.right()) {
+        const bool iconShown = _icon != nullptr && _icon->isValid() && _icon->width <= GuiStyle::IconSize &&
+                               _icon->height <= GuiStyle::IconSize && ix + _icon->width <= r.right();
+        if (iconShown) {
                 // The icon first, a pixel lower pressed in as the text, then the text after a gap.
                 const uint16_t iy =
                         static_cast<uint16_t>(GuiStyle::textTop(r, font(), in) + (textHeight() - _icon->height) / 2);
@@ -619,7 +631,7 @@ void Button::paint(Painter &painter) {
         const uint32_t textWidth = font().textWidth(StringView(_text));
         if (_centered && _icon == nullptr && textWidth + 2 * GuiStyle::ButtonPad < r.width)
                 x = column(r.x + (r.width - textWidth) / 2);
-        if (_text[0] != '\0' && x + GuiStyle::ButtonPad / 2 < r.right()) {
+        if (_text[0] != '\0' && !(_textHidden && iconShown) && x + GuiStyle::ButtonPad / 2 < r.right()) {
                 // Cut to the room, with the pad at the right kept; a pixel lower pressed in.
                 const uint32_t room = r.right() - x - GuiStyle::ButtonPad / 2;
                 (void)painter.text(x, GuiStyle::textTop(r, font(), in), StringView(_text), font(), fg, bg,

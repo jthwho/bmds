@@ -272,7 +272,7 @@ namespace {
                 _colors.setFinished(colorFinished, this);
 
                 (void)_status->addField(0);
-                (void)_status->addField(UiScale::PxColumn{160});
+                (void)_status->addField(160);
                 status("Ready");
 
                 (void)Widget::create<Label>(_question.content(), "Is the toolkit furnished now?");

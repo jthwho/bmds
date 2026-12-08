@@ -199,9 +199,9 @@ Error ImageWindow::build() {
                 if (t.separator) (void)_tools->addSeparator();
         }
         (void)_status->addField(0);   // the name
-        (void)_status->addField(UiScale::PxColumn{120}); // its size
-        (void)_status->addField(UiScale::PxColumn{64});  // the zoom
-        (void)_status->addField(UiScale::PxColumn{96});  // its place in the list
+        (void)_status->addField(120); // its size
+        (void)_status->addField(64);  // the zoom
+        (void)_status->addField(96);  // its place in the list
         (void)_openDialog.addFilter("Pictures", Patterns);
         (void)_openDialog.addFilter("All files", "");
         _openDialog.setFinished(opened, this);

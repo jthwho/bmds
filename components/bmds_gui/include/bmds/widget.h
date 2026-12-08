@@ -909,6 +909,15 @@ class Button : public Widget {
                 };
 
                 /** @brief Sets how it stands (raised by default). */
+                /**
+                 * @brief Shows its text beside its icon, or the icon alone (its text then its
+                 *        tooltip): a toolbar's buttons where they don't fit. Shown by default.
+                 */
+                void setTextShown(bool shown);
+
+                /** @brief Returns true unless its text is hidden (`setTextShown()`). */
+                bool isTextShown() const { return !_textHidden; }
+
                 void setLook(Look look);
 
                 /** @brief Centres its text (a dialog's button; without an icon), else from its left. */
@@ -950,6 +959,7 @@ class Button : public Widget {
                 void    mouseMoved(const WindowManager::MouseEvent &event) override;
                 void     mouseLeft() override;
                 bool     keyPressed(const KeyEvent &event) override;
+                StringView toolTip() const override;
                 uint32_t mnemonic() const override { return _key; }
                 void     mnemonicActivated() override;
 
@@ -968,6 +978,7 @@ class Button : public Widget {
                 uintptr_t   _data = 0;
                 Look        _look = Look::Raised;
                 bool        _checked = false;
+                bool        _textHidden = false; // setTextShown(false)
                 bool        _centered = false;
                 bool        _down = false; // the left button pressed over it
                 bool        _over = false; // the pointer on it

@@ -315,7 +315,7 @@ Error PlayerWindow::build() {
         _list->setActivated(activated, this);
         _list->setChanged(selectionChanged, this);
         (void)_status->addField(0);
-        (void)_status->addField(UiScale::PxColumn{200});
+        (void)_status->addField(200);
 
         for (FileDialog *d : {&_openDialog, &_addDialog}) {
                 (void)d->addFilter("Media files", MediaPatterns);

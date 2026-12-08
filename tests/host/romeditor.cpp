@@ -623,6 +623,155 @@ TEST_CASE("rom editor: repack, in recovery, leaves the files tight: no holes, pa
         CHECK(f.badWrites == 0);
 }
 
+namespace {
+
+        uint64_t offsetOf(const RomImage &tree, const char *path) {
+                bool       noPath = false;
+                const auto found = tree.find(path, noPath);
+                REQUIRE(found.error().isOk());
+                return uint64_t(tree.entry(found.value().index).offset);
+        }
+
+        Error repackIn(SimFlash &g) {
+                RomEditor e(g, nullptr, {});
+                REQUIRE(e.load().isOk());
+                RomEditor::Report r;
+                return e.repack(r);
+        }
+
+        // @p f's repack, where "big" (@p bigBytes of pattern 2) has a hole below it smaller than
+        // it and no free run holds it: slid down; a cut at @p cuts places, then another repack, the
+        // same.
+        void checkSlide(const SimFlash &f, size_t bigBytes, long cuts) {
+                const RomImage before = openTree(f);
+                const uint64_t bigAt = offsetOf(before, "big");
+                bmds::RomSpace was;
+                REQUIRE(was.build(before, nullptr).isOk());
+                REQUIRE(was.summary().largestNow < bigBytes); // nowhere to copy it first
+                // Each step checked: only moves, tight, the files' bytes the same.
+                const auto packed = [&](const SimFlash &g) {
+                        const RomImage after = openTree(g);
+                        CHECK(after.verify().isOk());
+                        size_t others = 0;
+                        bmds::RomManifest::compareTrees(
+                                before, after,
+                                [](void *c, const bmds::RomManifest::Changed &ch) {
+                                        if (ch.what != bmds::RomManifest::Change::Moved) ++*static_cast<size_t *>(c);
+                                },
+                                &others);
+                        CHECK(others == 0);
+                        CHECK(fileText(after, "big") == pattern(bigBytes, 2));
+                        CHECK(offsetOf(after, "big") < bigAt);
+                        bmds::RomSpace now;
+                        REQUIRE(now.build(after, nullptr).isOk());
+                        CHECK(now.summary().holeBytes == 0);
+                        CHECK(now.summary().largestNow == now.summary().freeNow); // the free space together
+                        CHECK(g.badWrites == 0);
+                };
+                SimFlash whole = f;
+                REQUIRE(repackIn(whole).isOk());
+                packed(whole);
+                const long total = whole.ops - f.ops;
+                // A cut anywhere (in the slide the tree's file is part moved): the next repack finishes.
+                const long stride = std::max(1L, total / cuts);
+                for (long k = 1; k <= total; k += stride) {
+                        CAPTURE(k);
+                        SimFlash g = f;
+                        g.opsLeft = k;
+                        CHECK(repackIn(g).isError());
+                        g.opsLeft = -1;
+                        REQUIRE(repackIn(g).isOk());
+                        packed(g);
+                }
+                // Cut twice: in the slide, then in its resumption.
+                SimFlash g = f;
+                g.opsLeft = total / 3;
+                CHECK(repackIn(g).isError());
+                g.opsLeft = 40;
+                CHECK(repackIn(g).isError());
+                g.opsLeft = -1;
+                REQUIRE(repackIn(g).isOk());
+                packed(g);
+        }
+
+} // namespace
+
+TEST_CASE("rom editor: repack slides a large file on pages down over its own place where no run holds it") {
+        // Pages at the top (as installs put them): "big", then "top" above it; below big a hole
+        // smaller than it, the rest of the space filled.
+        constexpr size_t BigBytes = 1536 * 1024, TopBytes = 512 * 1024, Hole = 448 * 1024;
+        SimFlash         f = freshFlash();
+        {
+                RomEditor e(f, nullptr, {});
+                REQUIRE(e.load().isOk());
+                REQUIRE(installOne(e, "top", pattern(TopBytes, 1), 16).isOk());
+                REQUIRE(installOne(e, "big", pattern(BigBytes, 2), 16).isOk());
+                REQUIRE(installOne(e, "probe", "x").isOk());
+        }
+        const RomImage t = openTree(f);
+        const uint64_t lowest = offsetOf(t, "probe") / Sector * Sector, bigAt = offsetOf(t, "big");
+        REQUIRE(bigAt > lowest + Hole + Sector);
+        {
+                RomEditor e(f, nullptr, {});
+                REQUIRE(e.load().isOk());
+                const StringView  probe[] = {"probe"};
+                RomEditor::Report r;
+                REQUIRE(e.remove(bmds::Span<const StringView>(probe, 1), false, r).isOk());
+                REQUIRE(installOne(e, "fill", pattern(size_t(bigAt - lowest - Hole), 3)).isOk());
+        }
+        REQUIRE(offsetOf(openTree(f), "fill") == lowest);
+        checkSlide(f, BigBytes, 40); // the slide most of its operations
+}
+
+TEST_CASE("rom editor: repack slides a large file on no sector by its sectors, the next file's head along") {
+        // As bmds0's icon pack: 64-byte aligned, after a hole whose file below ends mid-sector, a
+        // file sharing its last sector after it, and too little free elsewhere.
+        constexpr size_t BigBytes = 1500 * 1024 + 77, Hole = 448 * 1024 + 300;
+        SimFlash         f = freshFlash();
+        {
+                RomEditor e(f, nullptr, {});
+                REQUIRE(e.load().isOk());
+                // One batch, placed in its paths' order: packed together, each at its 64 bytes.
+                Bytes a(pattern(1000, 4)), gap(pattern(Hole, 5)), big(pattern(BigBytes, 2)), after(pattern(3000, 6));
+                const RomEditor::Add adds[] = {{"a", &a, 6, RomImage::User, {}},
+                                               {"b-gap", &gap, 6, RomImage::User, {}},
+                                               {"big", &big, 6, RomImage::User, {}},
+                                               {"c-after", &after, 6, RomImage::User, {}}};
+                RomEditor::Report    r;
+                REQUIRE(e.install(bmds::Span<const RomEditor::Add>(adds, 4), r).isOk());
+        }
+        RomImage t = openTree(f);
+        REQUIRE(offsetOf(t, "a") < offsetOf(t, "b-gap"));
+        REQUIRE(offsetOf(t, "b-gap") < offsetOf(t, "big"));
+        REQUIRE(offsetOf(t, "big") % Sector != 0);                                            // mid-sector
+        REQUIRE(offsetOf(t, "c-after") / Sector == (offsetOf(t, "big") + BigBytes) / Sector); // sharing
+        // Every free run made smaller than big, then the hole below it.
+        for (int i = 0;; ++i) {
+                bmds::RomSpace space;
+                REQUIRE(space.build(openTree(f), nullptr).isOk());
+                if (space.summary().largestNow + Hole < BigBytes) break;
+                REQUIRE(i < 8);
+                RomEditor e(f, nullptr, {});
+                REQUIRE(e.load().isOk());
+                REQUIRE(installOne(e, ("rest" + std::to_string(i)).c_str(),
+                                   pattern(size_t(space.summary().largestNow - 256 * 1024), 7 + i))
+                                .isOk());
+        }
+        {
+                RomEditor e(f, nullptr, {});
+                REQUIRE(e.load().isOk());
+                const StringView  gap[] = {"b-gap"};
+                RomEditor::Report r;
+                REQUIRE(e.remove(bmds::Span<const StringView>(gap, 1), false, r).isOk());
+        }
+        checkSlide(f, BigBytes, 12); // the fillers' moves most of them
+        SimFlash g = f;
+        REQUIRE(repackIn(g).isOk());
+        const RomImage done = openTree(g);
+        CHECK(fileText(done, "c-after") == pattern(3000, 6));
+        CHECK(fileText(done, "a") == pattern(1000, 4));
+}
+
 TEST_CASE("rom editor: an update merged in recovery: system files written where they differ, the user's kept") {
         // The update's tree: B.txt changed, a.txt gone, new.txt added (made by an editor with no
         // booted tree, as recovery is, from the test ROM).

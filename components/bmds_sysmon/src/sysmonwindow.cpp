@@ -194,7 +194,7 @@ Error SysmonWindow::build() {
         if (_tabs == nullptr || _status == nullptr) return Error::NoMem;
         _tabs->setStretch(1);
         (void)_status->addField(0);
-        (void)_status->addField(UiScale::PxColumn{240});
+        (void)_status->addField(240);
         Error err = buildOverview();
         if (err.isOk()) err = buildCpu();
         if (err.isOk()) err = buildProcesses();
@@ -216,11 +216,14 @@ Error SysmonWindow::buildOverview() {
         BoxLayout *p = page(_tabs);
         BoxLayout *graphs = p != nullptr ? row(p) : nullptr;
         if (graphs == nullptr) return Error::NoMem;
+        // The graphs and the problems share the room: short (a landscape tablet's), neither is
+        // squeezed out; tall, the list takes the most.
+        graphs->setStretch(1);
         for (Graph *&g : _overviewCpu) {
                 g = Widget::create<Graph>(graphs);
                 if (g == nullptr) return Error::NoMem;
                 g->setStretch(1);
-                g->setPreferredHeight(UiScale::Px{96});
+                g->setPreferredHeight(UiScale::Px{48});
         }
         for (size_t i = 0; i < 2; ++i) {
                 BoxLayout *line = row(p);
@@ -241,6 +244,7 @@ Error SysmonWindow::buildOverview() {
                 {"Value", 160, Align::Left},
         };
         _problemsView = table(p, _problems, Columns);
+        if (_problemsView != nullptr) _problemsView->setStretch(3);
         BoxLayout *buttons = row(p);
         if (_problemsView == nullptr || buttons == nullptr) return Error::NoMem;
         auto *clear = Widget::create<Button>(buttons, "C&lear Ended Problems");

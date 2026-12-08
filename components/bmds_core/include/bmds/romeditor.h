@@ -199,12 +199,15 @@ class RomEditor {
 
                 /**
                  * @brief Repacks the files tight from the files' space's start (recovery only: no
-                 *        booted tree), each at its alignment, those on 64 KB pages left where they
-                 *        are: no holes, no padding but alignment's. Copy first as every change
-                 *        is, committed in rounds (a file's old place is free in recovery once a
-                 *        version leaves it); a file that would overlap its own old place goes to
-                 *        free space first. Moves most of the ROM: for when compaction leaves
-                 *        too much padding (`rom repack`, §12s).
+                 *        booted tree), each at its alignment (those on 64 KB pages too): no holes,
+                 *        no padding but alignment's. Copy first as every change is, committed in
+                 *        rounds (a file's old place is free in recovery once a version leaves it);
+                 *        a file that would overlap its own old place goes to free space first, or,
+                 *        where no free run holds it, slides down over its old place a chunk at a
+                 *        time. A cut in a slide leaves the tree's file part moved: another repack
+                 *        (recovery's at the next boot) finishes it. Moves most of the ROM: for when
+                 *        compaction leaves too much padding or a large file splits the free space
+                 *        (`rom repack`, §12s).
                  * @return `Ok` (`report.moved`: files moved, some twice), `InvalidState` (a
                  *         booted tree: not in the main firmware), `NoSpace`, or the flash's error.
                  */
@@ -253,6 +256,7 @@ class RomEditor {
                 Error plan(const RomImage &package, List<Planned> &planned, Displaced displaced, void *context,
                            Report &report);
                 Error eraseRun(uint64_t offset, uint64_t bytes);
+                Error           slide(const RomImage::Entry &e, uint64_t toSector, Report &report);
                 void  keep(List<Planned> &planned, uint32_t index);
                 void  tell(uint64_t done, uint64_t total);
 

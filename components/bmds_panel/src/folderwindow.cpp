@@ -168,8 +168,8 @@ Error FolderWindow::build() {
         _status = Widget::create<StatusBar>(column);
         if (_status == nullptr) return Error::NoMem;
         (void)_status->addField(0);
-        (void)_status->addField(UiScale::PxColumn{220});
-        (void)_status->addField(UiScale::PxColumn{140});
+        (void)_status->addField(220);
+        (void)_status->addField(140);
         setIcons();
         column->relayout();
         _tree->expand(0);

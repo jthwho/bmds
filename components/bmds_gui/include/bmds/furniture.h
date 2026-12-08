@@ -19,7 +19,9 @@ BMDS_NAMESPACE_BEGIN
 
 /**
  * @brief A row of flat buttons (an icon, or text) and separators
- *        (`devplan/filebrowser.md` §4e). Tab doesn't stop on its buttons.
+ *        (`devplan/filebrowser.md` §4e). Tab doesn't stop on its buttons. Too
+ *        narrow for its buttons' texts, the buttons with icons show them alone
+ *        (their texts their tooltips).
  *
  * @par Thread Safety
  * As `Widget`.
@@ -39,6 +41,16 @@ class ToolBar : public BoxLayout {
                 Widget *addSeparator();
 
                 GuiSize sizeHint() const override;
+
+        protected:
+                /** @brief Where its buttons' texts don't fit, those with icons show the icons alone. */
+                void resized() override;
+
+        private:
+                static constexpr size_t MaxButtons = 24; // those that may hide their texts
+
+                Button *_buttons[MaxButtons] = {};
+                size_t  _count = 0;
 };
 
 /**
@@ -56,7 +68,8 @@ class StatusBar : public BoxLayout {
                 explicit StatusBar(Widget *parent);
 
                 /**
-                 * @brief Adds a field @p width wide (0: it stretches to the room left).
+                 * @brief Adds a field @p width logical pixels wide (scaled where it is laid out; 0: it
+                 *        stretches to the room left).
                  * @return Its number, or -1 (`MaxFields` already, or no memory).
                  */
                 int addField(uint16_t width);

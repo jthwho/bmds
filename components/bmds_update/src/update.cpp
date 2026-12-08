@@ -341,6 +341,10 @@ namespace {
                         const RomEditor::Shortfall &f = editor.shortfall();
                         bmdsWarn("Update: the ROM's new files need %u KB together; %u KB free beside the user's",
                                  static_cast<unsigned>(f.needed / 1024), static_cast<unsigned>(f.freeAfterBoot / 1024));
+                        // Room enough, split up (a large file between): a repack gathers it.
+                        if (f.freeAfterBoot >= f.needed)
+                                return refuse(job, "the ROM's free space is split up: rom repack gathers it, then "
+                                                   "try again");
                         return refuse(job, "the ROM's new files don't fit beside the user's (rom remove some, rom "
                                            "compact, then try again)");
                 }

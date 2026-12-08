@@ -81,6 +81,7 @@ Button *ToolBar::addButton(const Icon *icon, StringView text, Button::Clicked fn
         b->setLook(Button::Look::Flat);
         b->setFocusable(false);
         b->setClicked(fn, arg);
+        if (_count < MaxButtons) _buttons[_count++] = b;
         relayout();
         return b;
 }
@@ -89,6 +90,15 @@ Widget *ToolBar::addSeparator() {
         auto *s = Widget::create<ToolSeparator>(this);
         if (s != nullptr) relayout();
         return s;
+}
+
+void ToolBar::resized() {
+        // Its width with every text shown: the texts hidden if that doesn't fit.
+        for (size_t i = 0; i < _count; ++i) _buttons[i]->setTextShown(true);
+        const bool fits = BoxLayout::sizeHint().width <= size().width;
+        for (size_t i = 0; i < _count; ++i) _buttons[i]->setTextShown(fits);
+        BoxLayout::resized();
+        return;
 }
 
 GuiSize ToolBar::sizeHint() const {

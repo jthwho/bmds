@@ -1042,6 +1042,33 @@ files each alone in a sector, left by the first hole filler on the test board: 1
 - **On the board:** padding 135 KB to 7 KB, holes 24 KB to none, the largest free run all of the
   free space (5,364 KB), in 15 rounds; `rom check` good, the system's 78 files as built.
 - **Recovery:** 1,240,272 bytes (201 KB free in `ota_1`).
+- **Large files slide; files on pages move (2026-11-30, the user: "fix the repack to move
+  page-aligned files"):** on bmds0 the icon pack (2.8 MB, `share/icons/bmds.icons`, 64-byte
+  aligned, not on pages as first thought) sat at 0x573000 with 1,412 KB free below it and
+  1,859 KB above: an update changing it was refused, no run holding the new one, and `rom repack`
+  failed `NoSpace` (packed, it overlapped its own old place, and no free run held it to go out of
+  the way). Files on 64 KB pages no longer stay where they are either (the same hole below them
+  for good); they pack as the rest. A file in its own way still goes to free space first; where no
+  run holds it, its sectors **slide** (`RomEditor::slide()`) down to the first whole free sector, a
+  chunk at a time, each as long as the distance down, so each chunk lands only on bytes already
+  copied lower and the chunk being copied is untouched; read back, the whole checked against its
+  hash, then a version. No file before it shares its first sector (packing put them below); one
+  after it sharing its last is copied along, harmlessly, and never written. The one change that
+  isn't a copy first: until that version the tree's file is its old place with its first chunks
+  overwritten. It resumes: recovery keeps itself the boot partition and the request file until the
+  repack ends (and reads nothing from `/rom`), so a cut boots recovery again, which repacks again
+  and finds the chunks already moved by the file's hash (with c chunks moved, those below and the
+  rest above hash to the file's; the first such c, tried from 0, a running hash of the moved
+  chunks kept). A large file (a page or more) less than a sector above its place stays (going
+  out of its way and back cost bmds0 5.6 MB of writes for 3.6 KB); a smaller one with no run to
+  go to and no sector to slide is left too. An update refused for room it has, split up, now says
+  to repack (`Shortfall`: free after boot at least what is needed). Tests: a page file with a
+  hole below smaller than it and the space full; bmds0's shape (64-byte aligned, mid-sector, the
+  next file sharing its last sector); each slid down, tight, the same bytes, with a cut at 40 or
+  12 places through the repack and once more in its resumption, the next repack finishing it each
+  time; no byte written unerased. On bmds0: the new recovery alone (a package of only it, so the
+  old main firmware's check didn't stand in the way), `rom repack`: the pack slid down, the free
+  space one 3,268 KB run, `rom check` good; then the update applied.
 
 ### 12t. Older packages: format 1 written whole (2026-11-19, found testing 0.4.0)
 

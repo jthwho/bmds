@@ -656,8 +656,14 @@ Error RomEditor::repack(Report &report) {
         report = Report();
         if (!_loaded) return Error::InvalidState;
         if (_booted != nullptr) return Error::InvalidState; // the booted tree can't move
-        // Every round moves a file down for good or out of its own way: bounded by twice the files.
-        for (uint32_t round = 0; round <= 2 * _committed.count() + 2; ++round) {
+        // Files that stay a little above their packed place: in their own way, no free run holding
+        // them, less than a sector to slide (their paths' order, the same in every round's tree).
+        List<uint8_t> stuck;
+        if (stuck.reserve(_committed.count()).isError()) return Error::NoMem;
+        for (uint32_t i = 0; i < _committed.count(); ++i) (void)stuck.append(0);
+        // Every round moves a file down for good or out of its own way, or finds one stuck: bounded
+        // by three times the files.
+        for (uint32_t round = 0; round <= 3 * _committed.count() + 2; ++round) {
                 Error err = buildUsage();
                 if (err.isError()) return err;
                 const uint32_t count = _committed.count();
@@ -675,13 +681,10 @@ Error RomEditor::repack(Report &report) {
                 uint64_t dst = _committed.dataOffset(); // packed below here
                 bool     moving = false;                // files placed this round
                 uint32_t outOfTheWay = UINT32_MAX;      // a file to move to free space first
+                uint64_t outOfTheWayAt = 0;             // where packing puts it
                 for (uint32_t index : order) {
                         const RomImage::Entry e = _committed.entry(index);
                         const uint64_t        end = uint64_t(e.offset) + taken(e);
-                        if (e.alignLog2 >= PageLog2) { // on pages: stays, the rest packs around it
-                                dst = std::max<uint64_t>(dst, end);
-                                continue;
-                        }
                         uint64_t at = alignUp(dst, uint64_t(1) << e.alignLog2);
                         // In a sector a staying file holds: only into its rest, unerased, if that is
                         // erased (0xff) and no file of the tree lies there; else the next sector.
@@ -691,7 +694,9 @@ Error RomEditor::repack(Report &report) {
                                         (_used[at / Sector] & NoErase) != 0 || erasedAndUnused(at, alignUp(at, Sector));
                                 if (!shared) at = alignUp(at, Sector);
                         }
-                        if (at >= e.offset) { // in place (or nothing to gain): stays
+                        // In place, or nothing to gain: a large file less than a sector above its place
+                        // isn't copied out of its own way and back (twice its bytes) for that.
+                        if (at >= e.offset || stuck[index] != 0 || (e.offset - at < Sector && taken(e) >= Page)) {
                                 dst = end;
                                 continue;
                         }
@@ -706,7 +711,10 @@ Error RomEditor::repack(Report &report) {
                         if (blocked) {
                                 // Held by files moved this round (free once it is committed), or by
                                 // itself: commit what there is, or move it out of its own way.
-                                if (!moving && byItself) outOfTheWay = index;
+                                if (!moving && byItself) {
+                                        outOfTheWay = index;
+                                        outOfTheWayAt = alignUp(at, Sector); // a slide's: whole sectors
+                                }
                                 if (moving || byItself) break;
                                 dst = end; // held by a file that stays: this one stays too
                                 continue;
@@ -720,14 +728,28 @@ Error RomEditor::repack(Report &report) {
                         moving = true;
                 }
                 if (!moving && outOfTheWay == UINT32_MAX) return Error::Ok; // packed
+                Report done;
                 if (!moving) {
-                        // Out of its own way: the lowest free run that holds it, as an install's.
-                        (void)sources.append(MemorySource(_committed.entry(outOfTheWay).data));
+                        // Out of its own way: the lowest free run that holds it, as an install's;
+                        // none does (a large file, the free space below and above it): its
+                        // sectors slid down over its own old place.
+                        const RomImage::Entry e = _committed.entry(outOfTheWay);
+                        (void)sources.append(MemorySource(e.data));
                         planned[outOfTheWay].source = &sources[sources.size() - 1];
                         err = allocate(planned, false);
+                        const uint64_t step = e.offset / Sector * Sector -
+                                              std::min<uint64_t>(outOfTheWayAt, e.offset / Sector * Sector);
+                        if (err == Error::NoSpace && step == 0) {
+                                stuck[outOfTheWay] = 1; // less than a sector to gain: it stays
+                                continue;
+                        }
+                        if (err == Error::NoSpace) {
+                                planned[outOfTheWay].source = nullptr; // kept: its hash, its new place
+                                planned[outOfTheWay].entry.offset = static_cast<uint32_t>(e.offset - step);
+                                err = slide(e, outOfTheWayAt, done);
+                        }
                         if (err.isError()) return err;
                 }
-                Report done;
                 err = writeFiles(planned, done);
                 if (err.isOk()) err = commit(planned, Span<const uint8_t>(), done);
                 if (err.isError()) return err;
@@ -735,6 +757,92 @@ Error RomEditor::repack(Report &report) {
                 report.bytesWritten += done.bytesWritten;
                 report.sequence = done.sequence;
         }
+        return Error::Ok;
+}
+
+// File @p e's sectors (its first to its last) moved down to sector @p toSector over its own old
+// place, where no free run holds it whole (§12s): a chunk at a time, each as long as the distance
+// down, so each lands only on bytes already copied lower and the chunk it copies is untouched. No
+// file before it shares its first sector (packing put them all below @p toSector); one after it
+// sharing its last is copied along, harmless (the new place's padding), and never written: the
+// sectors written end a whole step below that one. Not a copy first as every other change is:
+// until the version that follows, the tree's file is its old place, its first chunks overwritten.
+// So it resumes: recovery repacks again at the next boot (the request stays), and the chunks
+// already moved are found by the file's hash (those below, moved, and the rest, not yet, are the
+// file's bytes).
+Error RomEditor::slide(const RomImage::Entry &e, uint64_t toSector, Report &report) {
+        const uint64_t from = e.offset, size = e.data.size();
+        const uint64_t first = from / Sector * Sector, last = alignUp(from + taken(e), Sector);
+        if (toSector % Sector != 0 || toSector >= first || size == 0) return Error::Invalid;
+        const uint64_t step = first - toSector, span = last - first, to = from - step;
+        const uint64_t chunks = (span + step - 1) / step;
+        // The file's offset where chunk @p c begins (the bytes before it moved, the rest not yet).
+        const auto boundary = [&](uint64_t c) {
+                const uint64_t at = first + c * step;
+                return at <= from ? 0 : std::min(at - from, size);
+        };
+        Block buf(MemSpace::Internal, 2 * ChunkBytes);
+        if (buf.data == nullptr) return Error::NoMem;
+        uint8_t *const in = buf.data;
+        uint8_t *const back = buf.data + ChunkBytes;
+        // The file's bytes [@p start, @p end) as they lie at @p base + offset, into @p h (from the chip).
+        auto hash = [&](Blake2s &h, uint64_t base, uint64_t start, uint64_t end) -> Error {
+                for (uint64_t i = start; i < end;) {
+                        const size_t n = static_cast<size_t>(std::min<uint64_t>(end - i, ChunkBytes));
+                        const Error  err = _flash.read(static_cast<uint32_t>(base + i), WritableByteSpan(in, n));
+                        if (err.isError()) return err;
+                        h.update(in, n);
+                        i += n;
+                }
+                return Error::Ok;
+        };
+        const auto matches = [&](Blake2s &h) {
+                uint8_t digest[RomImage::HashBytes];
+                h.final(digest);
+                return e.hash.size() == sizeof(digest) && std::memcmp(digest, e.hash.data(), sizeof(digest)) == 0;
+        };
+        // Where a cut left it: the first chunk not yet moved (all of them: moved, not committed).
+        uint64_t resume = UINT64_MAX;
+        Blake2s  moved; // the bytes before chunk c, where they go
+        for (uint64_t c = 0; c <= chunks && resume == UINT64_MAX; ++c) {
+                Blake2s h = moved;
+                Error   err = hash(h, from, boundary(c), size);
+                if (err.isError()) return err;
+                if (matches(h)) resume = c;
+                if (c < chunks) {
+                        err = hash(moved, to, boundary(c), boundary(c + 1));
+                        if (err.isError()) return err;
+                }
+        }
+        if (resume == UINT64_MAX) return Error::CorruptData; // neither where it was nor moved
+        const uint64_t total = span - std::min(span, resume * step);
+        uint64_t       done = 0;
+        tell(0, total);
+        for (uint64_t c = resume; c < chunks; ++c) {
+                const uint64_t src = first + c * step;
+                const uint64_t n = std::min(step, last - src);
+                // Where it goes: the chunk below's old place, copied already (the first: free).
+                Error err = eraseRun(src - step, n);
+                for (uint64_t i = 0; i < n && err.isOk();) {
+                        const size_t k = static_cast<size_t>(std::min<uint64_t>(n - i, ChunkBytes));
+                        const auto   dst = static_cast<uint32_t>(src - step + i);
+                        err = _flash.read(static_cast<uint32_t>(src + i), WritableByteSpan(in, k));
+                        if (err.isOk()) err = _flash.write(dst, ByteSpan(in, k));
+                        if (err.isOk()) err = _flash.read(dst, WritableByteSpan(back, k));
+                        if (err.isOk() && std::memcmp(in, back, k) != 0) err = Error::IoError;
+                        i += k;
+                        done += k;
+                        tell(done, total);
+                }
+                if (err.isError()) return err;
+        }
+        // All of it where it goes, before a version says so.
+        Blake2s     whole;
+        const Error err = hash(whole, to, 0, size);
+        if (err.isError()) return err;
+        if (!matches(whole)) return Error::IoError;
+        ++report.written;
+        report.bytesWritten += size;
         return Error::Ok;
 }
 

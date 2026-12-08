@@ -453,8 +453,24 @@ Either
   reach into. On the Tab5: a tap 6 px below Settings' Choose… opened its dialog, 12 px below
   did nothing; the General page is ~110 px shorter; a tap beside the open drawer still closes
   it.)
-- [ ] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
+- [~] 10. Checked on the Tab5 both ways up with the card's applications, with and without the Tab5
   Keyboard and a USB mouse; bmds0 unchanged.
+  (2026-11-30: the 15 applications on Home's grid (Files, Format, Settings, System Monitor,
+  Terminal, Updater, Edit, Text Editor, Preso, Image Viewer, Media Player, Patchbay, Blocks, Doom,
+  Lucky Duck) each opened from the grid maximized in portrait and in landscape, and closed; no
+  crash, no stack short. Found and fixed: status bars' fixed fields were scaled twice (the
+  applications passed `UiScale::PxColumn{N}` where `addField()` takes logical pixels: 1.75² at
+  175 %, Media Player's "Stopped" cut); a toolbar too narrow for its buttons' texts (Files in
+  portrait) now shows their icons alone, the texts their tooltips (`Button::setTextShown()`);
+  System Monitor's Overview squeezed its problems list to less than its header in landscape (the
+  graphs now share the room, from 48 logical px). Desktop mode on the Tab5 (`wm/tablet-mode off`,
+  as a keyboard and a mouse make it): the bar with Apps and window buttons, framed windows.
+  Left: Lucky Duck (bmds-apps) draws at a fixed size and is cut at both sides in portrait;
+  with the real Tab5 Keyboard and a USB mouse attached (the user's hands). bmds0: its update was
+  refused, the new `share/icons/bmds.icons` (2.8 MB, changed by step 1's icons) finding no free
+  run that long, and `rom repack` couldn't gather one; the repack now slides a large file down
+  over its own place (devplan/rom.md §12s), and bmds0 took the update: its desktop as before at
+  100 %, the Files toolbar's buttons icons alone in its 640-pixel window.)
 
 ## 6. ABI
 
