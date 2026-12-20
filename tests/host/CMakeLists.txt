@@ -249,6 +249,16 @@ target_compile_definitions(bmds_host_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_
         BMDS_FONTS_TEST_DIR="${CMAKE_CURRENT_LIST_DIR}/fonts"
         BMDS_SPEECH_DIR="${BMDS_ROOT}/thirdparty/svox-pico/lang"
         BMDS_COMPAT_DIR="${CMAKE_CURRENT_LIST_DIR}/../compat")
+# The fonts and the voices the tests read are kept in Git LFS (.gitattributes): before 'git lfs pull'
+# a checkout has small text pointers in their place, which the tests would take for the files
+# (fonts that don't open, voices that don't load). Refused here, as the icons' PNGs are.
+file(GLOB BMDS_TEST_LFS_FILES ${BMDS_ROOT}/thirdparty/plex/fonts/*.ttf ${BMDS_ROOT}/thirdparty/svox-pico/lang/*.bin)
+foreach(lfs_file IN LISTS BMDS_TEST_LFS_FILES)
+        file(READ "${lfs_file}" lfs_start LIMIT 23 HEX)
+        if(lfs_start STREQUAL "76657273696f6e2068747470733a2f2f6769742d6c6673") # "version https://git-lfs"
+                message(FATAL_ERROR "${lfs_file} is a Git LFS pointer, not the file (git lfs pull)")
+        endif()
+endforeach()
 # The time zone database built from thirdparty/tzdata (devplan/time.md §9), as
 # the distribution builds it, when the host has zic: its every zone is tested.
 find_program(BMDS_ZIC zic PATHS /usr/sbin /sbin)
@@ -306,6 +316,13 @@ if(Python3_Interpreter_FOUND)
                 BMDS_ROOT_DIR="${BMDS_ROOT}")
         add_test(NAME rom_icon_names COMMAND ${Python3_EXECUTABLE} ${BMDS_MKROM} check ${BMDS_ICONS_LIST}
                  ${BMDS_ROOT}/flash ${BMDS_ROOT}/dist ${BMDS_ROOT}/rom)
+        # A Git LFS pointer where a file should be (a voice, a font, without 'git lfs pull') is refused,
+        # not packed as the file.
+        file(WRITE ${BMDS_ROM_OUT}/lfs-pointer.bin
+             "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 634996\n")
+        add_test(NAME rom_refuses_lfs_pointers COMMAND ${Python3_EXECUTABLE} ${BMDS_MKROM} image
+                 ${BMDS_ROM_OUT}/lfs-pointer.rom --file share/speech/voice.bin=${BMDS_ROM_OUT}/lfs-pointer.bin)
+        set_tests_properties(rom_refuses_lfs_pointers PROPERTIES PASS_REGULAR_EXPRESSION "a Git LFS pointer")
 endif()
 # libbmdsgui's transport is a given fd on the host (devplan/guiprograms.md §8).
 set_source_files_properties(${BMDS_ROOT}/sdk/gui/gui.c PROPERTIES COMPILE_DEFINITIONS BMDS_GUI_HOST)

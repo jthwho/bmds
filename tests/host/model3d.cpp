@@ -412,9 +412,9 @@ TEST_CASE("3d models: fuzzed files are refused or safe to draw") {
         wire.pixel = flat.pixel = 7;
 
         std::mt19937 rng(1234);
-        uint32_t     loaded = 0, tries = 0;
+        uint32_t     loaded = 0;
         for (const File *source : {&cube, &teapot}) {
-                for (int round = 0; round < 3000; ++round, ++tries) {
+                for (int round = 0; round < 3000; ++round) {
                         File f = *source;
                         // Mostly the headers and tables (where offsets and counts are), some anywhere.
                         const int changes = 1 + int(rng() % 4);

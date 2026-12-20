@@ -73,22 +73,30 @@ namespace {
                 return ByteSpan(reinterpret_cast<const uint8_t *>(s.data()), s.size());
         }
 
-        // Puts all of @p text, rendering whenever Pico's input is full; the samples made.
-        std::vector<int16_t> say(Speaker &speaker, const std::string &text) {
-                std::vector<int16_t> out;
-                int16_t              block[300];
-                size_t               at = 0;
+        // Puts all of @p text, rendering whenever Pico's input is full: the samples made, into
+        // @p out. Ends at the first error: a failed REQUIRE doesn't end a test here (doctest without
+        // exceptions), so a loop that only checked with one would never end on a speaker that fails.
+        Error sayInto(Speaker &speaker, const std::string &text, std::vector<int16_t> &out) {
+                int16_t block[300];
+                size_t  at = 0;
                 for (;;) {
                         if (at < text.size()) {
                                 auto [n, err] = speaker.put(bytes(text.substr(at)));
-                                REQUIRE(err.isOk());
+                                if (err.isError()) return err;
                                 at += n;
                         }
                         auto [made, rerr] = speaker.render(bmds::Span<int16_t>(block, 300));
-                        REQUIRE(rerr.isOk());
+                        if (rerr.isError()) return rerr;
                         out.insert(out.end(), block, block + made);
-                        if (made == 0 && at == text.size()) return out;
+                        if (made == 0 && at == text.size()) return Error::Ok;
                 }
+        }
+
+        // All of @p text said: the samples made.
+        std::vector<int16_t> say(Speaker &speaker, const std::string &text) {
+                std::vector<int16_t> out;
+                REQUIRE(sayInto(speaker, text, out).isOk());
+                return out;
         }
 
         // Says @p text to its end (a NUL after it).
@@ -289,6 +297,10 @@ TEST_CASE("speech: not open") {
         CHECK(speaker.put(bytes("x")).error() == Error::InvalidState);
         CHECK(speaker.render(bmds::Span<int16_t>(block, 4)).error() == Error::InvalidState);
         CHECK(speaker.setProsody({}) == Error::InvalidState);
+        // And the tests' own loop ends on it (it never ended on a speaker that failed to open).
+        std::vector<int16_t> out;
+        CHECK(sayInto(speaker, "x", out) == Error::InvalidState);
+        CHECK(out.empty());
         speaker.reset();
         speaker.close();
 }

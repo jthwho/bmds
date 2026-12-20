@@ -81,6 +81,8 @@ MAX_PATH = 255
 MAX_ALIGN = 1 << 24
 FLAG_SYSTEM = 1
 LINK_COOKIE = b"!<symlink>"
+# How a Git LFS pointer file starts: what a checkout has in a file's place before 'git lfs pull'.
+LFS_POINTER = b"version https://git-lfs.github.com/spec/v1\n"
 
 ICON_HEADER = 48
 ICON_ROW = 24
@@ -150,6 +152,8 @@ def build_image(out, files, dirs, links, aligns, manifest_header, max_bytes, log
         nonlocal newest
         with open(src, "rb") as f:
             data = f.read()
+        if data.startswith(LFS_POINTER):
+            die("%s is a Git LFS pointer, not the file (git lfs pull)" % src)
         newest = max(newest, int(os.stat(src).st_mtime))
         add(dest, data, 0)
 

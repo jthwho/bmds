@@ -345,7 +345,9 @@ ROM; the device may be reformatted. It comes before `mediaplayer.md` step 3.
     `image` (a tree from `--dir`, `--file`, `--link`; `--mappable` globs; `--hash-header` writes
     the content hash as a header for the firmware), `icons` (`bmds.icons` and `bmds.LICENSES`
     from `rom/icons.list`, the PNGs decoded by its own reader: 8-bit RGBA, every filter, as
-    `tools/render-icons` writes them), `iconid` (`bmds/iconid.h`) and `check`.
+    `tools/render-icons` writes them), `iconid` (`bmds/iconid.h`) and `check`. `image` refuses a
+    Git LFS pointer where a file should be (a voice, a font, a pattern before `git lfs pull`), as
+    `icons` does a PNG that isn't one: packed, it would be a 130-byte "voice" in a ROM that builds.
   - **`bmds_core`:** `RomImage` (`BMRO`) and `IconPack` (`BMIC`), pure; `open()` checks
     everything once (linear, no allocation).
   - **`bmds_fs`:** `BlockDevice::mapped()` (empty by default); `MemoryBlockDevice` (read-only,
