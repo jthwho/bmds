@@ -364,10 +364,11 @@ enum class BoardAudioCodec : uint8_t {
         Es8388, ///< Everest ES8388 stereo codec (played only: its inputs aren't the board's capture).
 };
 
-/** @brief Capture chips beside the codec, on its I2S bus. */
+/** @brief What the board captures with, on its I2S data-in line. */
 enum class BoardAudioAdc : uint8_t {
-        None,   ///< None (the codec's own ADC, if any).
-        Es7210, ///< Everest ES7210: four inputs in TDM on the I2S data-in line.
+        None,   ///< Nothing (the board doesn't capture).
+        Es7210, ///< Everest ES7210 beside the codec: four inputs in TDM.
+        Es8311, ///< The ES8311 codec's own ADC: one analog mic input (`devplan/audio.md` §29).
 };
 
 /** @brief I2S audio codec. */
@@ -607,6 +608,7 @@ namespace Detail {
                 if (b.display.link == BoardDisplayLink::Panel && b.display.panels.size() == 0) return false;
                 if (b.keyboard.chip != BoardKeyboardChip::None && b.keyboard.i2c >= b.i2c.size()) return false;
                 if (b.audio.codec != BoardAudioCodec::None && b.audio.i2c >= b.i2c.size()) return false;
+                if (b.audio.adc == BoardAudioAdc::Es8311 && b.audio.codec != BoardAudioCodec::Es8311) return false;
                 return true;
         }
 
@@ -615,7 +617,8 @@ namespace Detail {
 static_assert(Detail::boardPinsSorted(board()), "the board's pins must be listed once each, by GPIO number");
 static_assert(Detail::boardLinesValid(board()),
               "a board line names both a GPIO and an expander, or an expander the board hasn't");
-static_assert(Detail::boardBusesValid(board()), "too many buses or expanders, or a device on a bus the board hasn't");
+static_assert(Detail::boardBusesValid(board()),
+              "too many buses or expanders, a device on a bus the board hasn't, or an ES8311 ADC with another codec");
 static_assert(Detail::boardDevicePinsListed(board()), "a GPIO the board's devices use is missing from its pins");
 static_assert(Detail::boardConnectorPinsListed(board()), "a connector's GPIO is missing from the board's pins");
 

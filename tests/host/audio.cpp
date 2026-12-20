@@ -20,6 +20,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <bmds/audioadc.h>
 #include <bmds/audiocontrol.h>
 #include <bmds/audiomix.h>
 #include <bmds/audiostream.h>
@@ -243,6 +244,75 @@ TEST_CASE("Es8311: DAC volume register mapping") {
         CHECK(R::volumeRegister(150) == 0xc2);
         for (int reg = 0; reg <= 0xff; ++reg)
                 CHECK(R::volumeRegister(R::volumeCentiDb(static_cast<uint8_t>(reg))) == reg);
+}
+
+TEST_CASE("Es8311: a mic gain is the PGA in 3 dB steps, then the ADC volume") {
+        auto check = [](int32_t centiDb, uint8_t input, uint8_t volume) {
+                const R::MicGain g = R::micGain(centiDb);
+                CHECK(g.adcInput == input);
+                CHECK(g.adcVolume == volume);
+        };
+        check(0, 0x10, 0xbf);    // MIC1, analog, no gain; the volume at 0 dB
+        check(-500, 0x10, 0xbf); // clamped
+        check(300, 0x11, 0xbf);  // one PGA step
+        check(450, 0x11, 0xc2);  // and 1.5 dB of volume
+        check(3000, 0x1a, 0xbf); // Espressif's default: the PGA at 30 dB (0x14 = 0x1a)
+        check(3700, 0x1a, 0xcd); // `headset-gain`'s most: 30 dB, then 7 dB more
+        check(R::MaxMicGainCentiDb, 0x1a, 0xff);
+        check(99999, 0x1a, 0xff); // clamped
+        check(3125, 0x1a, 0xc1);  // 1.25 dB over the PGA: rounds down to 1 dB
+        for (int32_t c = 0; c <= R::MaxMicGainCentiDb; c += 25) {
+                const R::MicGain g = R::micGain(c);
+                const int32_t    got = (g.adcInput & 0x0f) * 300 + R::volumeCentiDb(g.adcVolume);
+                CHECK((g.adcInput & 0xf0) == R::AdcInputMic1);
+                CHECK((g.adcInput & 0x0f) <= 10);
+                CHECK(got <= c);
+                CHECK(c - got < 50);
+        }
+}
+
+TEST_CASE("CaptureLayout: each chip's slots to the raw inputs") {
+        using bmds::CaptureLayout;
+        namespace L = bmds::CaptureLayouts;
+        float raw[2 * CaptureLayout::Inputs];
+        {
+                // The ES7210: MIC1, MIC3 (the loopback), MIC2, MIC4 (the headset mic), 16-bit.
+                CHECK(L::Es7210.frameBytes() == 8);
+                const int16_t in[] = {16384, -8192, 4096, -32768, 0, 32767, -16384, 8192};
+                L::Es7210.toRaw(in, 2, raw);
+                CHECK(raw[CaptureLayout::Mic1] == 0.5f);
+                CHECK(raw[CaptureLayout::Mic2] == 0.125f);
+                CHECK(raw[CaptureLayout::Loopback] == -0.25f);
+                CHECK(raw[CaptureLayout::Headset] == -1.0f);
+                CHECK(raw[4 + CaptureLayout::Mic1] == 0.0f);
+                CHECK(raw[4 + CaptureLayout::Mic2] == -0.5f);
+                CHECK(raw[4 + CaptureLayout::Loopback] == 32767.0f / 32768.0f);
+                CHECK(raw[4 + CaptureLayout::Headset] == 0.25f);
+                for (size_t i = 0; i < CaptureLayout::Inputs; ++i) CHECK(L::Es7210.has(i));
+        }
+        {
+                // The ES8311: the ADC (the jack's mic) left, the DAC's data right, 32-bit; no mics.
+                CHECK(L::Es8311.frameBytes() == 8);
+                const int32_t in[] = {0x40000000, -0x20000000, INT32_MIN, 0x10000000};
+                for (float &f : raw) f = 9.0f; // every input written, the absent ones 0
+                L::Es8311.toRaw(in, 2, raw);
+                CHECK(raw[CaptureLayout::Mic1] == 0.0f);
+                CHECK(raw[CaptureLayout::Mic2] == 0.0f);
+                CHECK(raw[CaptureLayout::Loopback] == -0.25f);
+                CHECK(raw[CaptureLayout::Headset] == 0.5f);
+                CHECK(raw[4 + CaptureLayout::Mic1] == 0.0f);
+                CHECK(raw[4 + CaptureLayout::Mic2] == 0.0f);
+                CHECK(raw[4 + CaptureLayout::Loopback] == 0.125f);
+                CHECK(raw[4 + CaptureLayout::Headset] == -1.0f);
+                CHECK(!L::Es8311.has(CaptureLayout::Mic1));
+                CHECK(!L::Es8311.has(CaptureLayout::Mic2));
+                CHECK(L::Es8311.has(CaptureLayout::Loopback));
+                CHECK(L::Es8311.has(CaptureLayout::Headset));
+                CHECK(!L::Es8311.has(CaptureLayout::Inputs));
+        }
+        // Both fill playback's 64 BCLKs, as the capture channel needs.
+        CHECK(L::Es7210.slots * L::Es7210.slotBits == 64);
+        CHECK(L::Es8311.slots * L::Es8311.slotBits == 64);
 }
 
 TEST_CASE("Es8388: DAC and output volume registers, clock ratios") {

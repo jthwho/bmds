@@ -106,6 +106,28 @@ namespace Es8311Regs {
         /** @brief The volume 0x32 value @p reg sets, in hundredths of a dB. */
         int32_t volumeCentiDb(uint8_t reg);
 
+        /** @brief 0x14: the analog MIC1P/MIC1N input (LINSEL), the PGA's gain in bits 3:0 (§10.1). */
+        inline constexpr uint8_t AdcInputMic1 = 0x10;
+        /** @brief The PGA's most: 30 dB, in 3 dB steps (§10.1). */
+        inline constexpr int32_t MaxPgaCentiDb = 3000;
+        /** @brief 0x17 at 0 dB: 0.5 dB a step as the DAC's, up to +32 dB (§10.3.2; Espressif's 0xbf). */
+        inline constexpr uint8_t AdcVolumeZeroDb = 0xbf;
+        /** @brief The most `micGain()` makes: the PGA's, then the ADC volume's. */
+        inline constexpr int32_t MaxMicGainCentiDb = MaxPgaCentiDb + MaxVolumeCentiDb;
+
+        /** @brief A mic gain's two registers (devplan/audio.md §29). */
+        struct MicGain {
+                        uint8_t adcInput = 0;  ///< 0x14: MIC1, analog, the PGA's gain.
+                        uint8_t adcVolume = 0; ///< 0x17: the ADC's digital volume.
+        };
+
+        /**
+         * @brief The registers for a mic gain of @p centiDb (clamped to 0 to `MaxMicGainCentiDb`):
+         *        the PGA in 3 dB steps up to 30 dB, the ADC's volume for the rest (rounded down to
+         *        0.5 dB).
+         */
+        MicGain micGain(int32_t centiDb);
+
 } // namespace Es8311Regs
 
 BMDS_NAMESPACE_END

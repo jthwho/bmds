@@ -527,7 +527,9 @@ Plan: [`input.md`](input.md).
     patched and fuzzed; `Speaker`) and 2 (`Voices`, `say`, the settings, the ROM; measured: 6×
     real time, a sixth of a core speaking, the voice kept in place) and 3 (slots 114-115, `bmds_say`,
     `progtest speech`, the `speak` example) done. Next: the voices package (step 4).
-  - [ ] 9. Capture and `record` (after the loopback cable), then the pedal work.
+  - [ ] 9. Capture and `record` (after the loopback cable), then the pedal work. The Olimex's
+    capture written (`audio.md` §29, 2026-12-21: the ES8311's own ADC, the jack's mic), not yet
+    run on the board.
   - [ ] 10. AES67 and USB audio (after the network stack).
 - [ ] Network (`network.md`, designed 2026-10-10; the user's requirements and decisions):
   Ethernet on `eth0`, vendored lwIP under the kernel's own BSD sockets (musl's Linux calls),

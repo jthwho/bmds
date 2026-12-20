@@ -59,6 +59,17 @@ namespace Es8311Regs {
                 return (static_cast<int32_t>(reg) - 0xbf) * 50;
         }
 
+        MicGain micGain(int32_t centiDb) {
+                if (centiDb < 0) centiDb = 0;
+                if (centiDb > MaxMicGainCentiDb) centiDb = MaxMicGainCentiDb;
+                int32_t steps = centiDb / 300;
+                if (steps > MaxPgaCentiDb / 300) steps = MaxPgaCentiDb / 300;
+                MicGain g;
+                g.adcInput = static_cast<uint8_t>(AdcInputMic1 | steps);
+                g.adcVolume = static_cast<uint8_t>(AdcVolumeZeroDb + (centiDb - steps * 300) / 50);
+                return g;
+        }
+
 } // namespace Es8311Regs
 
 BMDS_NAMESPACE_END

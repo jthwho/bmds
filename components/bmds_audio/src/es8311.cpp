@@ -47,6 +47,13 @@ namespace {
         }();
 
         constexpr uint8_t SdpWord32 = 0x10; // SDP_*_WL = 100: 32-bit words, I2S format (§7)
+        constexpr uint8_t SdpMute = 0x40;   // SDP_*_MUTE (§7)
+
+        // Capture (devplan/audio.md §29): Espressif's values.
+        constexpr uint8_t AdcPowerOn = 0x02;    // 0x0E: the PGA and the ADC modulator on
+        constexpr uint8_t AdcRampOn = 0x40;     // 0x15: the ADC's ramp
+        constexpr uint8_t GpioDefault = 0x08;   // 0x44 as start() leaves it (ASDOUT: the ADC)
+        constexpr uint8_t GpioAdcAndDac = 0x58; // 0x44: the ADC in the left slot, the DAC's data right
 
 } // namespace
 
@@ -120,6 +127,7 @@ Error Es8311::put(uint8_t reg, uint8_t value, const char *what) {
 
 Error Es8311::start(uint32_t mclkHz, uint32_t rateHz) {
         _running = false;
+        _capturing = false; // the reset below takes the ADC back to playback's settings
         _fault = {};
         auto [plan, perr] = R::clockPlan(mclkHz, rateHz);
         if (perr.isError()) {
@@ -152,9 +160,9 @@ Error Es8311::start(uint32_t mclkHz, uint32_t rateHz) {
                 {R::Reset, 0x80},       // CSM on, slave, resets released (§9.1, §8.2)
                 {R::ClkManager1, 0x3f}, // MCLK from the MCLK pin, every clock on (§8.3)
                 {R::SdpIn, static_cast<uint8_t>((_values[DacSlot] != 0 ? 0x80 : 0x00) | SdpWord32)},
-                {R::SdpOut, static_cast<uint8_t>(0x40 | SdpWord32)}, // ADC out muted: playback only
-                {R::Output, 0x10},                                   // Espressif: the headphone drive on
-                {R::AdcHpf1, 0x0a},                                  // Espressif
+                {R::SdpOut, static_cast<uint8_t>(SdpMute | SdpWord32)}, // ADC out muted: playback only
+                {R::Output, 0x10},                                      // Espressif: the headphone drive on
+                {R::AdcHpf1, 0x0a},                                     // Espressif
                 {R::AdcEq, 0x6a},    // Espressif: ADC EQ bypassed, DC offset held (§10.3)
                 {R::Power, 0x01},    // analog on, VMID normal charge (§9.2)
                 {R::PowerDac, 0x00}, // DAC on (bit 1, §11)
@@ -179,6 +187,7 @@ Error Es8311::start(uint32_t mclkHz, uint32_t rateHz) {
 Error Es8311::stop() {
         if (_device == nullptr) return Error::Ok;
         _running = false;
+        _capturing = false;
         // Mute, then the DAC off, the digital side reset with CSM off and the
         // clocks gated (§9.1). The analog side and VMID stay up: powering them
         // down (0x0D = 0xFC, §9.2) drops both outputs by half the supply, which
@@ -191,6 +200,57 @@ Error Es8311::stop() {
         if (err.isOk()) err = put(R::Reset, 0x1f, "stop");
         if (err.isOk()) err = put(R::ClkManager1, 0x00, "stop");
         return err;
+}
+
+Error Es8311::startCapture() {
+        if (!_running || _device == nullptr) return Error::InvalidState;
+        if (!_capturing) {
+                auto [power, err] = _device->readRegister(R::PowerAdc, TimeoutMs);
+                if (err.isError()) {
+                        _fault = {err, R::PowerAdc, 0, 0, "capture"};
+                        return err;
+                }
+                _adcPowerIdle = power;
+        }
+        const R::MicGain g = R::micGain(_captureGain);
+        const uint8_t    steps[][2] = {
+                {R::PowerAdc, AdcPowerOn},   {R::AdcInput, g.adcInput},
+                {R::AdcVolume, g.adcVolume}, {R::AdcRamp, AdcRampOn},
+                {R::Gpio, GpioAdcAndDac},    {R::SdpOut, SdpWord32}, // unmuted, 32-bit words as playback's
+        };
+        for (const auto &s : steps) {
+                const Error err = put(s[0], s[1], "capture");
+                if (err.isError()) return err;
+        }
+        _capturing = true;
+        return Error::Ok;
+}
+
+Error Es8311::stopCapture() {
+        if (!_capturing) return Error::Ok;
+        _capturing = false;
+        Error err = put(R::SdpOut, static_cast<uint8_t>(SdpMute | SdpWord32), "capture stop");
+        if (err.isOk()) err = put(R::AdcVolume, 0x00, "capture stop");
+        if (err.isOk()) err = put(R::Gpio, GpioDefault, "capture stop");
+        if (err.isOk()) err = put(R::PowerAdc, _adcPowerIdle, "capture stop");
+        return err;
+}
+
+Error Es8311::setCaptureGain(int32_t centiDb) {
+        _captureGain = centiDb;
+        if (!_capturing) return Error::Ok;
+        const R::MicGain g = R::micGain(centiDb);
+        Error            err = put(R::AdcInput, g.adcInput, "capture gain");
+        if (err.isOk()) err = put(R::AdcVolume, g.adcVolume, "capture gain");
+        return err;
+}
+
+const CaptureLayout &Es8311Adc::layout() const {
+        return CaptureLayouts::Es8311;
+}
+
+Error Es8311Adc::setGain(size_t input, int32_t centiDb) {
+        return input == CaptureLayout::Headset ? _codec.setCaptureGain(centiDb) : Error::Ok;
 }
 
 Span<const AudioControl> Es8311::controls() const {

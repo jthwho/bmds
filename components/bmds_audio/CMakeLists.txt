@@ -15,6 +15,7 @@
 include(${CMAKE_CURRENT_LIST_DIR}/codecs.cmake)
 
 set(BMDS_AUDIO_PORTABLE_SRCS
+        src/audioadc.cpp
         src/audiocontrol.cpp
         src/audiomix.cpp
         src/audiostream.cpp

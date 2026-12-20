@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <bmds/audioadc.h>
 #include <bmds/config.h>
 #include <bmds/error.h>
 #include <bmds/es7210regs.h>
@@ -22,7 +23,7 @@ BMDS_NAMESPACE_BEGIN
  *
  * Thread safety: not thread-safe; the audio device calls it under its lock.
  */
-class Es7210 {
+class Es7210 final : public AudioAdc {
         public:
                 /** @brief Its inputs. */
                 static constexpr size_t Inputs = 4;
@@ -32,12 +33,18 @@ class Es7210 {
                 Es7210(const Es7210 &) = delete;
                 Es7210 &operator=(const Es7210 &) = delete;
 
+                /** @brief Returns "ES7210". */
+                const char *name() const override { return "ES7210"; }
+
+                /** @brief Its frame: four 16-bit slots, MIC1, MIC3, MIC2, MIC4 (`devplan/audio.md` §28). */
+                const CaptureLayout &layout() const override;
+
                 /**
                  * @brief Reads its identity.
                  * @return `Ok`, `DeviceError` (another chip), or the bus's error.
                  * @blocking
                  */
-                Error attach();
+                Error attach() override;
 
                 /** @brief Returns the chip id read at `attach()` (0x7210). */
                 uint16_t chipId() const { return _chipId; }
@@ -49,22 +56,22 @@ class Es7210 {
                  *         back wrong), or the bus's error.
                  * @blocking
                  */
-                Error start(uint32_t mclkHz, uint32_t rateHz);
+                Error start(uint32_t mclkHz, uint32_t rateHz) override;
 
                 /** @brief Powers its inputs and ADCs down. @blocking */
-                Error stop();
+                Error stop() override;
 
                 /** @brief Returns true between `start()` and `stop()`. */
-                bool isRunning() const { return _running; }
+                bool isRunning() const override { return _running; }
 
                 /** @brief Sets input @p input's gain (hundredths of a dB), at once if running. @blocking */
-                Error setGain(size_t input, int32_t centiDb);
+                Error setGain(size_t input, int32_t centiDb) override;
 
                 /** @brief Returns input @p input's gain as set (hundredths of a dB). */
                 int32_t gain(size_t input) const;
 
                 /** @brief Returns the register that failed last, or -1. */
-                int16_t faultRegister() const { return _faultReg; }
+                int16_t faultRegister() const override { return _faultReg; }
 
         private:
                 static constexpr unsigned int TimeoutMs = 50;

@@ -3244,7 +3244,7 @@ duplex; a full ring drops its oldest frames; a capture fd may ask for all four i
 - **In the kernel:** the capture DMA (I2S1) interrupts once a period of its own; each period's
   frames go to every capture stream's ring (each converts and resamples its
   own), and to the real-time clients' `in`. Capture keeps the device running as playback does.
-- **Not yet:** the Olimex's ES8311 has an ADC too (a mic input); the same calls cover it later.
+- **The Olimex:** its ES8311's ADC (the jack's mic), the same calls: §29.
 - **Settled (was open):** capture's channel is made only while something captures (I2S1, above).
 
 **As built (2026-11-24):**
@@ -3282,3 +3282,47 @@ duplex; a full ring drops its oldest frames; a capture fd may ask for all four i
   over 10 clicks, the same at 240- and 64-frame periods). A duplex real-time client adds its
   buffering (the DMA's 3 periods queued, up to one more where the two directions' periods meet):
   4.5 to 5.9 ms in to out at 64 frames, 15.5 to 20.5 ms at 240. bmds0: `NotSupported`.
+
+## 29. The Olimex's capture: the ES8311's own ADC (design, 2026-12-21)
+
+§28's "Not yet". The Olimex board's ES8311 has one ADC: the jack's microphone contact, biased into
+MIC1P with MIC1N AC-coupled to the same bias (`docs/boards/olimex-esp32p4-pc.md`), out on ASDOUT to
+GPIO11, the board's `din`. Asked for in issue #4 (a voice-messaging terminal on the Olimex); the
+LilyGO T-Display P4 has the same codec.
+
+**Not yet run on a board** (written without one): every register value below is Espressif's
+(esp_codec_dev's es8311.c), the conversion and the gain arithmetic host-tested, the rest to be
+checked on the Olimex with `audio levels`, `audio loopback`, `record` and `progtest audio`.
+
+- **No new ABI.** Capture is §28's: `/dev/dspN` opened to read, one or two channels, or four raw.
+  The raw channels keep their order (mic 1, mic 2, the loopback, the headset mic); `inputs` says
+  `BMDS_AUDIO_INPUT_NONE` for the two built-in mics the board hasn't, so four raw report
+  `NONE | NONE << 4 | LOOPBACK << 8 | HEADSET << 12`. One or two channels always take the jack's
+  mic (`HEADSET`): there are no built-in mics and no jack detect.
+- **The chip, on the running codec.** The ES8311 is already the device's codec, started with
+  playback, so capture never resets it (`start()` would): `Es8311::startCapture()` writes, with
+  the codec running, 0x0E = 0x02 (the PGA and the ADC modulator on), 0x14 = MIC1, analog, the PGA's
+  gain, 0x17 the ADC volume, 0x15 = 0x40 (the ADC's ramp), 0x44 = 0x58 (ASDOUT: the ADC in the left
+  slot, the DAC's data in the right) and 0x0A unmuted, 32-bit words as playback's. `stopCapture()`
+  mutes 0x0A, the volume to 0, 0x44 back to 0x08 and 0x0E back to what it read before (playback
+  alone runs on the chip as it ran before this).
+- **The loopback is digital:** the right slot is the DAC's input data (Espressif's echo reference),
+  not the analog output as the Tab5's MIC3 is. An echo canceller gets the same reference; `audio
+  loopback` measures the I2S round trip and the ADC's filters but not the DAC's analog path.
+- **Gain:** `audio/dsp0/headset-gain` (dB, 0 to 37, 30 by default) is the PGA in 3 dB steps up to
+  30, then the ADC's digital volume (0.5 dB) for the rest (`Es8311Regs::micGain()`). The ADC's scale
+  (0x16 = 0x24, 24 dB, written at every start as now) adds to it: to be tuned on the board.
+  `audio/dsp0/input` and `mic-gain` aren't declared (no built-in mics).
+- **The controller:** §28's: I2S1 a slave on playback's BCLK and LRCK, TDM. Both frames are
+  playback's 64 BCLKs (four 16-bit slots there, two 32-bit here), so the slave's clock is the same;
+  the DMA's buffers are the same size (8 bytes a frame).
+- **In the code:** `AudioAdc` (the capture chip: start, stop, gains, its frame) with
+  `CaptureLayout` (the slots, their width, the inputs the board has, and the chip's own loop from
+  its frames to the raw inputs; portable, host-tested) replaces the device's `Es7210 *`. A loop a
+  chip, its slots constants in it, not one loop over a table of slots: on the P4's RISC-V (`-Os`,
+  the instructions a frame counted in the compiler's output, not timed on a board) the table cost
+  the Tab5's capture about 65 against the 24 it took before; a loop of its own takes 21, and the
+  pass that picks the stereo pair 8 more. The ES8311's takes 14. `Es7210` implements it unchanged; `Es8311Adc`
+  wraps the codec. `BoardAudioAdc::Es8311` says the codec's own ADC is the board's capture.
+- **Budget:** what capture costs on the Tab5 (its buffers while something captures); I2S1 claimed
+  at boot on the Olimex too. No RAM while only playing.

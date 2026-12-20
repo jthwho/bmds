@@ -210,6 +210,9 @@ namespace Detail {
                                 .din = 11,
                                 // Drives the codec LDO's CE; pulled up, so powered by default.
                                 .powerOn = {.gpio = 6, .activeLow = false},
+                                // The jack's mic contact into MIC1P/N, out on ASDOUT to `din`
+                                // (devplan/audio.md §29).
+                                .adc = BoardAudioAdc::Es8311,
                         },
                 // No serial number of its own: the chip's factory MAC address.
                 .serial = chipMacSerial,

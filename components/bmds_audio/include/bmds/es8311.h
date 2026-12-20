@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <bmds/audioadc.h>
 #include <bmds/audiocodec.h>
 #include <bmds/board.h>
 #include <bmds/config.h>
@@ -70,6 +71,29 @@ class Es8311 final : public AudioCodec {
                 /** @brief Returns the address. */
                 uint8_t address() const { return _address; }
 
+                /**
+                 * @brief Turns its ADC on and onto ASDOUT, on the running codec without a reset
+                 *        (`devplan/audio.md` §29): the analog MIC1 input at `setCaptureGain()`'s
+                 *        gain in the left slot, the DAC's data in the right.
+                 * @return `Ok`, `InvalidState` (not started), `DeviceError` (a register read back
+                 *         wrong), or the bus's error.
+                 * @blocking
+                 */
+                Error startCapture();
+
+                /** @brief Mutes ASDOUT and puts the ADC back as `startCapture()` found it. @blocking */
+                Error stopCapture();
+
+                /** @brief Returns true between `startCapture()` and `stopCapture()` (or a stop). */
+                bool isCapturing() const { return _capturing; }
+
+                /**
+                 * @brief Sets the mic's gain in hundredths of a dB (`Es8311Regs::micGain()`), at once
+                 *        if capturing.
+                 * @blocking
+                 */
+                Error setCaptureGain(int32_t centiDb);
+
         private:
                 static constexpr unsigned int TimeoutMs = 50;
 
@@ -87,9 +111,37 @@ class Es8311 final : public AudioCodec {
                 uint16_t   _chipId = 0;
                 uint8_t    _version = 0;
                 bool       _running = false;
+                bool       _capturing = false;
+                uint8_t    _adcPowerIdle = 0;   // 0x0E as startCapture() found it
+                int32_t    _captureGain = 3000; // the mic's, hundredths of a dB
                 int32_t    _values[ControlCount];
                 uint8_t    _shadow[Es8311Regs::LastRegister + 1] = {};
                 uint8_t    _written[(Es8311Regs::LastRegister + 1 + 7) / 8] = {};
+};
+
+/**
+ * @brief The ES8311's own ADC as the device's capture chip (`devplan/audio.md` §29): the codec's
+ *        two 32-bit slots, the jack's mic (`Headset`) in the left, the DAC's data (`Loopback`) in
+ *        the right; no built-in mics.
+ *
+ * @par Thread Safety
+ * Not thread-safe; the audio device calls it under its lock.
+ */
+class Es8311Adc final : public AudioAdc {
+        public:
+                explicit Es8311Adc(Es8311 &codec) : _codec(codec) {}
+
+                const char          *name() const override { return "ES8311"; }
+                const CaptureLayout &layout() const override;
+                Error                attach() override { return Error::Ok; }                 // the codec's, attached
+                Error   start(uint32_t, uint32_t) override { return _codec.startCapture(); } // the codec's clocks
+                Error   stop() override { return _codec.stopCapture(); }
+                bool    isRunning() const override { return _codec.isCapturing(); }
+                Error   setGain(size_t input, int32_t centiDb) override;
+                int16_t faultRegister() const override { return _codec.fault().reg; }
+
+        private:
+                Es8311 &_codec;
 };
 
 BMDS_NAMESPACE_END

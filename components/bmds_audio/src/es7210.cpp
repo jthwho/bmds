@@ -14,6 +14,10 @@
 
 BMDS_NAMESPACE_BEGIN
 
+const CaptureLayout &Es7210::layout() const {
+        return CaptureLayouts::Es7210;
+}
+
 namespace R = Es7210Regs;
 
 Error Es7210::attach() {

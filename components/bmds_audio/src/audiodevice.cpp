@@ -60,7 +60,8 @@ namespace {
         constexpr const char *KeyMicGain = "audio/dsp0/mic-gain";
         constexpr const char *KeyHeadsetGain = "audio/dsp0/headset-gain";
 
-        Error declareCaptureSettings() {
+        // The headset gain always; the input and the mics' gain where the board has built-in mics.
+        Error declareCaptureSettings(bool mics) {
                 Config::Param p[3];
                 p[0] = Config::Param{KeyInput,
                                      Config::Type::Enum,
@@ -82,8 +83,8 @@ namespace {
                                      37,
                                      nullptr,
                                      nullptr};
-                for (const Config::Param &param : p)
-                        if (auto [id, err] = SysConf::declareKernel(param); err.isError()) return err;
+                for (size_t i = mics ? 0 : 2; i < 3; ++i)
+                        if (auto [id, err] = SysConf::declareKernel(p[i]); err.isError()) return err;
                 return Error::Ok;
         }
 
@@ -262,12 +263,14 @@ namespace {
         };
         static_assert(sizeof(AudioStats) / sizeof(AudioStats[0]) == StatCount);
 
-        constinit StaticObject<Es8311>      es8311s[AudioDevice::MaxDevices];
-        constinit StaticObject<Es8388>      es8388s[AudioDevice::MaxDevices];
-        constinit StaticObject<Es7210>      es7210s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es8311>    es8311s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es8388>    es8388s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es7210>    es7210s[AudioDevice::MaxDevices];
+        constinit StaticObject<Es8311Adc> es8311Adcs[AudioDevice::MaxDevices];
 
-        // Capture's TDM frame (devplan/audio.md §28): four 16-bit slots in playback's 64 BCLKs.
-        constexpr uint32_t CaptureSlots = 4;
+        // Capture's frame (devplan/audio.md §28, §29) fills playback's 64 BCLKs: the ES7210's four
+        // 16-bit slots, the ES8311's two 32-bit ones.
+        constexpr uint32_t CaptureFrameBits = 64;
         constexpr auto     CaptureController = I2S_NUM_1; // claimPins()' second controller
         // `audio loopback`'s click: 4 frames at a quarter of full scale (slots are 32-bit), found
         // where the loopback passes 3 % (its floor is −68 dBFS; the click arrives near −22).
@@ -360,8 +363,7 @@ struct AudioDeviceIsr {
                 BMDS_ISR_ATTR static bool received(i2s_chan_handle_t, i2s_event_data_t *event, void *arg) {
                         auto          &d = *static_cast<AudioDevice *>(arg);
                         const uint32_t head = d._rxHead.load(std::memory_order_relaxed);
-                        d._rxRing[head % (AudioDevice::DmaBuffers * 2)] = {static_cast<const int16_t *>(event->dma_buf),
-                                                                           esp_timer_get_time()};
+                        d._rxRing[head % (AudioDevice::DmaBuffers * 2)] = {event->dma_buf, esp_timer_get_time()};
                         d._rxHead.store(head + 1, std::memory_order_release);
                         d._wake.releaseFromIsr();
                         return false;
@@ -386,10 +388,13 @@ Error AudioDevice::init() {
         if (a.adc == BoardAudioAdc::Es7210) {
                 es7210s[0].create(*bus, a.adcAddr);
                 devices[0]->_adc = &*es7210s[0];
-                if (SysConf::isReady()) {
-                        const Error err = declareCaptureSettings();
-                        if (err.isError()) bmdsWarn("audio: dsp0: capture's settings: %s", err.desc());
-                }
+        } else if (a.adc == BoardAudioAdc::Es8311 && a.codec == BoardAudioCodec::Es8311) {
+                es8311Adcs[0].create(*es8311s[0]);
+                devices[0]->_adc = &*es8311Adcs[0];
+        }
+        if (devices[0]->_adc != nullptr && SysConf::isReady()) {
+                const Error err = declareCaptureSettings(devices[0]->_adc->layout().has(CaptureLayout::Mic1));
+                if (err.isError()) bmdsWarn("audio: dsp0: capture's settings: %s", err.desc());
         }
         AudioDevice &d = *devices[0];
         d._settings = d.readSettings();
@@ -521,9 +526,9 @@ void AudioDevice::applySettingsLocked() {
         if (err.isError()) bmdsWarn("audio: dsp%u: the volume wasn't set: %s", _number, err.desc());
         if (_adc != nullptr) {
                 // The gains at once while it captures (else at its start).
-                (void)_adc->setGain(0, _settings.micGainDb * 100);
-                (void)_adc->setGain(1, _settings.micGainDb * 100);
-                (void)_adc->setGain(3, _settings.headsetGainDb * 100);
+                (void)_adc->setGain(CaptureLayout::Mic1, _settings.micGainDb * 100);
+                (void)_adc->setGain(CaptureLayout::Mic2, _settings.micGainDb * 100);
+                (void)_adc->setGain(CaptureLayout::Headset, _settings.headsetGainDb * 100);
         }
         if (_state != State::Running) return;
         if (wantedRate() != _rateHz || wantedPeriod() != _periodFrames) {
@@ -621,7 +626,7 @@ Result<int64_t> AudioDevice::measureLoopback() {
                 stream.close();
                 return makeError<int64_t>(err);
         }
-        Task::sleep(100); // the ES7210's filters settle
+        Task::sleep(100); // the ADC's filters settle
         _probe.store(ProbeArmed, std::memory_order_release);
         const Deadline deadline(1000);
         while (_probe.load(std::memory_order_acquire) != ProbeFound && !deadline.isExpired()) Task::sleep(5);
@@ -709,7 +714,9 @@ Error AudioDevice::makeChannel(uint32_t periodFrames) {
 // in ESP-IDF's full duplex, capture the internal slave, filled only 16 bytes of each 128 of its
 // buffers with what came in: 2 frames in 16, whatever the slot mode or burst size.)
 Error AudioDevice::makeCaptureChannel() {
-        const BoardAudio &a = board().audio;
+        const BoardAudio    &a = board().audio;
+        const CaptureLayout &layout = _adc->layout();
+        if (uint32_t(layout.slots) * layout.slotBits != CaptureFrameBits) return Error::NotSupported;
         i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(CaptureController, I2S_ROLE_SLAVE);
         cc.dma_desc_num = DmaBuffers;
         cc.dma_frame_num = _periodFrames;
@@ -719,8 +726,8 @@ Error AudioDevice::makeCaptureChannel() {
         i2s_tdm_config_t rc = {};
         rc.clk_cfg = captureClockFor(_rateHz);
         rc.slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(
-                I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
-                static_cast<i2s_tdm_slot_mask_t>(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3));
+                layout.slotBits == 32 ? I2S_DATA_BIT_WIDTH_32BIT : I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
+                static_cast<i2s_tdm_slot_mask_t>((1u << layout.slots) - 1)); // I2S_TDM_SLOT0 up
         rc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
         rc.gpio_cfg.bclk = static_cast<gpio_num_t>(a.bclk);
         rc.gpio_cfg.ws = static_cast<gpio_num_t>(a.ws);
@@ -1189,28 +1196,25 @@ void AudioDevice::run() {
         }
 }
 
-// The headset mic, not the built-in mics, for a one- or two-channel capture.
+// The headset mic, not the built-in mics, for a one- or two-channel capture (always, where the
+// board has no built-in mics).
 bool AudioDevice::headsetInput() const {
-        return _settings.input == 2 || (_settings.input == 0 && _headphones);
+        return !_adc->layout().has(CaptureLayout::Mic1) || _settings.input == 2 ||
+               (_settings.input == 0 && _headphones);
 }
 
-// A captured period (the engine's, under _fillLock): the slots as the ES7210 sends them (MIC1,
-// MIC3, MIC2, MIC4: devplan/audio.md §28) to floats, the chosen pair and every input.
+// A captured period (the engine's, under _fillLock): the chip's frames (its layout says which
+// slot is which: devplan/audio.md §28, §29) to floats, every input and the chosen pair.
 void AudioDevice::capture(const Captured &c) {
-        const uint32_t frames = _periodFrames;
-        (void)esp_cache_msync(const_cast<int16_t *>(c.buffer), frames * CaptureSlots * sizeof(int16_t),
-                              ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-        constexpr float Scale = 1.0f / 32768.0f;
-        const bool      headset = headsetInput();
+        const uint32_t       frames = _periodFrames;
+        const CaptureLayout &layout = _adc->layout();
+        (void)esp_cache_msync(const_cast<void *>(c.buffer), frames * layout.frameBytes(), ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        layout.toRaw(c.buffer, frames, _inRaw);
+        const bool headset = headsetInput();
         for (uint32_t f = 0; f < frames; ++f) {
-                const int16_t *in = c.buffer + f * CaptureSlots;
-                float         *raw = _inRaw + f * CaptureStream::RawChannels;
-                raw[0] = float(in[0]) * Scale; // MIC1
-                raw[1] = float(in[2]) * Scale; // MIC2
-                raw[2] = float(in[1]) * Scale; // the loopback (MIC3)
-                raw[3] = float(in[3]) * Scale; // the headset mic (MIC4)
-                _inStereo[f * 2] = headset ? raw[3] : raw[0];
-                _inStereo[f * 2 + 1] = headset ? raw[3] : raw[1];
+                const float *raw = _inRaw + f * CaptureStream::RawChannels;
+                _inStereo[f * 2] = headset ? raw[CaptureLayout::Headset] : raw[CaptureLayout::Mic1];
+                _inStereo[f * 2 + 1] = headset ? raw[CaptureLayout::Headset] : raw[CaptureLayout::Mic2];
         }
         const int64_t ns = c.timeUs * 1000;
         for (auto &slot : _captures) {
@@ -1220,7 +1224,7 @@ void AudioDevice::capture(const Captured &c) {
         // `audio loopback`: the click found in the loopback; its frame's time from the period's.
         if (_probe.load(std::memory_order_acquire) == ProbeSent)
                 for (uint32_t f = 0; f < frames; ++f) {
-                        const float v = _inRaw[f * CaptureStream::RawChannels + 2];
+                        const float v = _inRaw[f * CaptureStream::RawChannels + CaptureLayout::Loopback];
                         if (v > ProbeThreshold || v < -ProbeThreshold) {
                                 _probeInNs = ns - int64_t(frames - 1 - f) * 1'000'000'000 / _rateHz;
                                 _probe.store(ProbeFound, std::memory_order_release);
@@ -1240,9 +1244,15 @@ void AudioDevice::capture(const Captured &c) {
 uint32_t AudioDevice::inputCodes(uint8_t channels) const {
         using C = InputCode;
         if (_adc == nullptr) return 0;
-        if (channels == CaptureStream::RawChannels)
-                return uint32_t(C::Mic1) | uint32_t(C::Mic2) << 4 | uint32_t(C::Loopback) << 8 |
-                       uint32_t(C::Headset) << 12;
+        if (channels == CaptureStream::RawChannels) {
+                // Each raw input the board has; NONE for the rest.
+                constexpr C Codes[CaptureLayout::Inputs] = {C::Mic1, C::Mic2, C::Loopback, C::Headset};
+                const auto &layout = _adc->layout();
+                uint32_t    codes = 0;
+                for (size_t i = 0; i < CaptureLayout::Inputs; ++i)
+                        if (layout.has(i)) codes |= uint32_t(Codes[i]) << (4 * i);
+                return codes;
+        }
         if (headsetInput())
                 return channels == 1 ? uint32_t(C::Headset) : uint32_t(C::Headset) | uint32_t(C::Headset) << 4;
         return channels == 1 ? uint32_t(C::Mics) : uint32_t(C::Mic1) | uint32_t(C::Mic2) << 4;
@@ -1306,10 +1316,10 @@ Error AudioDevice::startCaptureLocked() {
         _inStereo = static_cast<float *>(Memory::alloc(MemSpace::Internal, floats * sizeof(float)));
         if (_inStereo == nullptr) return Error::NoMem;
         _inRaw = _inStereo + size_t(_periodFrames) * 2;
-        (void)_adc->setGain(0, _settings.micGainDb * 100);
-        (void)_adc->setGain(1, _settings.micGainDb * 100);
-        (void)_adc->setGain(2, LoopbackGainCentiDb);
-        (void)_adc->setGain(3, _settings.headsetGainDb * 100);
+        (void)_adc->setGain(CaptureLayout::Mic1, _settings.micGainDb * 100);
+        (void)_adc->setGain(CaptureLayout::Mic2, _settings.micGainDb * 100);
+        (void)_adc->setGain(CaptureLayout::Loopback, LoopbackGainCentiDb);
+        (void)_adc->setGain(CaptureLayout::Headset, _settings.headsetGainDb * 100);
         Error err = _adc->attach();
         if (err.isOk()) err = _adc->start(_rateHz * MclkMultiple, _rateHz);
         if (err.isOk()) err = makeCaptureChannel();
@@ -1318,7 +1328,7 @@ Error AudioDevice::startCaptureLocked() {
                 err = Error::fromEspErr(i2s_channel_enable(handleOf(_rxChannel)));
         }
         if (err.isError()) {
-                bmdsWarn("audio: dsp%u: capture: %s (ES7210 register 0x%02x)", _number, err.desc(),
+                bmdsWarn("audio: dsp%u: capture: %s (%s register 0x%02x)", _number, err.desc(), _adc->name(),
                          unsigned(_adc->faultRegister() & 0xff));
                 if (_rxChannel != nullptr) (void)i2s_del_channel(handleOf(_rxChannel));
                 _rxChannel = nullptr;

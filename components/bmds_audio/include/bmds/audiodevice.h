@@ -29,7 +29,7 @@
 BMDS_NAMESPACE_BEGIN
 
 class CaptureStream;
-class Es7210;
+class AudioAdc;
 
 /**
  * @brief An audio output: an I²S port, the codec on it, and the engine that
@@ -414,8 +414,8 @@ class AudioDevice {
 
                 // A finished capture buffer, as the interrupt saw it.
                 struct Captured {
-                                const int16_t *buffer;
-                                int64_t        timeUs;
+                                const void *buffer; // a period of the capture chip's frames
+                                int64_t     timeUs;
                 };
 
                 static void taskEntry(void *arg);
@@ -481,7 +481,7 @@ class AudioDevice {
                 uint32_t                     _rxTail = 0;          // the engine's
                 float                       *_inStereo = nullptr;  // a period: the chosen input, stereo
                 float                       *_inRaw = nullptr;     // a period: every input
-                Es7210     *_adc = nullptr;       // the capture chip, if the board has one
+                AudioAdc                    *_adc = nullptr;       // the capture chip, if the board has one
                 uint8_t     _number;
                 State       _state = State::Stopped;
                 Error       _lastError = Error::Ok;

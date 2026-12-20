@@ -1731,7 +1731,7 @@ static int write_silence(int fd, long frames) {
         return 0;
 }
 
-/* Capture (devplan/audio.md §28), where the device has it: read-only, raw, read-write. */
+/* Capture (devplan/audio.md §28, §29), where the device has it: read-only, raw, read-write. */
 static int audio_capture(uint32_t device_rate) {
         int fd = open("/dev/dsp", O_RDONLY);
         CHECK(fd >= 0);
@@ -1770,7 +1770,10 @@ static int audio_capture(uint32_t device_rate) {
         CHECK(bmds_audio_config(fd, &c, NULL) == 0);
         CHECK(read(fd, buf, 480 * 8) == 480 * 8);
         CHECK(bmds_audio_status(fd, &st) == 0);
+        /* The Tab5's four inputs, or the Olimex's (no built-in mics: §29). */
         CHECK(st.inputs == (BMDS_AUDIO_INPUT_MIC1 | BMDS_AUDIO_INPUT_MIC2 << 4 | BMDS_AUDIO_INPUT_LOOPBACK << 8 |
+                            BMDS_AUDIO_INPUT_HEADSET << 12) ||
+              st.inputs == (BMDS_AUDIO_INPUT_NONE | BMDS_AUDIO_INPUT_NONE << 4 | BMDS_AUDIO_INPUT_LOOPBACK << 8 |
                             BMDS_AUDIO_INPUT_HEADSET << 12));
         CHECK(close(fd) == 0);
 
