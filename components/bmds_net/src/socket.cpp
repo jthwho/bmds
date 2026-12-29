@@ -275,8 +275,8 @@ namespace {
                 const uint32_t generation = token >> 4;
                 if (generation == 0) return nullptr;
                 const StampOwner &o = stampOwners[token & OwnerSlotMask];
-                stampCalls.fetch_add(1, std::memory_order_acq_rel);
-                Socket *s = o.socket.load(std::memory_order_acquire);
+                stampCalls.fetch_add(1, std::memory_order_seq_cst);
+                Socket *s = o.socket.load(std::memory_order_seq_cst);
                 if (s == nullptr || o.generation.load(std::memory_order_acquire) != generation) {
                         stampCalls.fetch_sub(1, std::memory_order_release);
                         return nullptr;
@@ -304,8 +304,8 @@ namespace {
 
         void removeStampOwner(uint16_t token) {
                 StampOwner &o = stampOwners[token & OwnerSlotMask];
-                o.socket.store(nullptr, std::memory_order_release);
-                while (stampCalls.load(std::memory_order_acquire) != 0) Thread::sleep(1); // one being handed over
+                o.socket.store(nullptr, std::memory_order_seq_cst);
+                while (stampCalls.load(std::memory_order_seq_cst) != 0) Thread::sleep(1); // one being handed over
                 o.claimed.store(false, std::memory_order_release);
                 return;
         }
